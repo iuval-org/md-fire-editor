@@ -62,6 +62,15 @@ jobs:
       - name: Colaboración en tiempo real
         run: npm run test:collab
 
+      - name: Agentes (emuladores firestore+auth)
+        run: npm run test:agent
+
+      - name: Vault CLI (emuladores firestore+auth)
+        run: npm run test:vault
+
+      - name: Proxy store (emulador firestore)
+        run: npm run test:proxy:store
+
       # The emulator log is the only evidence when a rules test fails in CI.
       - if: failure()
         uses: actions/upload-artifact@v4
