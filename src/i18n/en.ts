@@ -769,6 +769,14 @@ export const en = {
     saveFailed: 'I could not save the draft. Try again.',
     localBadge: 'Local',
   },
+  firstVisit: {
+    label: 'About FireMD',
+    name: 'FireMD — collaborative Markdown notes',
+    tagline: 'Folders, permissions and an agent that can edit with them.',
+    tour: 'What is this?',
+    pricing: 'Pricing',
+    dismiss: 'Dismiss',
+  },
   gate: {
     importTitle: 'Sign in to import your notes',
     exportTitle: 'Sign in to export your notes',

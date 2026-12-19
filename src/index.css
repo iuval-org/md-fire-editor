@@ -763,6 +763,52 @@ button {
   font-size: 12.5px;
 }
 
+/* First visit: one sentence that says what this is, for a stranger who landed
+   here from a link and has no context. Chrome, not page — `ui` size, a hairline
+   under it, the recessed surface. Shown to a visitor until dismissed; the phone
+   leaves it out because its top edge belongs to the floating opener. */
+.first-visit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  min-height: 34px;
+  padding: 4px 6px 4px 12px;
+  background: light-dark(var(--color-bg-2), var(--color-bg-2-dark));
+  box-shadow: inset 0 -1px 0 light-dark(var(--color-border), var(--color-border-dark));
+  font-size: 12.5px;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+}
+
+.first-visit-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.first-visit-name {
+  font-weight: 600;
+  color: light-dark(var(--color-text), var(--color-text-dark));
+}
+
+.first-visit-link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: light-dark(var(--color-accent-ink), var(--color-accent-ink-dark));
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.first-visit-link:hover {
+  text-decoration: underline;
+}
+
 /* The tab strip lives here when the workspace has one pane and takes every
    pixel the bar has left: no separate row of chrome. */
 .pane-head-tabs {
@@ -3546,6 +3592,13 @@ body.tree-dragging .root-drop {
   }
 
   .sidebar-resizer {
+    display: none;
+  }
+
+  /* The phone's top edge is the floating drawer opener's; a band above the
+     page would collide with it. The tour note is still one tap away in the
+     document bar's list. */
+  .first-visit {
     display: none;
   }
 
