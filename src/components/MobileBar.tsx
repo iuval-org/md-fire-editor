@@ -191,7 +191,7 @@ export function MobileBar({
                   aria-label={t('mobileBar.close', { title: tab.title || t('app.untitled') })}
                   onClick={() => onClose(tab.id)}
                 >
-                  <X size={13} />
+                  <X size={14} />
                 </button>
               </li>
             ))}

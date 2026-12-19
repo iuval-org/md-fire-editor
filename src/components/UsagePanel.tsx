@@ -454,7 +454,7 @@ export function UsagePanel({
               </button>
             )}
             <button className="btn ghost" onClick={onRefreshDiagnostics}>
-              <RefreshCw size={13} />
+              <RefreshCw size={14} />
               {t('usage.diagnostics.refresh')}
             </button>
           </div>

@@ -8,7 +8,9 @@
 // It reads `src/index.css` as text on purpose: computed styles cannot see a
 // declaration that never applies to a mounted element, and most of the sheet is
 // dialogs, menus and phones.
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8')
@@ -163,5 +165,43 @@ describe('the spacing ladder', () => {
     // would survive a change to `--sidebar-w` and leave the pane misaligned.
     expect(css).toMatch(/margin-left: calc\(-1 \* var\(--rail-w, 44px\)\);/)
     expect(css).toMatch(/margin-left: calc\(-1 \* var\(--sidebar-w, 240px\)\);/)
+  })
+})
+
+/**
+ * The icon ladder (DESIGN §4, "Icons").
+ *
+ * Lucide icons had drifted to nine sizes (10 through 18), the same continuum of
+ * optical corrections the type scale once was. An icon's size follows its
+ * container, never the call site's taste:
+ *
+ *   12 - a glyph inside a line of text: tree marks, chevrons, chip and tab dismissers
+ *   14 - a control: menu items, labelled buttons, 28px icon buttons, stats
+ *   16 - a tool: 32px icon buttons, the editor toolbar, a dialog row's leading icon
+ *   18 - touch: the phone bar, where every target is 44px
+ */
+describe('icons keep their ladder', () => {
+  const ICON_SIZES = ['12', '14', '16', '18']
+
+  it('sizes every lucide icon on one of four steps', () => {
+    const offenders: string[] = []
+    let count = 0
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name)
+        if (entry.isDirectory()) walk(path)
+        else if (/\.tsx$/.test(entry.name)) {
+          const source = readFileSync(path, 'utf8')
+          if (!source.includes("from 'lucide-react'")) continue
+          for (const match of source.matchAll(/<([A-Z]\w*)\b[^>]*?\bsize=\{([^}]+)\}/g)) {
+            count++
+            if (!ICON_SIZES.includes(match[2].trim())) offenders.push(`${path}: <${match[1]} size={${match[2]}}>`)
+          }
+        }
+      }
+    }
+    walk(fileURLToPath(new URL('../src', import.meta.url)))
+    expect(count).toBeGreaterThan(100)
+    expect(offenders).toEqual([])
   })
 })

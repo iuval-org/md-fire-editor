@@ -29,7 +29,7 @@ export function RenameTagDialog({ current, knownTags, onRename, onClose }: Renam
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <h2 id="rename-tag-heading">{t('renameTag.heading')}</h2>
           <button className="icon-btn" onClick={onClose} aria-label={t('common.close')}>
-            <X size={15} />
+            <X size={16} />
           </button>
         </div>
 
