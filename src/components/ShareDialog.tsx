@@ -246,7 +246,7 @@ export function ShareDialog({
                             disabled={busy}
                             onClick={() => void run(() => onRemoveMember(uid))}
                           >
-                            <Trash2 size={12} />
+                            <Trash2 size={14} />
                           </button>
                         </>
                       )}

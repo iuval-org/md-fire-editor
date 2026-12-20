@@ -172,13 +172,16 @@ describe('the spacing ladder', () => {
  * The icon ladder (DESIGN §4, "Icons").
  *
  * Lucide icons had drifted to nine sizes (10 through 18), the same continuum of
- * optical corrections the type scale once was. An icon's size follows its
- * container, never the call site's taste:
+ * optical corrections the type scale once was. One step per job, and the
+ * container sets the ceiling:
  *
- *   12 - a glyph inside a line of text: tree marks, chevrons, chip and tab dismissers
- *   14 - a control: menu items, labelled buttons, 28px icon buttons, stats
- *   16 - a tool: 32px icon buttons, the editor toolbar, a dialog row's leading icon
- *   18 - touch: the phone bar, where every target is 44px
+ *   12 - marks or dismisses something inside a line: tree marks, chevrons, the X
+ *        that clears a chip, a tab or a row
+ *   14 - a control: menu items, labelled buttons, the icon of a 28px icon-btn--sm
+ *   16 - a tool: 32px icon buttons (or 30px header ones), the editor toolbar, a
+ *        dialog row's leading tile and its trailing chevron
+ *   18 - the phone bar's floating 44px control (other touch targets keep their
+ *        tier when they grow to 44px)
  */
 describe('icons keep their ladder', () => {
   const ICON_SIZES = ['12', '14', '16', '18']
@@ -192,16 +195,56 @@ describe('icons keep their ladder', () => {
         if (entry.isDirectory()) walk(path)
         else if (/\.tsx$/.test(entry.name)) {
           const source = readFileSync(path, 'utf8')
-          if (!source.includes("from 'lucide-react'")) continue
-          for (const match of source.matchAll(/<([A-Z]\w*)\b[^>]*?\bsize=\{([^}]+)\}/g)) {
+          const icons = new Set<string>()
+          for (const imp of source.matchAll(/import\s*(?!type\b)\{([^}]+)\}\s*from\s*['"]lucide-react['"]/g)) {
+            for (const spec of imp[1].split(',')) {
+              const trimmed = spec.trim()
+              if (!trimmed || /^type\s+/.test(trimmed)) continue
+              const parts = trimmed.split(/\s+as\s+/)
+              icons.add(parts[parts.length - 1].trim())
+            }
+          }
+          if (icons.size === 0) continue
+          const names = [...icons].sort((a, b) => b.length - a.length).join('|')
+          const startRe = new RegExp(`<(${names})(?=[\\s/>])`, 'g')
+          for (const match of source.matchAll(startRe)) {
+            const tag = match[1]
+            let i = match.index! + match[0].length
+            let depth = 0
+            let quote: string | null = null
+            while (i < source.length) {
+              const ch = source[i]
+              if (quote) {
+                if (ch === '\\') {
+                  i += 2
+                  continue
+                }
+                if (ch === quote) quote = null
+              } else if (ch === '"' || ch === "'") {
+                quote = ch
+              } else if (ch === '{') {
+                depth++
+              } else if (ch === '}') {
+                depth = Math.max(0, depth - 1)
+              } else if (ch === '>' && depth === 0) {
+                break
+              }
+              i++
+            }
+            const attrs = source.slice(match.index! + match[0].length, i)
             count++
-            if (!ICON_SIZES.includes(match[2].trim())) offenders.push(`${path}: <${match[1]} size={${match[2]}}>`)
+            const sizeMatch = attrs.match(/\bsize=\{([^}]+)\}/)
+            if (!sizeMatch) {
+              offenders.push(`${path}: <${tag} /> has no size`)
+            } else if (!ICON_SIZES.includes(sizeMatch[1].trim())) {
+              offenders.push(`${path}: <${tag} size={${sizeMatch[1]}}>`)
+            }
           }
         }
       }
     }
     walk(fileURLToPath(new URL('../src', import.meta.url)))
-    expect(count).toBeGreaterThan(100)
+    expect(count).toBeGreaterThan(150)
     expect(offenders).toEqual([])
   })
 })

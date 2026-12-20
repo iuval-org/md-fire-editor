@@ -137,14 +137,16 @@ step, never by shadow alone (§6). They own focus: a 2px accent ring, offset 1px
 hairline, not as an accent fill. Ghost buttons for everything secondary. A row of equally weighted
 buttons is a bug.
 
-**Icons** are Lucide at its default stroke, sized by their container, never by the call site:
-`12` for a glyph inside a line of text (tree marks, chevrons, chip and tab dismissers), `14` for a
-control (menu items, labelled buttons, 28px icon buttons), `16` for a tool (32px icon buttons, the
-editor toolbar, a dialog row's leading icon), and `18` on touch. Nine sizes had drifted in before
-this ladder existed; `tests/design-scale.test.ts` now rejects a tenth. **One concept, one glyph**:
-a canvas is `Workflow` (cards joined by an edge) wherever it appears, whether in the tree, the
-sidebar head or the rail, and a canvas group is `Group`. `Frame` reads as `#` at 12px and
-collides with tags (`Hash`), so it is not used.
+**Icons** are Lucide at its default stroke, one step per job, and the container sets the ceiling:
+`12` marks or dismisses something inside a line — a tree mark, a chevron, the X that clears a chip,
+a tab or a row; `14` is a control — a menu item, a labelled button, the icon of a 28px
+`icon-btn--sm`; `16` is a tool — a 32px icon button (or a 30px header one), the editor toolbar, a
+dialog row's leading tile and its trailing chevron; `18` is the phone bar's floating 44px control.
+A touch target keeps its tier when it grows to 44px; only the floating bar's glyph steps up. Nine
+sizes had drifted in before this ladder existed; `tests/design-scale.test.ts` now rejects a tenth.
+**One concept, one glyph**: a canvas is `Workflow` (cards joined by an edge) wherever it appears,
+whether in the tree, the sidebar head or the rail, and a canvas group is `Group`. `Frame` reads as
+`#` at 10px and collides with tags (`Hash`), so it is not used.
 
 **Empty states teach the surface**: what it is for and the first action, in the `ui` step. "Loading…"
 is a state, never an empty state.

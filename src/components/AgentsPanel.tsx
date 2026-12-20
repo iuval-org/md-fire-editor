@@ -178,10 +178,10 @@ export function AgentsPanel({ agents, error: listError, folders, onRename, onLin
                     disabled={busy}
                     aria-label={t('agents.saveName')}
                   >
-                    <Check size={14} />
+                    <Check size={16} />
                   </button>
                   <button className="icon-btn" onClick={() => setEditing(null)} aria-label={t('common.cancel')}>
-                    <X size={14} />
+                    <X size={16} />
                   </button>
                 </div>
               ) : (
