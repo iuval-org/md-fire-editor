@@ -176,12 +176,15 @@ describe('the spacing ladder', () => {
  * container sets the ceiling:
  *
  *   12 - marks or dismisses something inside a line: tree marks, chevrons, the X
- *        that clears a chip, a tab or a row
- *   14 - a control: menu items, labelled buttons, the icon of a 28px icon-btn--sm
+ *        that clears a chip, a tab or a row (takes precedence even in a 28px
+ *        icon-btn--sm, e.g. PaneBar's tag-filter clear button)
+ *   14 - a standalone control: menu items, labelled buttons, standalone 28px
+ *        icon-btn--sm buttons
  *   16 - a tool: 32px icon buttons (or 30px header ones), the editor toolbar, a
  *        dialog row's leading tile and its trailing chevron
- *   18 - the phone bar's floating 44px control (other touch targets keep their
- *        tier when they grow to 44px)
+ *   18 - a 44px phone-chrome navigation control: the phone bar's floating buttons
+ *        and the mobile settings back button (.settings-back); other touch
+ *        targets keep their tier when they grow to 44px
  */
 describe('icons keep their ladder', () => {
   const ICON_SIZES = ['12', '14', '16', '18']
