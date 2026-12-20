@@ -4,6 +4,7 @@ import { Sidebar } from './components/Sidebar'
 import { SidebarRail } from './components/SidebarRail'
 import { PaneBar } from './components/PaneBar'
 import { SyncAnnouncer } from './components/SyncAnnouncer'
+import { FirstVisitBand } from './components/FirstVisitBand'
 import { paneBarNeeded } from './lib/paneBar'
 import { TabStrip } from './components/TabStrip'
 import { MobileBar } from './components/MobileBar'
@@ -109,6 +110,7 @@ import { clearGuestDraft, readGuestDraft, isMigratable, guestDraftTitle, type Gu
 import { migrateGuestDraft } from './lib/guestMigration'
 import { gatedAction, shouldShowGuestView, type GatedAction } from './lib/guestMode'
 import { flushGuestEvents } from './lib/guestAnalytics'
+import { dismissFirstVisit, firstVisitDismissed, shouldShowFirstVisit } from './lib/firstVisit'
 import {
   LOCAL_UID,
   WELCOME_NOTE_ID,
@@ -443,6 +445,8 @@ function AppTree() {
   const [guestSaveError, setGuestSaveError] = useState<string | null>(null)
   /** The offer is one-shot per session, even if the auth token refreshes. */
   const guestOffered = useRef(false)
+  /** The first-visit band: shown to a visitor until this browser dismisses it. */
+  const [firstVisitDismissedState, setFirstVisitDismissedState] = useState(firstVisitDismissed)
   /** Read from inside the tab, so "the app uses 1 GB" can be checked. */
   const [memory, setMemory] = useState<MemoryReport | null>(null)
   const [storage, setStorage] = useState<{ usage: number; quota: number } | null>(null)
@@ -1991,6 +1995,9 @@ function AppTree() {
     presence: presence.length,
   })
 
+  /** The stranger's one line of context: a visitor who has not dismissed it. */
+  const showFirstVisit = shouldShowFirstVisit({ guest, dismissed: firstVisitDismissedState })
+
   /** The gear opens this one panel, at the section it was asked for. */
   const openSettings = useCallback(
     (tab: string) => {
@@ -2347,6 +2354,19 @@ function AppTree() {
         <span className="sr-only" role="status">
           {notice ?? ''}
         </span>
+
+        {/* A stranger gets one sentence about what this is before deciding to
+            type. It sits above the bar because it is about the product, not
+            the document; it goes away on dismiss and never comes back. */}
+        {showFirstVisit && (
+          <FirstVisitBand
+            onOpenTour={() => openNote(WELCOME_NOTE_ID)}
+            onDismiss={() => {
+              dismissFirstVisit()
+              setFirstVisitDismissedState(true)
+            }}
+          />
+        )}
 
         {/* The bar exists only when it carries something. With more than one
             pane the tabs live in each pane's own strip, so an empty row above
