@@ -86,7 +86,16 @@ publishDownloads()
 // cannot reach Firestore is worse than a 404: skip and say so.
 const { envApiKey, publishCli } = await import('./cli-bundle.mjs')
 const apiKey = envApiKey()
-if (apiKey) publishCli({ apiKey })
-else console.log('cli: no public Firebase key in .env, /cli/ not published')
+if (!apiKey) {
+  // Without the key `src/firebaseConfig.ts` resolves to empty strings, the app
+  // boots with `auth === null` and "Sign in" does nothing: the deploy looks
+  // fine and silently loses login (and every Firestore-backed feature). Fail
+  // the build instead of publishing that.
+  console.error('postbuild: missing the public Firebase web key (VITE_FIREBASE_API_KEY or')
+  console.error('FIREMD_API_KEY in .env or the environment). Copy .env.example to .env and')
+  console.error('fill it from `firebase apps:sdkconfig WEB <appId> --project md-sync-app`.')
+  process.exit(1)
+}
+publishCli({ apiKey })
 
 console.log('postbuild: / is the app, /info/ is the page that explains it')
