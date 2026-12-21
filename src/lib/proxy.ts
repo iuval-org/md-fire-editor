@@ -161,6 +161,25 @@ export function fetchAccount(): Promise<Account> {
   return call<Account>('/v1/account')
 }
 
+/** Lo que devuelve un borrado: cuántos bytes volvieron al stock. */
+export interface DeleteReceipt {
+  id: string
+  kind: 'delete'
+  /** `true` cuando la nota ya no estaba (reintento): no se descontó nada. */
+  idempotent: boolean
+  deleted: boolean
+  freedBytes: number
+}
+
+/**
+ * Borrar la nota por el proxy. Es el único que sabe cuánto pesaba el body, así
+ * que es el único que puede devolver el stock a `allowance/{uid}.storageBytes`:
+ * un `deleteDoc` directo dejaba la cuenta cobrando bytes que ya no existen.
+ */
+export function deleteRemoteNote(noteId: string): Promise<DeleteReceipt> {
+  return call<DeleteReceipt>(`/v1/notes/${encodeURIComponent(noteId)}`, { method: 'DELETE' })
+}
+
 /** Sesión de checkout del MoR para cargar saldo (E6). */
 /** Portal de Polar: ahí el usuario guarda la tarjeta que usa la recarga automática. */
 export function startPortal(): Promise<{ url: string; id: string }> {

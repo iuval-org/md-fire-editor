@@ -18,7 +18,7 @@ import {
   type Firestore,
 } from 'firebase/firestore'
 import { auth, db } from '../firebase'
-import { newOpId, postBody, proxyEnabled } from './proxy'
+import { deleteRemoteNote, newOpId, postBody, proxyEnabled } from './proxy'
 import {
   applyLocalOrder,
   createLocalFolder,
@@ -664,6 +664,13 @@ export async function moveNoteTo(note: Note, target: Folder | null): Promise<voi
 
 export async function deleteNote(noteId: string): Promise<void> {
   if (isLocalMode()) return deleteLocalNote(noteId)
+  // El proxy es el que lleva el stock de storage: borrar el documento directo
+  // dejaba `allowance/{uid}.storageBytes` cobrado para siempre, y una cuenta en
+  // `storage-over` no tenía forma de bajar por más notas que borrara.
+  if (proxyEnabled) {
+    await deleteRemoteNote(noteId)
+    return
+  }
   if (!db) return
   const database = db
   // The note goes first: it is what grants access to the body. If the second
