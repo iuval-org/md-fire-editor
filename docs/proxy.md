@@ -51,8 +51,8 @@ Recibo:
   "chargeUsd": 0,
   "balanceUsd": 5,
   "state": "free",
-  "allowance": { "day": "2026-11-23", "opsUsed": 1, "writes": 1, "deletes": 0,
-                 "quota": 700, "remaining": 699, "renewsAt": "2026-11-24T00:00:00.000Z" }
+  "allowance": { "day": "2026-11-23", "humanOps": 1, "opsUsed": 1, "writes": 1, "deletes": 0,
+                 "quota": 6000, "remaining": 5999, "renewsAt": "2026-11-24T00:00:00.000Z" }
 }
 ```
 
@@ -97,8 +97,9 @@ lo sanea el cliente y las etiquetas de Obsidian aceptan unicode y mayúsculas.
 2. **Pagador = `note.ownerId`**, no el remitente (D7: el invitado gasta la cuota
    y el saldo del dueño).
 3. Idempotencia: el `opId` es el id del bloque; un reenvío no vuelve a cobrar.
-4. Cuota: 700 operaciones/día UTC. Un op que cruza el tope se cobra solo por la
-   parte que cruza.
+4. Cuota: 6.000 operaciones de **escritura humana**/día UTC. Un op que cruza el tope se
+   cobra solo por la parte que cruza. Las 700 operaciones de agente/día son otro contador
+   (`agentOps`, en `usage/{uid}/days`): las mide la CLI/MCP y no pasan por el proxy.
 5. Saldo: se debita en la **misma transacción** que aplica la escritura
    (no hay camino donde se cobre sin escribir ni se escriba sin cobrar).
 6. Sin cuota ni saldo: rechazo con estado explícito; nunca saldo negativo.
