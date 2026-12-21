@@ -809,6 +809,55 @@ button {
   text-decoration: underline;
 }
 
+/* The plan wall: a write the proxy refused because of quota, balance or the
+   storage stock — never a broken note, never a deletion. Same band as the first
+   visit above it (chrome, a hairline, no accent fill), with the warning role on
+   the icon so the state is not colour alone. */
+.quota-band {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  min-height: 34px;
+  padding: 4px 6px 4px 12px;
+  background: light-dark(var(--color-bg-2), var(--color-bg-2-dark));
+  box-shadow: inset 0 -1px 0 light-dark(var(--color-border), var(--color-border-dark));
+  font-size: 12.5px;
+  color: light-dark(var(--color-text), var(--color-text-dark));
+}
+
+.quota-band-icon {
+  flex-shrink: 0;
+  color: light-dark(var(--color-warning), var(--color-warning-dark));
+}
+
+.quota-band-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.quota-band-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.quota-band-link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: light-dark(var(--color-accent-ink), var(--color-accent-ink-dark));
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.quota-band-link:hover {
+  text-decoration: underline;
+}
+
 /* The tab strip lives here when the workspace has one pane and takes every
    pixel the bar has left: no separate row of chrome. */
 .pane-head-tabs {
@@ -3600,6 +3649,13 @@ body.tree-dragging .root-drop {
      document bar's list. */
   .first-visit {
     display: none;
+  }
+
+  /* The plan wall is not optional chrome — it is the only place the reason and
+     the way out exist — so on a phone it wraps instead of disappearing. */
+  .quota-band {
+    flex-wrap: wrap;
+    padding: 8px 12px;
   }
 
   .sidebar.open {
