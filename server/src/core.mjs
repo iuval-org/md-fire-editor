@@ -204,19 +204,48 @@ export function validBlock(block) {
   return null
 }
 
-const DEFAULT_MAX_MARKDOWN = 250_000
+/**
+ * Techo duro del cuerpo: el mismo que valida `firestore.rules` (`markdown.size()
+ * <= 600000`). Un canvas guarda JSON Canvas en el mismo campo y no se puede
+ * recortar, así que el cliente puede pedir hasta acá — nunca más.
+ */
+export const HARD_MAX_MARKDOWN = 600_000
+/** Lo que guarda una nota normal: el cliente corta acá y solo un canvas sube. */
+export const DEFAULT_MAX_MARKDOWN = 250_000
+/** Espejo de `firestore.rules` (`d.title.size() <= 300`) y de README §validaciones. */
+export const MAX_TITLE_CHARS = 300
+/** Espejo del cliente (`src/lib/tags.ts`): 30 tags de 50 caracteres. */
+const MAX_TAGS = 30
+const MAX_TAG_CHARS = 50
 
+/**
+ * Valida el body antes de cobrar. El proxy escribe con el Admin SDK, que se
+ * saltea `firestore.rules`: estos topes son la única frontera real.
+ */
 export function validBody(body) {
   if (!isPlainObject(body)) return 'invalid-body'
   if (typeof body.markdown !== 'string') return 'invalid-markdown'
-  const max = Number.isInteger(body.maxChars) && body.maxChars > 0 ? body.maxChars : DEFAULT_MAX_MARKDOWN
+  // `maxChars` solo puede *bajar* el techo: sin el clamp, cualquier llamador
+  // mandaba `maxChars: 9.999.999` y escribía hasta MAX_BODY_BYTES (1 MiB) en
+  // lugar de los 250.000 por defecto.
+  const requested =
+    Number.isInteger(body.maxChars) && body.maxChars > 0 ? body.maxChars : DEFAULT_MAX_MARKDOWN
+  const max = Math.min(requested, HARD_MAX_MARKDOWN)
   if (body.markdown.length > max) return 'invalid-markdown-length'
-  if (body.title !== undefined && (typeof body.title !== 'string' || body.title.length > 500)) {
+  if (
+    body.title !== undefined &&
+    (typeof body.title !== 'string' || body.title.length > MAX_TITLE_CHARS)
+  ) {
     return 'invalid-title'
   }
+  // Los tags se validan por forma (lista acotada), igual que las reglas: el
+  // contenido lo sanea el cliente y las etiquetas de Obsidian aceptan unicode
+  // y mayúsculas, así que un `[a-z0-9/_-]` acá rechazaría tags válidas.
   if (body.tags !== undefined) {
-    if (!Array.isArray(body.tags) || body.tags.length > 30) return 'invalid-tags'
-    if (body.tags.some((tag) => typeof tag !== 'string' || tag.length > 50)) return 'invalid-tags'
+    if (!Array.isArray(body.tags) || body.tags.length > MAX_TAGS) return 'invalid-tags'
+    if (body.tags.some((tag) => typeof tag !== 'string' || tag.length > MAX_TAG_CHARS)) {
+      return 'invalid-tags'
+    }
   }
   if (body.version !== undefined && !Number.isInteger(body.version)) return 'invalid-version'
   return null

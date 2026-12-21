@@ -4,7 +4,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   CREDIT_PACKS,
+  DEFAULT_MAX_MARKDOWN,
   FREE_QUOTA_OPS,
+  HARD_MAX_MARKDOWN,
+  MAX_TITLE_CHARS,
   PRICES,
   STORAGE_LIMIT_BYTES,
   accountState,
@@ -323,6 +326,76 @@ describe('validación y muro de storage', () => {
     })
     expect(result.ok).toBe(true)
     expect(store.docs.get('allowance/owner')).toMatchObject({ storageBytes: STORAGE_LIMIT_BYTES })
+  })
+})
+
+describe('validación del body (P0: topes alineados con firestore.rules)', () => {
+  const saveBody = (store: ReturnType<typeof seed>, payload: Record<string, unknown>) =>
+    executeNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      kind: 'body',
+      opId: 'op_bodyeeeeeeee',
+      payload,
+      now,
+    })
+
+  it('un maxChars gigante no sube el techo: manda el límite duro', async () => {
+    const store = seed()
+    const result = await saveBody(store, {
+      markdown: 'x'.repeat(HARD_MAX_MARKDOWN + 1),
+      maxChars: 9_999_999,
+    })
+    expect(result).toMatchObject({ ok: false, status: 400, error: 'invalid-markdown-length' })
+    expect(store.docs.has('notes/n1/body/main')).toBe(false)
+    // Rechazar tampoco cobra: la cuota del día queda intacta.
+    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toBeUndefined()
+  })
+
+  it('el cliente puede bajar el techo, nunca subirlo', async () => {
+    const store = seed()
+    const result = await saveBody(store, { markdown: 'x'.repeat(11), maxChars: 10 })
+    expect(result).toMatchObject({ ok: false, status: 400, error: 'invalid-markdown-length' })
+  })
+
+  it('un canvas entra hasta el techo duro y se cobra', async () => {
+    const store = seed()
+    const result = await saveBody(store, {
+      markdown: 'x'.repeat(HARD_MAX_MARKDOWN),
+      maxChars: HARD_MAX_MARKDOWN,
+    })
+    expect(result.ok).toBe(true)
+    expect(result.allowance.opsUsed).toBe(3)
+    expect(store.docs.get('notes/n1')).toMatchObject({ markdownBytes: HARD_MAX_MARKDOWN })
+  })
+
+  it('una nota normal sigue cortando en el tope por defecto', async () => {
+    const store = seed()
+    const result = await saveBody(store, { markdown: 'x'.repeat(DEFAULT_MAX_MARKDOWN + 1) })
+    expect(result).toMatchObject({ ok: false, status: 400, error: 'invalid-markdown-length' })
+  })
+
+  it('acepta un título de 300 caracteres y rechaza 301', async () => {
+    const store = seed()
+    const largo = await saveBody(store, { markdown: 'hola', title: 't'.repeat(301) })
+    expect(largo).toMatchObject({ ok: false, status: 400, error: 'invalid-title' })
+    expect(store.docs.get('notes/n1')).toMatchObject({ title: 'Nota' })
+
+    const justo = await saveBody(store, {
+      markdown: 'hola',
+      title: 't'.repeat(MAX_TITLE_CHARS),
+      opId: 'op_bodyffffffff',
+    })
+    expect(justo.ok).toBe(true)
+    expect(store.docs.get('notes/n1')).toMatchObject({ title: 't'.repeat(MAX_TITLE_CHARS) })
+  })
+
+  it('acepta 30 tags y rechaza 31', async () => {
+    const store = seed()
+    const tags = Array.from({ length: 31 }, (_, i) => `tag${i}`)
+    const result = await saveBody(store, { markdown: 'hola', tags })
+    expect(result).toMatchObject({ ok: false, status: 400, error: 'invalid-tags' })
+    expect((await saveBody(store, { markdown: 'hola', tags: tags.slice(0, 30) })).ok).toBe(true)
   })
 })
 
