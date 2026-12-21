@@ -67,6 +67,9 @@ export const docPath = {
   folder: (folderId) => `folders/${folderId}`,
   noteBody: (noteId) => `notes/${noteId}/body/main`,
   noteBlock: (noteId, opId) => `notes/${noteId}/updates/${opId}`,
+  /** Subcolecciones: se vacían fuera de la transacción, son N documentos. */
+  noteBlocks: (noteId) => `notes/${noteId}/updates`,
+  notePresence: (noteId) => `notes/${noteId}/presence`,
   noteManifest: (noteId) => `notes/${noteId}/collab/manifest`,
   admin: (uid) => `admins/${uid}`,
   allowance: (uid) => `allowance/${uid}`,
@@ -281,7 +284,12 @@ export function validCompact(payload) {
   return null
 }
 
-function byteLength(text) {
+/**
+ * El stock de storage se mide en bytes UTF-8 del markdown, no en caracteres: un
+ * acento ocupa dos y el precio publicado es por byte. La reconciliación
+ * (`scripts/reconcile-storage.mjs`) tiene que sumar con la misma regla.
+ */
+export function utf8Bytes(text) {
   return Buffer.byteLength(String(text ?? ''), 'utf8')
 }
 
@@ -378,7 +386,7 @@ export async function executeNoteOperation(store, input) {
       const previousBody = await tx.get(docPath.noteBody(noteId))
       const previousMarkdown = previousBody?.markdown ?? note.markdown ?? ''
       storageDelta =
-        byteLength(payload.markdown) - byteLength(typeof previousMarkdown === 'string' ? previousMarkdown : '')
+        utf8Bytes(payload.markdown) - utf8Bytes(typeof previousMarkdown === 'string' ? previousMarkdown : '')
       const allowance = (await tx.get(docPath.allowance(payerUid))) ?? {}
       storageNow = Math.max(0, Number(allowance.storageBytes ?? 0))
       if (!admin && storageNow + storageDelta > STORAGE_LIMIT_BYTES) {
@@ -529,6 +537,84 @@ export async function executeNoteOperation(store, input) {
       }),
     }
   })
+}
+
+/**
+ * Reconciliación del stock: suma los bytes de cada nota por dueño. Es la regla
+ * que aplica `scripts/reconcile-storage.mjs` cuando `allowance/{uid}.storageBytes`
+ * quedó desviado. El resultado **reemplaza** el stock, no lo ajusta: sumar un
+ * delta sobre un número que ya está mal conserva el error.
+ */
+export function aggregateStorage(entries) {
+  const totals = {}
+  for (const entry of entries ?? []) {
+    const ownerId = entry?.ownerId
+    if (typeof ownerId !== 'string' || !ownerId) continue
+    const bytes = Math.max(0, Number(entry?.bytes) || 0)
+    totals[ownerId] = (totals[ownerId] ?? 0) + bytes
+  }
+  return totals
+}
+
+/**
+ * Borrar una nota es la única operación que **devuelve** stock de storage, y por
+ * eso es la única que no se cobra ni se frena: si borrar costara una operación,
+ * una cuenta en `storage-over` con la cuota del día agotada quedaría encerrada —
+ * y borrar es justamente el camino de salida (D6, `docs/prepaid-usage-model.md`).
+ *
+ * Solo borra el dueño, igual que `firestore.rules`: un editor invitado puede
+ * escribir la nota, no hacer desaparecer el documento de otro.
+ */
+export async function deleteNoteOperation(store, input) {
+  const { senderUid, noteId } = input ?? {}
+  if (!senderUid) return failure(401, 'unauthenticated')
+  if (typeof noteId !== 'string' || !noteId) return failure(400, 'missing-note')
+  if (!NOTE_ID.test(noteId)) return failure(400, 'invalid-note')
+
+  const result = await store.runTransaction(async (tx) => {
+    const note = await tx.get(docPath.note(noteId))
+    // DELETE es idempotente: el reintento de un cliente que perdió la respuesta
+    // encuentra la nota ya borrada y no es un error ni una segunda devolución.
+    if (!note) {
+      return { ok: true, id: noteId, kind: 'delete', idempotent: true, deleted: false, freedBytes: 0 }
+    }
+    if (note.ownerId !== senderUid) return failure(403, 'forbidden')
+
+    // Una nota escrita antes de que existiera `body/main` lleva el markdown en el
+    // propio documento; el stock lo contó igual, así que el borrado lo devuelve.
+    const body = await tx.get(docPath.noteBody(noteId))
+    const markdown =
+      typeof body?.markdown === 'string'
+        ? body.markdown
+        : typeof note.markdown === 'string'
+          ? note.markdown
+          : ''
+    const freedBytes = utf8Bytes(markdown)
+    const allowance = (await tx.get(docPath.allowance(senderUid))) ?? {}
+    const storageBefore = Math.max(0, Number(allowance.storageBytes ?? 0))
+    const storageBytes = Math.max(0, storageBefore - freedBytes)
+
+    // La nota, su body y su manifest van en la misma transacción que el stock:
+    // no hay camino donde la nota desaparezca y los bytes queden cobrados.
+    tx.delete(docPath.noteBody(noteId))
+    tx.delete(docPath.noteManifest(noteId))
+    tx.delete(docPath.note(noteId))
+    tx.set(docPath.allowance(senderUid), { storageBytes }, { merge: true })
+
+    return { ok: true, id: noteId, kind: 'delete', idempotent: false, deleted: true, freedBytes }
+  })
+
+  // El log y la presencia son N documentos (un log Yjs llega a cientos): se
+  // vacían después del commit. Si eso falla, lo que queda es documentación
+  // colgada cuyo padre ya no existe — nadie la puede leer, no la cuenta el stock
+  // y revertir el borrado por eso sería peor.
+  if (result?.ok && result.deleted && typeof store.deleteCollection === 'function') {
+    for (const collection of [docPath.noteBlocks(noteId), docPath.notePresence(noteId)]) {
+      await store.deleteCollection(collection).catch(() => undefined)
+    }
+  }
+
+  return result
 }
 
 /** Lo que se muestra en la UI: cuota del día, saldo y estado, sin escribir nada. */

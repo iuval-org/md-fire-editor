@@ -78,6 +78,12 @@ const post = (path: string, body: unknown, token = 'good', headers: Record<strin
     body: JSON.stringify(body),
   })
 
+const del = (path: string, token = 'good') =>
+  fetch(`${base}${path}`, {
+    method: 'DELETE',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  })
+
 describe('proxy HTTP', () => {
   beforeEach(async () => {
     await start()
@@ -275,5 +281,75 @@ describe('portal de tarjetas', () => {
     expect(createPortalSession).toHaveBeenCalledWith(
       expect.objectContaining({ uid: 'owner', returnUrl: 'https://app.test/ok' })
     )
+  })
+})
+
+describe('borrado de una nota por HTTP', () => {
+  it('borra la nota y devuelve los bytes al stock', async () => {
+    await start({}, {})
+    const saved = await post('/v1/notes/n1/body', {
+      opId: 'op_bodyaaaaaaaa',
+      body: { markdown: '# hola', version: 1 },
+    })
+    expect(saved.status).toBe(200)
+    expect(store.docs.get('allowance/owner')).toMatchObject({ storageBytes: 6 })
+
+    const response = await del('/v1/notes/n1')
+    const receipt = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(receipt).toMatchObject({
+      ok: true,
+      id: 'n1',
+      kind: 'delete',
+      idempotent: false,
+      deleted: true,
+      freedBytes: 6,
+    })
+    expect(store.docs.has('notes/n1')).toBe(false)
+    expect(store.docs.has('notes/n1/body/main')).toBe(false)
+    expect(store.docs.get('allowance/owner')).toMatchObject({ storageBytes: 0 })
+  })
+
+  it('el reintento de un borrado no es un error', async () => {
+    await start({}, {})
+    expect((await del('/v1/notes/n1')).status).toBe(200)
+    const again = await del('/v1/notes/n1')
+
+    expect(again.status).toBe(200)
+    expect(await again.json()).toMatchObject({ ok: true, idempotent: true, deleted: false })
+  })
+
+  it('no borra la nota de otra persona', async () => {
+    await start({ 'notes/n1': noteDoc({ ownerId: 'otro', roles: { otro: 'owner' }, memberIds: ['otro'] }) })
+    const response = await del('/v1/notes/n1')
+
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ error: 'forbidden' })
+    expect(store.docs.has('notes/n1')).toBe(true)
+  })
+
+  it('pide token y el método DELETE', async () => {
+    await start({}, {})
+    expect((await del('/v1/notes/n1', '')).status).toBe(401)
+    expect((await del('/v1/notes/n1', 'bad')).status).toBe(401)
+    // GET sobre la ruta de borrado: el método importa, el id no.
+    const wrong = await fetch(`${base}/v1/notes/n1`, { headers: { Authorization: 'Bearer good' } })
+    expect(wrong.status).toBe(405)
+  })
+
+  it('anuncia DELETE en el preflight de CORS', async () => {
+    await start({}, {})
+    const response = await fetch(`${base}/v1/notes/n1`, { method: 'OPTIONS' })
+    expect(response.status).toBe(204)
+    expect(response.headers.get('access-control-allow-methods')).toContain('DELETE')
+  })
+
+  it('un id con %2F no baja a un subdocumento', async () => {
+    await start({}, {})
+    const response = await del(`/v1/notes/${encodeURIComponent('n1/collab/manifest')}`)
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ error: 'invalid-note' })
+    expect(store.docs.has('notes/n1')).toBe(true)
   })
 })

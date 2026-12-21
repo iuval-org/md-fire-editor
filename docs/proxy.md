@@ -15,12 +15,12 @@ Código: `server/` (JS ESM, sin framework). Tests: `tests/proxy-core.test.ts`,
 
 | Etapa | Estado | Nota |
 |---|---|---|
-| **E1** proxy del canal caliente | **parcial** | `block` (1 escritura), `body` (3) y `compact` (1 + N borrados) por HTTP. Presencia sigue del cliente: cobrarla antes de separar modo liviano rompería la cuota gratuita (§7). |
+| **E1** proxy del canal caliente | **parcial** | `block` (1 escritura), `body` (3), `compact` (1 + N borrados) y `DELETE` de nota (0) por HTTP. Presencia sigue del cliente: cobrarla antes de separar modo liviano rompería la cuota gratuita (§7). |
 | **E2** cerrar escrituras directas | **hecho, apagado** | Interruptor `config/proxy.enforced` en las rules: bloques y `body` update. Se prende después del despliegue. |
 | **E3** cuota + débito + libro | **hecho** | `allowance/{uid}/days/{d}`, débito del saldo, libro inmutable, idempotencia por `opId`, reserva por operación (nunca negativo) y aviso de saldo bajo en el cliente. |
 | **E6** checkout MoR | **hecho (Polar)** | Checkout con precio ad-hoc por pack, webhook `order.paid` con Standard Webhooks, packs $1/$5/$20 y vencimiento a 24 meses. |
 | E4 agents/MCP por el proxy | pendiente | Hoy los agentes escriben por REST con su propio token. |
-| **E5** storage exacto + compactación server-side | **parcial** | El stock se mueve en cada `body` y la compactación (manifest + borrados) ya la escribe el proxy, cobrando los borrados. Falta el cargo mensual por MB extra. |
+| **E5** storage exacto + compactación server-side | **parcial** | El stock se mueve en cada `body` y en cada `DELETE` de nota; la compactación (manifest + borrados) ya la escribe el proxy, cobrando los borrados. Falta el cargo mensual por MB extra. |
 | E7 retirar `usage`/copy | pendiente | `usage` sigue siendo el contador de transparencia del cliente. |
 
 ## 2. API
@@ -35,6 +35,7 @@ Todas las rutas salvo el health check y el webhook piden
 | `POST` | `/v1/notes/{noteId}/blocks` | `{ opId, block }` | recibo de la operación |
 | `POST` | `/v1/notes/{noteId}/body` | `{ opId, body }` | recibo de la operación |
 | `POST` | `/v1/notes/{noteId}/compact` | `{ opId, compact: { blockIds, manifest } }` | recibo (hasta 400 borrados por mensaje) |
+| `DELETE` | `/v1/notes/{noteId}` | — | `{ ok, id, kind: "delete", idempotent, deleted, freedBytes }` |
 | `POST` | `/v1/billing/checkout` | `{ amountUsd, successUrl? }` ($1 a $100) | `{ url, id, amountUsd }` |
 | `POST` | `/v1/billing/portal` | `{ returnUrl? }` | `{ url, id }` (portal de Polar para guardar la tarjeta) |
 | `POST` | `/v1/billing/webhook` | evento del MoR (crudo) | `{ ok, idempotent }` |
@@ -65,6 +66,12 @@ Rechazos (no escriben nada, `402`):
 
 `403 forbidden` = el ACL de la nota (o de su carpeta) no le da escritura al
 remitente; `404 note-not-found`; `400` = payload inválido (no se cobra).
+
+`DELETE` es la excepción al orden de decisión (§3): no cobra, no consume cuota y
+no se frena en `storage-over` — es el camino de salida (ticket #15). Solo el
+dueño borra (`note.ownerId == senderUid`, igual que `firestore.rules`), y es
+idempotente: un reintento encuentra la nota ya borrada y responde
+`idempotent: true, deleted: false, freedBytes: 0` en lugar de `404`.
 
 ### 2.1 Topes del body
 
@@ -119,7 +126,7 @@ llega el webhook `order.paid`, con el mismo `creditTopUp` idempotente por
 |---|---|
 | `notes/{id}`, `notes/{id}/body/main` | contenido, en la misma transacción del cobro |
 | `notes/{id}/updates/{opId}` | bloque del log Yjs (el `opId` es el id) |
-| `allowance/{uid}` | `storageBytes` (stock, se mueve con cada `body`) |
+| `allowance/{uid}` | `storageBytes` (stock: sube con cada `body`, baja con cada `DELETE` de nota, nunca bajo 0) |
 | `allowance/{uid}/days/{YYYY-MM-DD}` | `opsUsed`, `writes`, `deletes`, `quota`, `renewsAt` |
 | `credits/{uid}` | `balanceUsd`, `totalToppedUpUsd`, `expiresAt` (24 meses) |
 | `credits/{uid}/ledger/{id}` | asiento inmutable: `usage` (−) o `topup` (+) |
@@ -129,6 +136,27 @@ llega el webhook `order.paid`, con el mismo `creditTopUp` idempotente por
 Desvío documentado respecto de §3.5: el stock de storage vive en
 `allowance/{uid}`, no repetido por día — un stock por día no significa nada y se
 desincroniza. La cuota sí es por día.
+
+### 4.1 Reconciliar el stock de storage
+
+`storageBytes` lo mueven dos operaciones: el `body` (delta) y el `DELETE` de la
+nota (resta del body, con piso en 0). Si algo escribe por fuera del proxy —un
+cliente viejo, un `deleteDoc` directo, un script a mano— el número queda
+desviado, y una cuenta inflada en `storage-over` no puede volver a escribir.
+
+`scripts/reconcile-storage.mjs` recalcula el stock desde las notas reales y lo
+**reemplaza** (no ajusta un delta sobre un valor que ya está mal):
+
+```bash
+node scripts/reconcile-storage.mjs --dry-run        # informa, no escribe
+node scripts/reconcile-storage.mjs                  # reescribe allowance/{uid}.storageBytes
+node scripts/reconcile-storage.mjs --uid <uid>      # una sola cuenta
+```
+
+Suma los bytes UTF-8 de `notes/{id}/body/main.markdown` (o del `markdown` inline
+de una nota anterior a ese documento) por `ownerId`, y recorre también las
+cuentas con stock aunque ya no tengan notas: ese es justamente el caso que hay
+que arreglar.
 
 ## 5. Despliegue
 
@@ -295,9 +323,9 @@ escritorio) es la que E2/E4 van a cerrar.
 - **Storage**: el cargo mensual por MB extra no se debita todavía (E5).
 
 **Verificado**: el adaptador de Firestore corre contra el emulador en
-`tests/proxy-store.integration.test.ts` (5 casos: transacción, idempotencia, débito, libro,
-`DELETE_FIELD`, rechazo sin escritura). El servicio desplegado arrancó, sirve `/health` y
-rechaza tokens inválidos con `401`.
+`tests/proxy-store.integration.test.ts` (7 casos: transacción, idempotencia, débito, libro,
+`DELETE_FIELD`, rechazo sin escritura y borrado con devolución del stock). El servicio
+desplegado arrancó, sirve `/health` y rechaza tokens inválidos con `401`.
 
 **Sin verificar todavía**: `verifyIdToken` con un ID token real de usuario — nadie escribió
 desde una sesión firmada después del despliegue. La prueba de 30 segundos: abrir la app,

@@ -4,6 +4,7 @@ import { creditTopUp } from './billing.mjs'
 import {
   MAX_TOP_UP_USD,
   MIN_TOP_UP_USD,
+  deleteNoteOperation,
   describeAccount,
   executeNoteOperation,
 } from './core.mjs'
@@ -11,7 +12,7 @@ import {
 const MAX_BODY_BYTES = 1024 * 1024
 
 const CORS_HEADERS = {
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Op-Id',
   'Access-Control-Max-Age': '600',
 }
@@ -229,6 +230,21 @@ export function createProxyHandler({
           cancelUrl: safeReturnUrl(payload.cancelUrl, allowedOrigins),
         })
         json(res, 200, { ...session, amountUsd }, cors)
+        return
+      }
+
+      // Borrar devuelve el stock de storage, así que es el proxy el que borra:
+      // un `deleteDoc` del cliente dejaba `allowance/{uid}.storageBytes` inflado
+      // para siempre (ticket #15).
+      const deleteRoute = /^\/v1\/notes\/([^/]+)$/.exec(path)
+      if (deleteRoute) {
+        if (req.method !== 'DELETE') throw new HttpError(405, 'method-not-allowed')
+        const noteId = decodeURIComponent(deleteRoute[1])
+        const result = await deleteNoteOperation(store, {
+          senderUid: identity.uid,
+          noteId,
+        })
+        sendOperation(res, result, cors)
         return
       }
 
