@@ -1,8 +1,38 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
 import * as Y from 'yjs'
+
+/**
+ * The durable draft the transport would find in IndexedDB. Empty by default, so
+ * every other test in this file opens a note with nothing to recover.
+ */
+const { pendingRecords } = vi.hoisted(() => ({
+  pendingRecords: new Map<string, { state: Uint8Array; queue: Uint8Array; savedAt: number }>(),
+}))
+
+vi.mock('../src/lib/collab/pendingQueue', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/collab/pendingQueue')>()
+  return {
+    ...actual,
+    openPendingQueue: () => ({
+      has: (noteId: string) => pendingRecords.has(noteId),
+      // One macrotask, like a real IndexedDB read: the draft always lands
+      // after the first render, which is the race the seed has to lose.
+      read: async (noteId: string) => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        return pendingRecords.get(noteId) ?? null
+      },
+      write: async (noteId: string, record: { state: Uint8Array; queue: Uint8Array; savedAt: number }) => {
+        pendingRecords.set(noteId, record)
+      },
+      clear: async (noteId: string) => {
+        pendingRecords.delete(noteId)
+      },
+    }),
+  }
+})
 import { Editor } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
@@ -36,6 +66,7 @@ afterEach(() => {
   roots.forEach((r) => act(() => r.unmount()))
   roots = []
   document.body.innerHTML = ''
+  pendingRecords.clear()
 })
 
 describe('inline tag rendering', () => {
@@ -205,6 +236,57 @@ describe('<CollaborativeEditor />', () => {
     expect(text).toContain('Actualizado por el agente')
     expect(text).toContain('contenido nuevo')
     expect(text).not.toContain('contenido viejo')
+  })
+
+  // The acceptance criterion of the durable draft: reload in the middle of
+  // typing with no network, and the text is still there — once, not twice.
+  it('shows the recovered draft instead of the body the note still carries', async () => {
+    const recovered = 'tipeado sin red'
+    const previous = new Y.Doc()
+    const headless = new Editor({
+      element: document.createElement('div'),
+      extensions: [
+        StarterKit.configure({ undoRedo: false }),
+        Collaboration.configure({ document: previous, field: 'content' }),
+        Markdown.configure({ html: false }),
+      ],
+    })
+    headless.commands.setContent(`# Original\n\ncontenido viejo\n\n${recovered}`)
+    const state = Y.encodeStateAsUpdate(previous)
+    headless.destroy()
+    previous.destroy()
+
+    const recoveredNote = { ...note, id: 'n-recovered' }
+    pendingRecords.set(recoveredNote.id, { state, queue: state, savedAt: 1 })
+
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    roots.push(root)
+
+    await act(async () => {
+      root.render(
+        <CollaborativeEditor
+          note={recoveredNote}
+          // The note still carries what the server had: the body without the
+          // unsent text.
+          body={'# Original\n\ncontenido viejo'}
+          uid="u1"
+          userName="Ana"
+          editable
+          onMarkdownChange={() => undefined}
+          onPresence={() => undefined}
+          onStatus={() => undefined}
+        />
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const text = container.querySelector('.ProseMirror')?.textContent ?? ''
+    expect(text).toContain(recovered)
+    // Seeding on top of the recovered document would have inserted it twice.
+    expect(text.match(/contenido viejo/g)).toHaveLength(1)
   })
 
   it('puts the caret in the body when the title asks for it', async () => {

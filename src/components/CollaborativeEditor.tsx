@@ -104,6 +104,24 @@ export function CollaborativeEditor({
 
   useEffect(() => () => session.release(owner), [session, owner])
 
+  /**
+   * A durable draft (unsent edits from the last session) is applied after the
+   * first render. Until it lands, neither the seed nor the external-write
+   * reconcile may run: both write the note body over the document, and the
+   * recovered text is newer than that body.
+   */
+  const [localReady, setLocalReady] = useState(!session.pendingOnDisk)
+  useEffect(() => {
+    if (localReady) return
+    let alive = true
+    void session.whenLocalStateReady.then(() => {
+      if (alive) setLocalReady(true)
+    })
+    return () => {
+      alive = false
+    }
+  }, [session, localReady])
+
   // Report provider counters periodically so the usage page stays cheap (one
   // write every 30 s at most, never per keystroke).
   useEffect(() => {
@@ -156,15 +174,28 @@ export function CollaborativeEditor({
             if (markdown.length <= MAX_MARKDOWN_BYTES) changeRef.current(markdown)
           },
         })
-        const fragment = session.doc.getXmlFragment('content')
-        // Only the first view of a note may seed it: the second one renders
-        // what the shared document already holds.
-        if (session.claimSeed(owner) && fragment.length === 0 && body.trim()) {
-          setContentOutsideHistory(instance, body)
+        const seed = () => {
+          if (instance.isDestroyed) return
+          const fragment = session.doc.getXmlFragment('content')
+          // Only the first view of a note may seed it: the second one renders
+          // what the shared document already holds.
+          if (session.claimSeed(owner) && fragment.length === 0 && body.trim()) {
+            setContentOutsideHistory(instance, body)
+          }
+          // Seeding fires `update` too. Emitting that echo made every *open* bump
+          // `updatedAt`, reordering the note inside its folder.
+          const markdown = markdownOf(instance)
+          emitter.adopt(markdown)
+          // A recovered draft is newer than the body the note carries: publish
+          // it so the note — and the reconcile below — agree with what is on
+          // screen instead of replacing it with the older text. Only the
+          // recovery path does this, and it always runs after the render.
+          if (session.pendingOnDisk && markdown !== body) changeRef.current(markdown)
         }
-        // Seeding fires `update` too. Emitting that echo made every *open* bump
-        // `updatedAt`, reordering the note inside its folder.
-        emitter.adopt(markdownOf(instance))
+        // A recovered draft is applied asynchronously. Seeding before it lands
+        // would insert the body a second time, on top of the recovered text.
+        if (session.pendingOnDisk) void session.whenLocalStateReady.then(seed)
+        else seed()
       },
       onUpdate: ({ transaction }) => {
         // A Yjs-originated change comes from another view (a split showing the
@@ -186,16 +217,22 @@ export function CollaborativeEditor({
   // Reconcile external writes (agent CLI, another device, an import). The
   // shared document has one writer: if every view applied the note's markdown,
   // two panes showing the same note would insert it twice.
+  /** The body the note carried before a recovered draft was applied. */
+  const staleBodyRef = useRef<string | null>(session.pendingOnDisk ? (body ?? '') : null)
   useEffect(() => {
-    if (!editor || editor.isDestroyed || !session.isPrimary(owner)) return
+    if (!editor || editor.isDestroyed || !session.isPrimary(owner) || !localReady) return
     const incoming = body ?? ''
+    // The note has not caught up with the recovered draft yet: applying its old
+    // body would delete the text that was just recovered.
+    if (staleBodyRef.current !== null && incoming === staleBodyRef.current) return
+    staleBodyRef.current = null
     const current = markdownOf(editor)
     if (!incoming || incoming === current) return
     // Adopt before applying: the `update` this triggers must not look like a
     // local edit (it would be written straight back).
     emitter.adopt(incoming)
     setContentOutsideHistory(editor, incoming)
-  }, [editor, body, emitter, session, owner])
+  }, [editor, body, emitter, session, owner, localReady])
 
   useEffect(() => {
     if (!focusSignal || !ready || !editor || editor.isDestroyed || !editable) return
