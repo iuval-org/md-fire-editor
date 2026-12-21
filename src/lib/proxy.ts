@@ -53,13 +53,28 @@ export interface Account {
   state: AccountState
 }
 
+/**
+ * Un fallo del proxy que trae su status HTTP. El status es lo que decide si
+ * reintentar: sin él, el cliente solo veía el texto y reintentaba para siempre
+ * un `403` o un `400`.
+ */
+export class ProxyError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ProxyError'
+    this.status = status
+  }
+}
+
 /** Rechazo de negocio del proxy: no es un fallo de red, es un tope. */
-export class ProxyRejection extends Error {
+export class ProxyRejection extends ProxyError {
   code = 'quota'
   state: AccountState
 
   constructor(message: string, state: AccountState) {
-    super(message)
+    super(message, 402)
     this.name = 'ProxyRejection'
     this.state = state
   }
@@ -94,28 +109,38 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
       const state = body.state ?? 'free-exhausted'
       throw new ProxyRejection(rejectionMessage(state), state)
     }
-    throw new Error(body.error ?? `proxy ${response.status}`)
+    // `403` es el ACL de la nota (docs/proxy.md §2), no un fallo de red: el
+    // mensaje tiene que decirlo, no mostrar `forbidden`.
+    if (response.status === 403) throw new ProxyError(t('error.noPermissionEdit'), 403)
+    throw new ProxyError(body.error ?? `proxy ${response.status}`, response.status)
   }
   return (await response.json()) as T
 }
 
+/**
+ * El `opId` lo genera quien reintenta, no esta función: un reintento del mismo
+ * payload tiene que mandar el mismo id para que el proxy lo reconozca como la
+ * misma operación y no lo cobre dos veces (docs/proxy.md §3, punto 3).
+ */
 export function postBlock(
   noteId: string,
-  block: { v: number; jid: number; hash: string; bytes: number; data: string; clientId: number }
+  block: { v: number; jid: number; hash: string; bytes: number; data: string; clientId: number },
+  opId: string
 ): Promise<Receipt> {
   return call<Receipt>(`/v1/notes/${encodeURIComponent(noteId)}/blocks`, {
     method: 'POST',
-    body: JSON.stringify({ opId: newOpId(), block }),
+    body: JSON.stringify({ opId, block }),
   })
 }
 
 export function postBody(
   noteId: string,
-  body: { markdown: string; title?: string; tags?: string[]; version?: number; maxChars?: number }
+  body: { markdown: string; title?: string; tags?: string[]; version?: number; maxChars?: number },
+  opId: string
 ): Promise<Receipt> {
   return call<Receipt>(`/v1/notes/${encodeURIComponent(noteId)}/body`, {
     method: 'POST',
-    body: JSON.stringify({ opId: newOpId(), body }),
+    body: JSON.stringify({ opId, body }),
   })
 }
 
@@ -136,11 +161,12 @@ export interface Manifest {
  */
 export function postCompact(
   noteId: string,
-  compaction: { blockIds: string[]; manifest: Manifest }
+  compaction: { blockIds: string[]; manifest: Manifest },
+  opId: string
 ): Promise<Receipt> {
   return call<Receipt>(`/v1/notes/${encodeURIComponent(noteId)}/compact`, {
     method: 'POST',
-    body: JSON.stringify({ opId: newOpId(), compact: compaction }),
+    body: JSON.stringify({ opId, compact: compaction }),
   })
 }
 
