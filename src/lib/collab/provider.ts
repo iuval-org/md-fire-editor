@@ -15,9 +15,10 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore'
 import { db as defaultDb } from '../../firebase'
-import { postBlock, postCompact, proxyEnabled } from '../proxy'
+import { newOpId, postBlock, postCompact, ProxyRejection, proxyEnabled } from '../proxy'
 import { base64ToBytes, bytesToBase64, sha256Hex } from './encoding'
 import { openLocalChannel, type LocalChannel, type LocalChannelFactory } from './localChannel'
+import { backoffDelay, isRetryable, msUntilUtcMidnight } from './retry'
 import { classifyTransportError } from './transportError'
 import { isLocalMode } from '../localStore'
 
@@ -75,6 +76,21 @@ interface BlockDoc {
 }
 
 /**
+ * One merged write, with the ids it was born with.
+ *
+ * `jid` orders the log; `opId` is the proxy's idempotency key (the block doc is
+ * keyed by it). Both are allocated once, before the first attempt, so a retry
+ * re-sends the *same* operation instead of inventing a new one.
+ */
+interface OutgoingBatch {
+  opId: string
+  jid: number
+  hash: string
+  bytes: Uint8Array
+  data: string
+}
+
+/**
  * Yjs transport over Firestore, block based.
  *
  * Layout
@@ -109,6 +125,13 @@ export class FirestoreYjsProvider {
   private unsubs: Unsubscribe[] = []
   private queued: Uint8Array[] = []
   private queuedBytes = 0
+  /** Batches that failed transiently, oldest first, each keeping its ids. */
+  private pending: OutgoingBatch[] = []
+  /** Consecutive transient failures; drives the backoff window. */
+  private attempt = 0
+  /** Message of a business rejection: automatic flushing is paused until `retry()`. */
+  private halted: string | null = null
+  private haltTimer: ReturnType<typeof setTimeout> | null = null
   private flushTimer: ReturnType<typeof setTimeout> | null = null
   private inflight = 0
   /**
@@ -263,7 +286,18 @@ export class FirestoreYjsProvider {
     )
   }
 
-  private handleOnline = () => this.setStatus({ offline: false })
+  private handleOnline = () => {
+    this.setStatus({ offline: false })
+    // Reconnecting says nothing about a quota or an ACL wall, but it does make
+    // the backoff pointless: try now instead of waiting out the window.
+    if (this.halted) return
+    this.attempt = 0
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = null
+    }
+    void this.flush()
+  }
 
   private handleOffline = () => this.setStatus({ offline: true, connected: false })
 
@@ -292,100 +326,166 @@ export class FirestoreYjsProvider {
     })
     this.queued.push(update)
     this.queuedBytes += update.byteLength
-    this.setStatus({ pendingWrites: this.queued.length })
+    this.syncPending()
     // Trailing throttle: the first edit arms the timer, later edits join it.
-    if (!this.flushTimer) {
-      this.flushTimer = setTimeout(() => {
-        this.flushTimer = null
-        void this.flush()
-      }, FLUSH_MS)
-    }
+    // While a rejection holds the queue, arming it would only burn timers.
+    if (!this.halted) this.scheduleFlush(FLUSH_MS)
+  }
+
+  private syncPending(): void {
+    this.setStatus({ pendingWrites: this.queued.length + this.pending.length })
+  }
+
+  private scheduleFlush(delay: number): void {
+    if (this.destroyed || this.halted || this.flushTimer) return
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null
+      void this.flush()
+    }, delay)
   }
 
   private async flush(): Promise<void> {
-    if (!this.fs || this.queued.length === 0) return
+    if (!this.fs || this.halted) return
     if (this.inflight >= MAX_INFLIGHT) {
       // Backpressure: retry shortly instead of piling writes up.
-      if (!this.flushTimer) {
-        this.flushTimer = setTimeout(() => {
-          this.flushTimer = null
-          void this.flush()
-        }, FLUSH_MS)
-      }
+      this.scheduleFlush(FLUSH_MS)
       return
     }
 
+    // A batch that already failed goes first, with the ids it was built with.
+    const batch = this.pending.shift() ?? (await this.takeQueuedBatch())
+    if (!batch) return
+
+    this.inflight++
+    try {
+      await this.send(batch)
+      this.attempt = 0
+      this.stats.blocksWritten++
+      this.stats.bytesWritten += batch.bytes.byteLength
+      this.logBytes += batch.data.length
+      this.setStatus({ error: null })
+    } catch (err) {
+      // The batch is never dropped: the text is the user's. It keeps its `opId`,
+      // so a write that committed before its answer was lost is not charged
+      // twice, and its `jid`, so a retry cannot collide with a newer batch.
+      this.pending.unshift(batch)
+      if (isRetryable(err)) {
+        this.attempt++
+        this.setTransportError(err)
+      } else {
+        this.halt(err)
+      }
+    } finally {
+      this.inflight--
+      this.syncPending()
+    }
+
+    if (this.halted) return
+    if (this.pending.length > 0) this.scheduleFlush(backoffDelay(this.attempt))
+    else if (this.queued.length > 0) this.scheduleFlush(FLUSH_MS)
+    void this.maybeCompact()
+  }
+
+  /**
+   * Turns the queued updates into one batch. The ids are allocated here, once:
+   * allocating them per attempt is what let two concurrent failures collide on
+   * a `jid` (the rollback handed the same number out twice) and what made a
+   * retry after a timeout look like a brand-new operation to the proxy.
+   */
+  private async takeQueuedBatch(): Promise<OutgoingBatch | null> {
+    if (this.queued.length === 0) return null
     const merged = this.queued.length === 1 ? this.queued[0] : Y.mergeUpdates(this.queued)
     const data = bytesToBase64(merged)
+    this.queued = []
+    this.queuedBytes = 0
 
     if (data.length > MAX_BLOCK_CHARS) {
       // Cannot split a Yjs update; surface it instead of silently losing text.
-      this.queued = []
-      this.queuedBytes = 0
       this.setStatus({
-        pendingWrites: 0,
         error: t('error.updateTooLarge', { kb: Math.round(merged.byteLength / 1024) }),
       })
+      this.syncPending()
+      return null
+    }
+
+    return {
+      opId: newOpId(),
+      jid: this.nextJid++,
+      hash: await sha256Hex(merged),
+      bytes: merged,
+      data,
+    }
+  }
+
+  private async send(batch: OutgoingBatch): Promise<void> {
+    const block = {
+      v: BLOCK_VERSION,
+      jid: batch.jid,
+      hash: batch.hash,
+      bytes: batch.bytes.byteLength,
+      data: batch.data,
+      clientId: this.doc.clientID,
+    }
+    if (proxyEnabled) {
+      // El proxy es el único escritor: resuelve ACL, cuota y saldo, y debita
+      // en la misma transacción (docs/prepaid-usage-model.md §3.6).
+      const receipt = await postBlock(this.noteId, block, batch.opId)
+      // El bloque llega por el listener con el id del opId: registrarlo ya
+      // evita aplicarlo dos veces y deja que la compactación lo pode.
+      this.appliedIds.add(receipt.id)
       return
     }
+    const ref = await addDoc(collection(this.fs!, 'notes', this.noteId, 'updates'), {
+      ...block,
+      createdAt: serverTimestamp(),
+    })
+    // Our own block arrives through the listener; record it so compaction can
+    // prune it and the document is not applied twice.
+    this.appliedIds.add(ref.id)
+  }
 
-    this.queued = []
-    this.queuedBytes = 0
-    this.setStatus({ pendingWrites: 0 })
-
-    const hash = await sha256Hex(merged)
-    const jid = this.nextJid++
-    this.inflight++
-
-    try {
-      if (proxyEnabled) {
-        // El proxy es el único escritor: resuelve ACL, cuota y saldo, y debita
-        // en la misma transacción (docs/prepaid-usage-model.md §3.6).
-        const receipt = await postBlock(this.noteId, {
-          v: BLOCK_VERSION,
-          jid,
-          hash,
-          bytes: merged.byteLength,
-          data,
-          clientId: this.doc.clientID,
-        })
-        // El bloque llega por el listener con el id del opId: registrarlo ya
-        // evita aplicarlo dos veces y deja que la compactación lo pode.
-        this.appliedIds.add(receipt.id)
-      } else {
-        const ref = await addDoc(collection(this.fs, 'notes', this.noteId, 'updates'), {
-          v: BLOCK_VERSION,
-          jid,
-          hash,
-          bytes: merged.byteLength,
-          data,
-          clientId: this.doc.clientID,
-          createdAt: serverTimestamp(),
-        })
-        // Our own block arrives through the listener; record it so compaction can
-        // prune it and the document is not applied twice.
-        this.appliedIds.add(ref.id)
-      }
-      this.stats.blocksWritten++
-      this.stats.bytesWritten += merged.byteLength
-      this.logBytes += data.length
-      this.setStatus({ error: null })
-    } catch (err) {
-      this.nextJid = jid
-      this.queued.unshift(merged)
-      this.queuedBytes += merged.byteLength
-      this.setTransportError(err)
-    } finally {
-      this.inflight--
+  /**
+   * A rejection that asking again cannot fix. The batch stays queued, but
+   * nothing is sent until `retry()` — after a top-up, a quota renewal or a
+   * permission fix. This is what stops the 350 ms hammer on `402`/`403`.
+   */
+  private halt(err: unknown): void {
+    const failure = classifyTransportError(err)
+    const message = failure.error ?? (err instanceof Error ? err.message : String(err))
+    this.halted = message
+    this.setStatus({ error: message })
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = null
     }
-
-    if (this.queued.length > 0 && !this.flushTimer) {
-      this.flushTimer = setTimeout(() => {
-        this.flushTimer = null
-        void this.flush()
-      }, FLUSH_MS)
+    // The free quota renews at 00:00 UTC, so a quota wall lifts by itself and an
+    // open tab resumes without the user doing anything. An ACL or payload
+    // rejection has no deadline: only an explicit retry clears it.
+    const quota =
+      err instanceof ProxyRejection &&
+      (err.state === 'free-exhausted' || err.state === 'pay-exhausted')
+    if (quota && !this.haltTimer) {
+      this.haltTimer = setTimeout(() => {
+        this.haltTimer = null
+        this.retry()
+      }, msUntilUtcMidnight())
     }
-    void this.maybeCompact()
+  }
+
+  /**
+   * Explicit retry: after a top-up, when the quota renews, or once write access
+   * is back. Automatic flushing stays paused until then.
+   */
+  retry(): void {
+    if (this.destroyed) return
+    this.halted = null
+    this.attempt = 0
+    if (this.haltTimer) {
+      clearTimeout(this.haltTimer)
+      this.haltTimer = null
+    }
+    this.setStatus({ error: null })
+    void this.flush()
   }
 
   private async applyBlock(block: BlockDoc): Promise<void> {
@@ -465,7 +565,7 @@ export class FirestoreYjsProvider {
         // cobrando los borrados (E5). Mismo límite de 400 por mensaje.
         for (let i = 0; i < prune.length; i += 400) {
           const chunk = prune.slice(i, i + 400)
-          await postCompact(this.noteId, { blockIds: chunk, manifest })
+          await postCompact(this.noteId, { blockIds: chunk, manifest }, newOpId())
           this.stats.manifestWrites++
           this.stats.blocksDeleted += chunk.length
         }
@@ -522,7 +622,11 @@ export class FirestoreYjsProvider {
       clearTimeout(this.flushTimer)
       this.flushTimer = null
     }
-    if (this.queued.length > 0) void this.flush()
+    if (this.haltTimer) {
+      clearTimeout(this.haltTimer)
+      this.haltTimer = null
+    }
+    if (this.queued.length > 0 || this.pending.length > 0) void this.flush()
     this.doc.off('update', this.handleLocalUpdate)
     this.unsubs.forEach((unsub) => unsub())
     this.unsubs = []
