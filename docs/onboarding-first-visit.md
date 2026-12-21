@@ -274,7 +274,8 @@ en sesión logueada. Se deja escrito en el código como una condición única, n
 > - **Agents on your terms**: `firemd ls`, `firemd cat`, `firemd patch --etag …` and an MCP
 >   server. Plain text in, plain text out, permissions you grant.
 > - **Portable**: your Markdown stays Markdown. Export the vault whenever you want.
-> The free tier is 100 MB of storage and 700 operations a day, no card. Past that, prepaid
+> The free tier is 100 MB of storage, 6,000 writing actions and 700 agent operations a day,
+> no card. Past that, prepaid
 > credits in packs of 1, 5 or 20 dollars, at published per-unit prices — no subscription.
 > Where to read more: `/pricing` (plans and tariff), `/agent.md` (CLI and MCP), `/terms`,
 > `/privacy`, `/refund`. Sign in from the gear menu to keep these notes in your account and
