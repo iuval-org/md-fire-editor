@@ -66,6 +66,24 @@ Rechazos (no escriben nada, `402`):
 `403 forbidden` = el ACL de la nota (o de su carpeta) no le da escritura al
 remitente; `404 note-not-found`; `400` = payload inválido (no se cobra).
 
+### 2.1 Topes del body
+
+El proxy escribe con el Admin SDK, que **se saltea `firestore.rules`**: `validBody`
+(`server/src/core.mjs`) es la única frontera real, así que replica los topes de las
+reglas y no confía en el cliente.
+
+| Campo | Tope | Error |
+|---|---|---|
+| `markdown` | ≤ `maxChars`, y `maxChars` recortado a **600.000** (`HARD_MAX_MARKDOWN`) | `invalid-markdown-length` |
+| `maxChars` | solo puede **bajar** el techo; por defecto **250.000** (`DEFAULT_MAX_MARKDOWN`), el corte de una nota normal | — |
+| `title` | ≤ **300** caracteres (igual que `firestore.rules`) | `invalid-title` |
+| `tags` | ≤ **30** tags de ≤ **50** caracteres | `invalid-tags` |
+
+Un canvas guarda JSON Canvas en el mismo `markdown` y no se puede recortar, por eso el
+cliente pide `maxChars: 600000` (`MAX_CANVAS_CHARS`); mandar `maxChars: 9999999` no sube
+el techo. Los tags se validan por forma (lista acotada) como en las reglas: el contenido
+lo sanea el cliente y las etiquetas de Obsidian aceptan unicode y mayúsculas.
+
 ## 3. Orden de decisión (implementado en `server/src/core.mjs`)
 
 1. ACL efectiva de la nota (la carpeta manda si `aclSource == 'folder'`).
