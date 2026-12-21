@@ -44,7 +44,13 @@ import {
 import type { CanvasFileRef } from './lib/canvas/files'
 import { track } from './lib/analytics'
 import { currentBrowser, embeddedBrowserHint } from './lib/browser'
-import { memoryReport, pendingBodies, storageEstimate, type MemoryReport } from './lib/diagnostics'
+import {
+  memoryReport,
+  pendingBodies,
+  storageEstimate,
+  type MemoryReport,
+  type StorageReport,
+} from './lib/diagnostics'
 import { isPermissionError } from './lib/errors'
 import { buildTagTree, extractTags, matchesTagFilter, parseTagInput } from './lib/tags'
 import { flattenFolders, folderPath, sharedFolderOf } from './lib/folders'
@@ -449,7 +455,7 @@ function AppTree() {
   const [firstVisitDismissedState, setFirstVisitDismissedState] = useState(firstVisitDismissed)
   /** Read from inside the tab, so "the app uses 1 GB" can be checked. */
   const [memory, setMemory] = useState<MemoryReport | null>(null)
-  const [storage, setStorage] = useState<{ usage: number; quota: number } | null>(null)
+  const [storage, setStorage] = useState<StorageReport | null>(null)
   const lastStats = useRef<SyncStats | null>(null)
   const importRef = useRef<HTMLInputElement>(null)
 

@@ -209,6 +209,10 @@ export const en = {
     connecting: 'Connecting',
     synced: 'Synced',
     offlineDetail: 'Your changes are saved here and sync when you reconnect.',
+    // Shown while the browser has not promised to keep this origin's storage:
+    // it may evict the local draft under pressure, so "saved here" would be a lie.
+    offlineDetailAtRisk:
+      'Your changes are waiting in this browser and sync when you reconnect. This browser has not promised to keep them if storage runs low — export the note to keep a copy.',
     unsentOne: '{count} change not sent yet',
     unsentOther: '{count} changes not sent yet',
   },
@@ -544,6 +548,10 @@ export const en = {
       pendingListed: '{count} · {size} in the list',
       cache: 'Browser cache',
       cacheUnavailable: 'not available',
+      persistence: 'Local draft',
+      persistenceGranted: 'kept by this browser',
+      persistenceDefault: 'evictable (not asked yet)',
+      persistenceDenied: 'evictable (browser said no)',
       migrate: 'Migrate bodies now',
       refresh: 'Refresh',
     },

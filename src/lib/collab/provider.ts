@@ -18,8 +18,10 @@ import { db as defaultDb } from '../../firebase'
 import { postBlock, postCompact, proxyEnabled } from '../proxy'
 import { base64ToBytes, bytesToBase64, sha256Hex } from './encoding'
 import { openLocalChannel, type LocalChannel, type LocalChannelFactory } from './localChannel'
+import { openPendingQueue, type PendingQueue, type PendingRecord } from './pendingQueue'
 import { classifyTransportError } from './transportError'
 import { isLocalMode } from '../localStore'
+import { requestPersistentStorage, storagePersistence } from '../storagePersistence'
 
 const REMOTE_ORIGIN = Symbol('firestore-remote')
 
@@ -31,6 +33,10 @@ const MAX_BLOCK_CHARS = 600_000 // base64 chars; keeps the doc far below 1 MiB
 const COMPACT_MIN_BLOCKS = 40
 const COMPACT_MIN_BYTES = 160_000
 const COMPACT_IDLE_MS = 5 * 60_000
+// Durable draft: a throttle, not a debounce — the first unsent edit arms it and
+// later ones join — well inside the window a reload or a crash can hit.
+// `pagehide`/`visibilitychange` cover the last unsaved moment.
+const PERSIST_MS = 1_000
 
 export interface SyncStats {
   blocksWritten: number
@@ -62,6 +68,12 @@ export interface ProviderStatus {
    * "nothing to read" from "nothing to reach".
    */
   offline?: boolean
+  /**
+   * Whether the browser promised to keep this origin's storage. `undefined`
+   * while it has not answered; `false` means the local draft can be evicted and
+   * the status line must not claim it is safe (`syncStatus.ts`).
+   */
+  storagePersisted?: boolean
   pendingWrites: number
   updateCount: number
   error: string | null
@@ -128,6 +140,19 @@ export class FirestoreYjsProvider {
   private hydrated = false
   private destroyed = false
   private channel: LocalChannel | null = null
+  /** The durable copy of the queue, or `null` where the browser has none. */
+  private readonly pending: PendingQueue | null
+  private persistTimer: ReturnType<typeof setTimeout> | null = null
+  /**
+   * A durable draft is waiting for this note. Read synchronously (a
+   * `localStorage` flag) because the editor decides during its first render
+   * whether to seed the body, and seeding on top of a recovered document would
+   * insert the text twice.
+   */
+  readonly pendingOnDisk: boolean
+  /** Resolves once that draft has been applied to the document (or ruled out). */
+  readonly whenLocalStateReady: Promise<void>
+  private resolveLocalState: () => void = () => undefined
   private listeners = new Set<(status: ProviderStatus) => void>()
   private status: ProviderStatus = {
     connected: false,
@@ -144,12 +169,20 @@ export class FirestoreYjsProvider {
     noteId: string,
     doc: Y.Doc = new Y.Doc(),
     firestore: Firestore | null = defaultDb,
-    channelFactory?: LocalChannelFactory
+    channelFactory?: LocalChannelFactory,
+    pending: PendingQueue | null = openPendingQueue()
   ) {
     this.noteId = noteId
     this.doc = doc
     this.fs = firestore
     this.channelFactory = channelFactory
+    this.pending = pending
+    this.pendingOnDisk = pending?.has(noteId) ?? false
+    this.whenLocalStateReady = new Promise<void>((resolve) => {
+      this.resolveLocalState = resolve
+    })
+    if (this.pendingOnDisk) void this.rehydrate()
+    else this.resolveLocalState()
   }
 
   onStatus(listener: (status: ProviderStatus) => void): () => void {
@@ -182,6 +215,8 @@ export class FirestoreYjsProvider {
     if (typeof window !== 'undefined') {
       window.addEventListener('online', this.handleOnline)
       window.addEventListener('offline', this.handleOffline)
+      // The last moment a write is guaranteed to start: the tab is going away.
+      window.addEventListener('pagehide', this.handlePageHide)
       // The browser's own flag is the only honest one available here: a
       // listener keeps answering from the local cache while the socket is
       // down, and `metadata.fromCache` also covers the shared multi-tab cache,
@@ -191,6 +226,15 @@ export class FirestoreYjsProvider {
         this.setStatus({ offline: true })
       }
     }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange)
+    }
+
+    // Whether the local draft can be evicted is part of the status: the words
+    // "saved here" are only true when the browser promised to keep it.
+    void storagePersistence().then((state) => {
+      if (!this.destroyed) this.setStatus({ storagePersisted: state === 'granted' })
+    })
 
     if (!this.fs) {
       // A visitor's document is persisted in this browser: there is no server to
@@ -267,6 +311,90 @@ export class FirestoreYjsProvider {
 
   private handleOffline = () => this.setStatus({ offline: true, connected: false })
 
+  private handlePageHide = () => void this.persistNow()
+
+  private handleVisibilityChange = () => {
+    if (document.visibilityState === 'hidden') void this.persistNow()
+  }
+
+  /**
+   * Puts the durable draft back: the whole document first, so the words are on
+   * screen before any network read, then the part the server never confirmed so
+   * it goes out on the next flush.
+   *
+   * One shot per provider. Reading it again would resurrect text the server has
+   * already acknowledged (StrictMode mounts, a second view of the same note).
+   */
+  private async rehydrate(): Promise<void> {
+    let record: PendingRecord | null = null
+    try {
+      record = (await this.pending?.read(this.noteId)) ?? null
+    } catch {
+      // A corrupt or unreadable record must not stop the note from opening.
+      record = null
+    }
+    if (this.destroyed) return
+    if (record) {
+      Y.applyUpdate(this.doc, record.state, REMOTE_ORIGIN)
+      if (record.queue.byteLength > 0) {
+        this.queued.push(record.queue)
+        this.queuedBytes += record.queue.byteLength
+        this.setStatus({ pendingWrites: this.queued.length })
+        this.armFlush()
+      }
+    }
+    this.resolveLocalState()
+  }
+
+  /**
+   * Writes the durable draft: the document (so it can be shown offline) and the
+   * unacknowledged queue (so it can be sent again). Nothing to protect when the
+   * queue is empty — the server already has it.
+   */
+  private async persistNow(): Promise<void> {
+    if (!this.pending || !this.fs || this.queued.length === 0) return
+    const queue = this.queued.length === 1 ? this.queued[0] : Y.mergeUpdates(this.queued)
+    const state = Y.encodeStateAsUpdate(this.doc)
+    // Asked once per page, at the first save: without it the browser may drop
+    // this very record under storage pressure (`docs/prepaid-usage-model.md` §4.1).
+    void requestPersistentStorage().then((answer) => {
+      if (!this.destroyed) this.setStatus({ storagePersisted: answer === 'granted' })
+    })
+    try {
+      await this.pending.write(this.noteId, { state, queue, savedAt: Date.now() })
+    } catch {
+      // Private mode, a full quota, a blocked upgrade: the queue still lives in
+      // memory and the flush is still armed.
+    }
+  }
+
+  private schedulePersist(): void {
+    if (!this.pending || this.persistTimer) return
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null
+      void this.persistNow()
+    }, PERSIST_MS)
+  }
+
+  /** The server confirmed the queue: the durable copy is stale, drop it. */
+  private async clearPending(): Promise<void> {
+    if (!this.pending) return
+    try {
+      await this.pending.clear(this.noteId)
+    } catch {
+      // Nothing to clear, or nothing we can do about it.
+    }
+  }
+
+  /** Trailing throttle: the first edit arms the timer, later edits join it. */
+  private armFlush(): void {
+    if (this.flushTimer) return
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null
+      void this.flush()
+    }, FLUSH_MS)
+  }
+
   /**
    * A dropped socket is not a broken note: it is queued work, and the words
    * must say so instead of showing a red dot with a raw SDK message.
@@ -293,25 +421,17 @@ export class FirestoreYjsProvider {
     this.queued.push(update)
     this.queuedBytes += update.byteLength
     this.setStatus({ pendingWrites: this.queued.length })
-    // Trailing throttle: the first edit arms the timer, later edits join it.
-    if (!this.flushTimer) {
-      this.flushTimer = setTimeout(() => {
-        this.flushTimer = null
-        void this.flush()
-      }, FLUSH_MS)
-    }
+    // The durable copy trails the flush: while the connection is healthy the
+    // queue empties in 350 ms and this timer never fires.
+    this.schedulePersist()
+    this.armFlush()
   }
 
   private async flush(): Promise<void> {
     if (!this.fs || this.queued.length === 0) return
     if (this.inflight >= MAX_INFLIGHT) {
       // Backpressure: retry shortly instead of piling writes up.
-      if (!this.flushTimer) {
-        this.flushTimer = setTimeout(() => {
-          this.flushTimer = null
-          void this.flush()
-        }, FLUSH_MS)
-      }
+      this.armFlush()
       return
     }
 
@@ -326,6 +446,9 @@ export class FirestoreYjsProvider {
         pendingWrites: 0,
         error: t('error.updateTooLarge', { kb: Math.round(merged.byteLength / 1024) }),
       })
+      // Nothing can ever send it: keeping it on disk would replay the failure
+      // on every open.
+      void this.clearPending()
       return
     }
 
@@ -370,21 +493,21 @@ export class FirestoreYjsProvider {
       this.stats.bytesWritten += merged.byteLength
       this.logBytes += data.length
       this.setStatus({ error: null })
+      // Acknowledged: the durable draft is exactly what must not come back.
+      // Edits that arrived during the write keep it alive instead.
+      if (this.queued.length === 0) void this.clearPending()
+      else this.schedulePersist()
     } catch (err) {
       this.nextJid = jid
       this.queued.unshift(merged)
       this.queuedBytes += merged.byteLength
       this.setTransportError(err)
+      this.schedulePersist()
     } finally {
       this.inflight--
     }
 
-    if (this.queued.length > 0 && !this.flushTimer) {
-      this.flushTimer = setTimeout(() => {
-        this.flushTimer = null
-        void this.flush()
-      }, FLUSH_MS)
-    }
+    if (this.queued.length > 0) this.armFlush()
     void this.maybeCompact()
   }
 
@@ -511,18 +634,33 @@ export class FirestoreYjsProvider {
   }
 
   destroy(): void {
+    // Before the document goes: the durable draft has to exist even if the last
+    // flush never completes. `persistNow` encodes synchronously, so the write is
+    // already started when this returns.
+    const draft = this.queued.length > 0 ? this.persistNow() : null
     this.destroyed = true
     this.channel?.close()
     this.channel = null
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', this.handleOnline)
       window.removeEventListener('offline', this.handleOffline)
+      window.removeEventListener('pagehide', this.handlePageHide)
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange)
     }
     if (this.flushTimer) {
       clearTimeout(this.flushTimer)
       this.flushTimer = null
     }
-    if (this.queued.length > 0) void this.flush()
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer)
+      this.persistTimer = null
+    }
+    // Flushed after the draft lands: a write that finished after the delete
+    // would leave a record of text the server already has.
+    if (draft) void draft.then(() => this.flush())
+    else if (this.queued.length > 0) void this.flush()
     this.doc.off('update', this.handleLocalUpdate)
     this.unsubs.forEach((unsub) => unsub())
     this.unsubs = []

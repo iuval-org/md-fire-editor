@@ -30,6 +30,15 @@ export interface NoteSession {
    */
   readonly canvas: YCanvas
   /**
+   * A durable draft (unsent edits from the last session) is waiting for this
+   * note. Known synchronously, because the view decides during its first render
+   * whether to seed the body — seeding on top of a recovered document would
+   * insert the text twice.
+   */
+  readonly pendingOnDisk: boolean
+  /** Resolves once that draft has been applied to the document (or ruled out). */
+  readonly whenLocalStateReady: Promise<void>
+  /**
    * True for exactly one view. Seeding content is a one-time job: a second
    * editor must render what the document already has.
    */
@@ -100,6 +109,8 @@ export function acquireNoteSession(
         canvas ??= new YCanvas(doc)
         return canvas
       },
+      pendingOnDisk: provider.pendingOnDisk,
+      whenLocalStateReady: provider.whenLocalStateReady,
       claimSeed: (owner?: string) => {
         if (!seedAvailable) return false
         seedAvailable = false

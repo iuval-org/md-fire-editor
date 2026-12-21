@@ -266,14 +266,20 @@ vuelo y se corta en la siguiente.
 
 ### 4.1 El borrador local es prerequisito, no un extra
 
-Para que D10 sea cierto hay que arreglar dos cosas que hoy no existen:
+Para que D10 sea cierto hacían falta dos cosas. **Las dos están hechas** (issue #3):
 
-- **Cola CRDT persistida.** `provider.ts:343` guarda en memoria; `destroy()` la tira. Hay que
-  escribir `Y.encodeStateAsUpdate` de la cola a IndexedDB en `pagehide`/`visibilitychange` y
-  reproducirla al abrir.
-- **`navigator.storage.persist()`** al primer guardado. Hoy `diagnostics.ts:40` solo llama
-  `estimate()`: sin `persist()`, el navegador puede borrar la caché y la UI sigue diciendo
-  «tus cambios se guardan acá» (`syncStatus.ts:41`).
+- **Cola CRDT persistida.** `src/lib/collab/pendingQueue.ts` guarda en IndexedDB el documento y
+  la cola sin confirmar; `provider.ts` la escribe en `pagehide`/`visibilitychange` y también
+  mientras la cola no está vacía, y la rehidrata al abrir la nota. El registro se borra en
+  cuanto el servidor confirma el bloque, así que nunca resucita texto ya sincronizado.
+  Se guardan **dos** cosas y no solo la cola: los updates pendientes dependen de los items que
+  sembró la sesión anterior, y esos items nunca llegan al servidor (sembrar es local), así que
+  reproducir solo la cola sobre un documento recién sembrado no integraría nada. El estado
+  completo es lo que devuelve el texto a la pantalla antes de cualquier lectura de red.
+- **`navigator.storage.persist()`** al primer guardado, una sola vez por página
+  (`src/lib/storagePersistence.ts`). El resultado se ve en Diagnóstico y decide el texto del
+  estado: `syncStatus.ts` ya no dice «tus cambios se guardan acá» si el navegador no prometió
+  conservarlos.
 
 Y el mensaje: `transportError.ts` manda cualquier negación al texto «No tenés permiso para
 editar esta nota». Cuando la negación venga por cuota o saldo, tiene que decir eso y ofrecer
@@ -345,8 +351,8 @@ nota, con su `id` y su `etag`, no un borrador suelto) ni la cola CRDT.
 `UpgradeDialog` se eliminaron y compartir ya no pide plan. También está el modo invitado
 (`src/lib/guestMode.ts`, `localStore.ts` con el workspace completo en `localStorage` y
 migración al entrar; el visitante corre el mismo `AppTree`, sin editor propio). La contabilidad ya es diaria: `usage/{uid}/days/{YYYY-MM-DD}`, cuota
-diaria, `dailyCharge()` y admin sin tope. Queda de E0: no hay cola CRDT persistida, no hay
-`storage.persist()`.
+diaria, `dailyCharge()` y admin sin tope. De E0 faltaban la cola CRDT persistida y
+`storage.persist()`; las dos están hechas después (ver §4.1 y la actualización de abajo).
 
 **Actualización 24-nov-2026.** E1, E3 y E6 están implementados en `server/` y el cliente
 escribe por el proxy cuando `VITE_PROXY_URL` está configurado (ver [`proxy.md`](proxy.md)):
@@ -363,6 +369,11 @@ escribe por el proxy cuando `VITE_PROXY_URL` está configurado (ver [`proxy.md`]
 
 Lo que sigue afuera del medidor: presencia, compactación, agentes CLI/MCP (E4) y el sync de
 escritorio (D4).
+
+**Actualización (issue #3).** Los dos ítems de datos de E0 ya no están pendientes: la cola
+CRDT se persiste en IndexedDB y `storage.persist()` se pide al primer guardado (§4.1). Lo que
+queda de E0 son los estados `free-exhausted`/`storage-over`, los mensajes de corte y el import
+idempotente por `id` del manifest.
 
 E0 se puede hacer **hoy** y no depende de ninguna decisión pendiente: arregla pérdida de
 datos real (la cola en memoria) y es la base de D10. E1 arranca con el proxy en Cloud Run
