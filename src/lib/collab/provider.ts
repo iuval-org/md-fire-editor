@@ -215,7 +215,16 @@ export class FirestoreYjsProvider {
   }
 
   private setStatus(patch: Partial<ProviderStatus>) {
-    this.status = { ...this.status, ...patch }
+    // While the transport is halted, that reason is the only thing worth saying:
+    // a write that was already in flight when the wall came down may still
+    // confirm, and a network blip on the listener is not an excuse to erase the
+    // message that explains why the queue stopped moving. `retry()` clears
+    // `halted` first, so it can still clear the message.
+    const halted = this.halted
+    this.status = {
+      ...this.status,
+      ...(halted !== null && patch.error === null ? { ...patch, error: halted } : patch),
+    }
     this.listeners.forEach((l) => l(this.status))
   }
 

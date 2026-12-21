@@ -197,6 +197,36 @@ describe('a rejection that a retry cannot fix', () => {
     expect(last().error).toBeNull()
     expect(sent()[1].opId).toBe(sent()[0].opId)
   })
+
+  it('keeps the 402 message when a write that was already in flight succeeds', async () => {
+    // `MAX_INFLIGHT` es 2: mientras una escritura espera respuesta, una edición
+    // arma su propio flush. Si esa segunda escritura choca con la cuota, la
+    // primera —que ya estaba en vuelo— puede confirmarse después. Su éxito no
+    // puede borrar el motivo por el que la cola quedó pausada, o la barra dice
+    // "Guardando…" para siempre sin explicar nada.
+    const pending: ((value: unknown) => void)[] = []
+    fetchMock.mockImplementation(() => new Promise((resolve) => pending.push(resolve)))
+    const { type, last } = makeProvider()
+
+    type('hola')
+    await advance(FLUSH_MS)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    type('mundo')
+    await advance(FLUSH_MS)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    pending[1](quotaRejection())
+    await tick()
+    expect(last().error).toBe(t('error.quotaExhausted'))
+
+    // La escritura en vuelo se confirma después de la pausa.
+    pending[0](receipt('op-1'))
+    await tick()
+
+    expect(last().error).toBe(t('error.quotaExhausted'))
+    expect(last().pendingWrites).toBeGreaterThan(0)
+  })
 })
 
 describe('a transient failure', () => {
