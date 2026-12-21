@@ -18,6 +18,9 @@ export type SyncTone = 'ok' | 'pending' | 'error'
  */
 export function syncTone(status: ProviderStatus): SyncTone {
   if (status.local) return 'ok'
+  // A plan wall is queued work, not a broken note: the text is here, it just
+  // waits for a top-up or the renewal (`docs/prepaid-usage-model.md` §4).
+  if (status.quotaState) return 'pending'
   if (status.error) return 'error'
   if (status.offline || status.pendingWrites > 0 || !status.connected) return 'pending'
   return 'ok'
@@ -25,6 +28,7 @@ export function syncTone(status: ProviderStatus): SyncTone {
 
 export function syncText(status: ProviderStatus): string {
   if (status.local) return t('sync.local')
+  if (status.quotaState) return t('sync.paused')
   if (status.error) return t('sync.error')
   if (status.offline) return t('sync.offline')
   if (status.pendingWrites > 0) return t('sync.saving')
@@ -39,6 +43,9 @@ export function syncText(status: ProviderStatus): string {
  */
 export function syncDetail(status: ProviderStatus): string | null {
   if (status.local) return t('sync.localDetail')
+  // The rejection's own sentence says which wall it is and when it lifts; the
+  // band above the page turns it into the action.
+  if (status.quotaState) return status.error ?? t('sync.pausedDetail')
   if (status.error) return status.error
   // "Saved here" is a promise the browser has to keep. Until it says the origin
   // is exempt from eviction, the words say what is actually true.

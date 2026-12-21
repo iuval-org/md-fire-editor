@@ -86,6 +86,25 @@ export const en = {
     migrateDone: 'Migrated {count} bodies.',
     migrateDoneFailed: 'Migrated {count}. {failed} failed: check that the rules are deployed.',
     migrateFailed: 'Could not migrate the bodies.',
+    topUpDone: 'Credit added. Your waiting changes are syncing now.',
+  },
+  /**
+   * The plan wall above the page. Each state names what happened, when it ends
+   * or what it costs, and the one action that lifts it — never a deletion.
+   */
+  quotaBand: {
+    label: 'Sync paused by your plan',
+    freeExhausted:
+      "You reached today's {quota} free changes. It renews at {utc} ({local} your time), or add $1 of credit now. Your text is saved on this device and syncs right after.",
+    payExhausted:
+      'Your balance is $0. Nothing was deleted: your text is saved on this device and syncs as soon as you add credit.',
+    storageOver:
+      'You reached the {limit} storage limit. “{note}” is the heaviest note ({size}). Export your notes to free space; nothing was deleted.',
+    storageOverNoNote:
+      'You reached the {limit} storage limit. Export your notes to free space; nothing was deleted.',
+    openUsage: 'Usage and top-up',
+    topUp: 'Add credit',
+    export: 'Export vault',
   },
   auth: {
     title: 'Your Markdown notes, in folders, shared.',
@@ -215,6 +234,9 @@ export const en = {
       'Your changes are waiting in this browser and sync when you reconnect. This browser has not promised to keep them if storage runs low — export the note to keep a copy.',
     unsentOne: '{count} change not sent yet',
     unsentOther: '{count} changes not sent yet',
+    paused: 'Sync paused',
+    pausedDetail:
+      'Your changes are waiting here. Add credit or wait for the renewal and they sync on their own.',
   },
   theme: {
     obsidiana: { name: 'Violet' },

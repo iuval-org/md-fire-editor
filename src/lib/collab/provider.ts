@@ -15,7 +15,8 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore'
 import { db as defaultDb } from '../../firebase'
-import { newOpId, postBlock, postCompact, ProxyRejection, proxyEnabled } from '../proxy'
+import { newOpId, postBlock, postCompact, proxyEnabled } from '../proxy'
+import type { QuotaState } from '../quotaWall'
 import { base64ToBytes, bytesToBase64, sha256Hex } from './encoding'
 import { openLocalChannel, type LocalChannel, type LocalChannelFactory } from './localChannel'
 import { openPendingQueue, type PendingQueue, type PendingRecord } from './pendingQueue'
@@ -38,6 +39,9 @@ const COMPACT_IDLE_MS = 5 * 60_000
 // later ones join — well inside the window a reload or a crash can hit.
 // `pagehide`/`visibilitychange` cover the last unsaved moment.
 const PERSIST_MS = 1_000
+// A wall that names no renewal is retried a day later at most: a bogus or very
+// old `renewsAt` must not park the queue for longer than the day it bills for.
+const MAX_WALL_WAIT = 24 * 60 * 60 * 1000
 
 export interface SyncStats {
   blocksWritten: number
@@ -75,6 +79,15 @@ export interface ProviderStatus {
    * the status line must not claim it is safe (`syncStatus.ts`).
    */
   storagePersisted?: boolean
+  /**
+   * The proxy refused the write for an account reason — the daily quota, an
+   * empty balance, the storage stock — and not because the note is broken.
+   * The shell reads this to offer the way out instead of a red dot
+   * (`docs/prepaid-usage-model.md` §4).
+   */
+  quotaState?: QuotaState
+  /** ISO instant the daily quota renews, when the rejection carried it. */
+  renewsAt?: string | null
   pendingWrites: number
   updateCount: number
   error: string | null
@@ -223,7 +236,16 @@ export class FirestoreYjsProvider {
     const halted = this.halted
     this.status = {
       ...this.status,
-      ...(halted !== null && patch.error === null ? { ...patch, error: halted } : patch),
+      ...(halted !== null && patch.error === null
+        ? {
+            ...patch,
+            error: halted,
+            // The wall travels with that message: a success that was already in
+            // flight must not erase which limit stopped the queue either.
+            quotaState: patch.quotaState ?? this.status.quotaState,
+            renewsAt: patch.renewsAt ?? this.status.renewsAt,
+          }
+        : patch),
     }
     this.listeners.forEach((l) => l(this.status))
   }
@@ -432,7 +454,9 @@ export class FirestoreYjsProvider {
 
   /**
    * A dropped socket is not a broken note: it is queued work, and the words
-   * must say so instead of showing a red dot with a raw SDK message.
+   * must say so instead of showing a red dot with a raw SDK message. A plan
+   * wall is the same idea one step further: the note is fine, the account is
+   * at a limit, and the shell explains it (`docs/prepaid-usage-model.md` §4).
    */
   private setTransportError(err: unknown) {
     const failure = classifyTransportError(err)
@@ -440,6 +464,8 @@ export class FirestoreYjsProvider {
       connected: failure.offline ? false : this.status.connected,
       offline: failure.offline || Boolean(this.status.offline),
       error: failure.error,
+      quotaState: failure.quotaState,
+      renewsAt: failure.renewsAt ?? null,
     })
   }
 
@@ -510,7 +536,9 @@ export class FirestoreYjsProvider {
       this.stats.blocksWritten++
       this.stats.bytesWritten += batch.bytes.byteLength
       this.logBytes += batch.data.length
-      this.setStatus({ error: null })
+      // A write that lands is proof the wall is gone (top-up, renewal, a louder
+      // signal from the proxy than any client-side guess).
+      this.setStatus({ error: null, quotaState: undefined, renewsAt: null })
       // Acknowledged: the durable draft is exactly what must not come back.
       // Edits that arrived during the write keep it alive instead.
       if (this.queued.length === 0 && this.pendingBatches.length === 0) void this.clearPending()
@@ -610,23 +638,40 @@ export class FirestoreYjsProvider {
     const failure = classifyTransportError(err)
     const message = failure.error ?? (err instanceof Error ? err.message : String(err))
     this.halted = message
-    this.setStatus({ error: message })
+    // The wall travels with the reason: the shell names which limit it is and,
+    // for the daily one, when it lifts (`docs/prepaid-usage-model.md` §4).
+    this.setStatus({
+      error: message,
+      quotaState: failure.quotaState,
+      renewsAt: failure.renewsAt ?? null,
+    })
     if (this.flushTimer) {
       clearTimeout(this.flushTimer)
       this.flushTimer = null
     }
-    // The free quota renews at 00:00 UTC, so a quota wall lifts by itself and an
-    // open tab resumes without the user doing anything. An ACL or payload
-    // rejection has no deadline: only an explicit retry clears it.
-    const quota =
-      err instanceof ProxyRejection &&
-      (err.state === 'free-exhausted' || err.state === 'pay-exhausted')
-    if (quota && !this.haltTimer) {
-      this.haltTimer = setTimeout(() => {
-        this.haltTimer = null
-        this.retry()
-      }, msUntilUtcMidnight())
-    }
+    // Only the daily quota lifts by itself; a balance needs a top-up and the
+    // storage stock needs an export, both of which come through the shell. The
+    // instant travels on the rejection, so the retry lands on the server's day
+    // rollover instead of a client-side guess.
+    if (failure.quotaState === 'free-exhausted') this.armRollover(failure.renewsAt ?? null)
+  }
+
+  /**
+   * The daily wall names the instant it lifts; retry then, not on every tick.
+   * With no usable instant — or one already in the past, which is a stale copy
+   * of an allowance — the next 00:00 UTC is the same promise, and a `renewsAt`
+   * far ahead never parks the queue for longer than the day it bills for.
+   */
+  private armRollover(renewsAt: string | null): void {
+    if (this.haltTimer || this.destroyed) return
+    const parsed = renewsAt ? Date.parse(renewsAt) : Number.NaN
+    // A second of slack, so the retry lands after the server's day rolled over.
+    const fromRenewal = Number.isNaN(parsed) ? 0 : parsed + 1_000 - Date.now()
+    const delay = Math.min(fromRenewal > 0 ? fromRenewal : msUntilUtcMidnight(), MAX_WALL_WAIT)
+    this.haltTimer = setTimeout(() => {
+      this.haltTimer = null
+      this.retry()
+    }, delay)
   }
 
   /**
@@ -641,7 +686,8 @@ export class FirestoreYjsProvider {
       clearTimeout(this.haltTimer)
       this.haltTimer = null
     }
-    this.setStatus({ error: null })
+    // The wall is the thing being retried, so the status stops claiming it.
+    this.setStatus({ error: null, quotaState: undefined, renewsAt: null })
     void this.flush()
   }
 

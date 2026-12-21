@@ -5,6 +5,7 @@ import { SidebarRail } from './components/SidebarRail'
 import { PaneBar } from './components/PaneBar'
 import { SyncAnnouncer } from './components/SyncAnnouncer'
 import { FirstVisitBand } from './components/FirstVisitBand'
+import { QuotaBand } from './components/QuotaBand'
 import { paneBarNeeded } from './lib/paneBar'
 import { TabStrip } from './components/TabStrip'
 import { MobileBar } from './components/MobileBar'
@@ -110,6 +111,8 @@ import { FREE_TIER } from './lib/quota'
 import { requestTopUp } from './lib/credits'
 import { subscribeAllowance, type ServerAllowance } from './lib/allowance'
 import { proxyEnabled, startCheckout } from './lib/proxy'
+import { heaviestNote } from './lib/quotaWall'
+import { retryAllSessions } from './lib/collab/noteSession'
 import { GuestDraftDialog } from './components/GuestDraftDialog'
 import { SignInRequiredDialog } from './components/SignInRequiredDialog'
 import { clearGuestDraft, readGuestDraft, isMigratable, guestDraftTitle, type GuestDraft } from './lib/guestDraft'
@@ -1901,6 +1904,16 @@ function AppTree() {
   }, [notes, notesById])
 
   /**
+   * The storage wall names the heaviest note, so the message points at
+   * something countable instead of asking the person to guess. Weighed only
+   * when that wall is the one on screen: the list is every note in the vault.
+   */
+  const heaviest = useMemo(
+    () => (status.quotaState === 'storage-over' ? heaviestNote(notes) : null),
+    [status.quotaState, notes]
+  )
+
+  /**
    * Rename from the tab strip. The title is one field on the note document, so a
    * rename from a tab and a rename from the pane land in the same place; the row
    * reads the live list, and the strip follows it without local state.
@@ -2013,6 +2026,40 @@ function AppTree() {
     },
     [isMobile]
   )
+
+  /**
+   * The MoR returns the buyer with `?topup=ok`. The balance exists by then, so
+   * the writes a wall parked go out at once instead of waiting for the next
+   * keystroke (`docs/prepaid-usage-model.md` §4). The parameter is consumed: a
+   * reload must not replay the sentence, and an effect that runs twice is fine.
+   */
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('topup') !== 'ok') return
+    params.delete('topup')
+    const rest = params.toString()
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`
+    )
+    retryAllSessions()
+    setNotice(t('notice.topUpDone'))
+  }, [t])
+
+  /**
+   * A top-up made on another device lands in `credits`, which is only watched
+   * while the usage panel is open. When the balance goes up, a wall here is
+   * gone: retry the queue instead of waiting for the daily renewal.
+   */
+  const lastBalance = useRef<number | null>(null)
+  useEffect(() => {
+    if (!credits) return
+    const before = lastBalance.current
+    lastBalance.current = credits.balanceUsd
+    if (before === null || credits.balanceUsd <= before) return
+    if (status.quotaState) retryAllSessions()
+  }, [credits, status.quotaState])
 
   /**
    * Everything the gear opens, as one panel: the account first, then the
@@ -2354,6 +2401,18 @@ function AppTree() {
         {/* Always mounted, never painted: the words the dot in the sidebar
             footer stands for, announced wherever the layout is. */}
         <SyncAnnouncer status={status} />
+        {/* The plan wall: the proxy refused a write for an account reason, not
+            because the note is broken, so the shell names it and offers the
+            action instead of a red dot. Typing is untouched. */}
+        {status.quotaState && (
+          <QuotaBand
+            state={status.quotaState}
+            renewsAt={status.renewsAt ?? null}
+            heaviest={heaviest}
+            onTopUp={() => openSettings('usage')}
+            onExport={() => void handleExportAll()}
+          />
+        )}
         {/* Same split as the sync dot: the bell in the sidebar footer is the
             painted half, this is what a screen reader hears when the panel is
             collapsed or closed behind the phone drawer. */}
