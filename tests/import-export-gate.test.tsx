@@ -74,7 +74,8 @@ describe('SignInRequiredDialog', () => {
     expect(text).toContain(t('gate.body'))
     // The numbers come from the quota module, so the copy cannot drift.
     expect(text).toContain('100.0 MB')
-    expect(text).toContain(FREE_TIER.opsPerDay.toLocaleString('en-US'))
+    expect(text).toContain(FREE_TIER.humanOpsPerDay.toLocaleString('en-US'))
+    expect(text).toContain(FREE_TIER.agentOpsPerDay.toLocaleString('en-US'))
   })
 
   it('offers the sign-in button and a way out', () => {

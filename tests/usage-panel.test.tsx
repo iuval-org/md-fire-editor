@@ -24,6 +24,7 @@ const usage: UsageTotals = {
   bytesWritten: 1000,
   bytesRead: 2000,
   storageBytes: 20 * 1024 * 1024,
+  humanOps: 1_200,
   agentOps: 120,
 }
 
@@ -95,8 +96,44 @@ describe('diálogo de uso', () => {
     expect(host.textContent).toContain('Daily quota')
     expect(host.textContent).toContain('Operations')
     expect(host.textContent).toContain('20.0 MB')
-    expect(host.textContent).toContain(`${FREE_TIER.opsPerDay.toLocaleString('en-US')}`)
+    expect(host.textContent).toContain(`${FREE_TIER.humanOpsPerDay.toLocaleString('en-US')}`)
+    expect(host.textContent).toContain(`${FREE_TIER.agentOpsPerDay.toLocaleString('en-US')}`)
     expect(host.textContent).toContain('2026-11-22')
+  })
+
+  it('separa la escritura humana de las operaciones de agente', () => {
+    const { host } = mount()
+    const meters = [...host.querySelectorAll<HTMLElement>('.quota-card')]
+    const labels = meters.map((meter) => meter.querySelector('.quota-label')?.textContent)
+    expect(labels).toEqual(['Storage', 'Your writing', 'Agents'])
+    expect(meters[1].textContent).toContain(
+      `1,200 / ${FREE_TIER.humanOpsPerDay.toLocaleString('en-US')}`
+    )
+    expect(meters[2].textContent).toContain(
+      `120 / ${FREE_TIER.agentOpsPerDay.toLocaleString('en-US')}`
+    )
+  })
+
+  it('el proxy manda en la línea humana y no toca la de agentes', () => {
+    const { host } = mount({
+      serverAllowance: {
+        day: '2026-11-22',
+        humanOps: 5_000,
+        opsUsed: 5_000,
+        writes: 4_000,
+        deletes: 0,
+        quota: FREE_TIER.humanOpsPerDay,
+        renewsAt: null,
+      },
+    })
+    const meters = [...host.querySelectorAll<HTMLElement>('.quota-card')]
+    expect(meters[1].textContent).toContain(
+      `5,000 / ${FREE_TIER.humanOpsPerDay.toLocaleString('en-US')}`
+    )
+    // El agente no pasa por el proxy: su línea sigue viniendo del bucket.
+    expect(meters[2].textContent).toContain(
+      `120 / ${FREE_TIER.agentOpsPerDay.toLocaleString('en-US')}`
+    )
   })
 
   it('muestra la cuenta admin sin tope ni fee', () => {

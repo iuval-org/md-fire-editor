@@ -12,7 +12,10 @@ function emptyUsage() {
   return { reads: 0, writes: 0, deletes: 0, bytesRead: 0, bytesWritten: 0, agentOps: 0 }
 }
 
-/** Espejo de FREE_TIER.opsPerDay en src/lib/quota.ts. */
+/**
+ * Espejo de FREE_TIER.agentOpsPerDay en src/lib/quota.ts. La cuota humana es
+ * otro contador (`humanOps`): un agente en bucle nunca la consume.
+ */
 export const AGENT_OPS_PER_DAY = 700
 
 function base(projectId) {

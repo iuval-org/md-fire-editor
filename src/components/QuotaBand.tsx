@@ -47,7 +47,7 @@ export function QuotaBand({
   let message: string
   if (state === 'free-exhausted') {
     const { utc, local } = renewalLabel(renewsAt, now)
-    message = t('quotaBand.freeExhausted', { quota: FREE_TIER.opsPerDay, utc, local })
+    message = t('quotaBand.freeExhausted', { quota: FREE_TIER.humanOpsPerDay, utc, local })
   } else if (state === 'pay-exhausted') {
     message = t('quotaBand.payExhausted')
   } else {

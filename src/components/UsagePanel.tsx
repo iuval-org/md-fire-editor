@@ -104,16 +104,18 @@ export function UsagePanel({
     bytesWritten: 0,
     bytesRead: 0,
     storageBytes: 0,
+    humanOps: 0,
     agentOps: 0,
   }
   // Cuando el proxy ya contó el día, su cuenta es la que se cobra: el contador
-  // del cliente queda como referencia y para dispositivos sin proxy.
+  // del cliente queda como referencia y para dispositivos sin proxy. El agente
+  // no pasa por el proxy, así que su línea sigue viniendo del bucket del cliente.
   const chargedTotals: UsageTotals = serverAllowance
     ? {
         ...totals,
         writes: serverAllowance.writes,
         deletes: serverAllowance.deletes,
-        agentOps: Math.max(0, serverAllowance.opsUsed - serverAllowance.writes - serverAllowance.deletes),
+        humanOps: serverAllowance.humanOps,
       }
     : totals
   // Se cobra solo lo que pasa la cuota diaria; el uso dentro de la cuota es gratis.
@@ -121,7 +123,7 @@ export function UsagePanel({
   const charge = dailyChargeBreakdown(chargedTotals, isAdmin)
   const cost = dailyCostBreakdown(chargedTotals, isAdmin)
   const todayCharge = dailyCharge(chargedTotals, isAdmin)
-  const quota = freeTierStatus(totals, isAdmin)
+  const quota = freeTierStatus(chargedTotals, isAdmin)
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
   /** Monto libre: los presets son atajos, el input manda. */
   const [customAmount, setCustomAmount] = useState('')
@@ -242,16 +244,28 @@ export function UsagePanel({
               warning={quotaWarning(quota.storage)}
             />
             <QuotaMeter
-              label={t('usage.operations')}
-              icon={<Activity size={14} />}
-              used={quota.ops.used.toLocaleString(localeTag())}
+              label={t('usage.humanOps')}
+              icon={<Pencil size={14} />}
+              used={quota.human.used.toLocaleString(localeTag())}
               limit={
-                quota.ops.unlimited
+                quota.human.unlimited
                   ? t('usage.unlimited')
-                  : FREE_TIER.opsPerDay.toLocaleString(localeTag())
+                  : FREE_TIER.humanOpsPerDay.toLocaleString(localeTag())
               }
-              percent={quota.ops.percent}
-              warning={quotaWarning(quota.ops)}
+              percent={quota.human.percent}
+              warning={quotaWarning(quota.human)}
+            />
+            <QuotaMeter
+              label={t('usage.agentOps')}
+              icon={<Activity size={14} />}
+              used={quota.agent.used.toLocaleString(localeTag())}
+              limit={
+                quota.agent.unlimited
+                  ? t('usage.unlimited')
+                  : FREE_TIER.agentOpsPerDay.toLocaleString(localeTag())
+              }
+              percent={quota.agent.percent}
+              warning={quotaWarning(quota.agent)}
             />
           </div>
           <p className="hint">
@@ -259,7 +273,8 @@ export function UsagePanel({
               ? t('usage.quotaAdminHint')
               : t('usage.quotaHint', {
                   storage: formatBytes(FREE_TIER.storageBytes),
-                  ops: FREE_TIER.opsPerDay.toLocaleString(localeTag()),
+                  human: FREE_TIER.humanOpsPerDay.toLocaleString(localeTag()),
+                  agent: FREE_TIER.agentOpsPerDay.toLocaleString(localeTag()),
                 })}
           </p>
         </section>
@@ -274,7 +289,7 @@ export function UsagePanel({
           <p className="hint">
             {serverAllowance
               ? t('usage.chargeServerHint', {
-                  used: serverAllowance.opsUsed.toLocaleString(localeTag()),
+                  used: serverAllowance.humanOps.toLocaleString(localeTag()),
                   quota: serverAllowance.quota.toLocaleString(localeTag()),
                 })
               : t('usage.chargeHint')}
@@ -306,7 +321,7 @@ export function UsagePanel({
               <div className="stat-grid">
                 <Stat
                   label={t('usage.stat.countedOps')}
-                  value={`${serverAllowance.opsUsed.toLocaleString(localeTag())} / ${serverAllowance.quota.toLocaleString(localeTag())}`}
+                  value={`${serverAllowance.humanOps.toLocaleString(localeTag())} / ${serverAllowance.quota.toLocaleString(localeTag())}`}
                   icon={<Server size={14} />}
                   accent
                 />

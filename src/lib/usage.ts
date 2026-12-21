@@ -26,6 +26,8 @@ export interface UsageTotals {
   bytesWritten: number
   bytesRead: number
   storageBytes: number
+  /** Acciones de escritura humana del día (bloques y bodies del editor). */
+  humanOps: number
   /** Tool calls / commands run by CLI or MCP agents today. */
   agentOps: number
 }
@@ -37,6 +39,7 @@ export interface UsageDelta {
   bytesWritten?: number
   bytesRead?: number
   storageBytes?: number
+  humanOps?: number
   agentOps?: number
 }
 
@@ -99,8 +102,9 @@ export async function recordUsage(
   const deletes = Math.max(0, Math.round(delta.deletes ?? 0))
   const bytesWritten = Math.max(0, Math.round(delta.bytesWritten ?? 0))
   const bytesRead = Math.max(0, Math.round(delta.bytesRead ?? 0))
+  const humanOps = Math.max(0, Math.round(delta.humanOps ?? 0))
   const agentOps = Math.max(0, Math.round(delta.agentOps ?? 0))
-  if (writes + reads + deletes + bytesWritten + bytesRead + agentOps === 0) return
+  if (writes + reads + deletes + bytesWritten + bytesRead + humanOps + agentOps === 0) return
 
   await setDoc(
     usageDoc(uid, day, firestore),
@@ -111,6 +115,7 @@ export async function recordUsage(
       deletes: increment(deletes),
       bytesWritten: increment(bytesWritten),
       bytesRead: increment(bytesRead),
+      ...(humanOps > 0 ? { humanOps: increment(humanOps) } : {}),
       ...(agentOps > 0 ? { agentOps: increment(agentOps) } : {}),
       updatedAt: serverTimestamp(),
     },
@@ -145,6 +150,7 @@ function toTotals(data: Record<string, unknown>, day: string): UsageTotals {
     bytesWritten: Number(data.bytesWritten ?? 0),
     bytesRead: Number(data.bytesRead ?? 0),
     storageBytes: Number(data.storageBytes ?? 0),
+    humanOps: Number(data.humanOps ?? 0),
     agentOps: Number(data.agentOps ?? 0),
   }
 }

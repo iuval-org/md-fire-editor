@@ -77,7 +77,7 @@ describe('the free quota wall', () => {
   it('says the text is kept here instead of claiming it reached the server', () => {
     mount('free-exhausted', { renewsAt: RENEWS })
     expect(text()).toMatch(/saved on this device/)
-    expect(text()).toContain(`today's ${FREE_TIER.opsPerDay} free changes`)
+    expect(text()).toContain(`today's ${FREE_TIER.humanOpsPerDay} free changes`)
   })
 
   it('offers the usage and top-up dialog, and nothing destructive', () => {

@@ -532,11 +532,13 @@ export const en = {
     },
     storage: 'Storage',
     operations: 'Operations',
+    humanOps: 'Your writing',
+    agentOps: 'Agents',
     unlimited: 'No limit',
     quotaAdminHint:
       'Admin account: no quota cap and no charges. Reading your data is always allowed.',
     quotaHint:
-      'The quota renews every day. It covers {storage} of storage and {ops} actions a day. Real-time is paid; the free mode edits in lightweight mode.',
+      'The quota renews every day. It covers {storage} of storage, {human} writing actions and {agent} agent operations a day, counted apart so an agent cannot eat your writing quota. Real-time is paid; the free mode edits in lightweight mode.',
     chargeTitle: 'Today’s charge detail',
     chargeServerHint:
       'The server counted {used} of {quota} operations today; the charge above is what comes out of the balance.',
@@ -777,8 +779,8 @@ export const en = {
       'account. It is a web app, and the notes you have already opened keep working ' +
       'offline.\n\n' +
       '**What it costs**\n\n' +
-      'The free tier is 100 MB of storage and 700 actions a day, humans and agents, ' +
-      'no card required. Past that you pay from a prepaid balance bought in packs of ' +
+      'The free tier is 100 MB of storage, 6,000 writing actions and 700 agent ' +
+      'operations a day, no card required. Past that you pay from a prepaid balance bought in packs of ' +
       '1, 5 or 20 dollars, at published per-unit prices. No subscription.\n\n' +
       '**Where to read more**\n\n' +
       '- Plans and the per-unit tariff: `/pricing`\n' +
@@ -813,7 +815,7 @@ export const en = {
     body:
       'Importing and exporting move a whole vault through the server, so they need an account. Signing in with Google is free, takes one click and asks for no card.',
     freeQuota:
-      'The free quota is generous: {storage} of storage and {ops} actions a day, with no subscription.',
+      'The free quota is generous: {storage} of storage, {human} writing actions and {agent} agent operations a day, with no subscription.',
     notNow: 'Not now',
   },
 } as const

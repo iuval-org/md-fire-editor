@@ -5,15 +5,23 @@ import { localeTag } from '../i18n/index.ts'
  * Cuota gratuita diaria (D6 de `docs/prepaid-usage-model.md`).
  *
  * El tiempo real es pago (D1). La cuota se renueva cada día calendario UTC y
- * tiene dos muros: almacenamiento y acciones. Leer los datos propios nunca se
- * cobra (D9). Lo que pasa la cuota se cobra **por día**: uso + el porcentaje de
- * ganancia de la app. Las cuentas admin no pagan ni tienen tope.
+ * tiene tres muros: almacenamiento, escritura humana y operaciones de agente.
+ * Leer los datos propios nunca se cobra (D9). Lo que pasa la cuota se cobra
+ * **por día**: uso + el porcentaje de ganancia de la app. Las cuentas admin no
+ * pagan ni tienen tope.
+ *
+ * Los dos contadores de acciones están separados porque son dos usos distintos:
+ * tipear es el hábito que la app quiere crear y un agente en bucle es consumo
+ * legítimo pero acotado. Con un solo pool de 700, el humano llegaba al muro en
+ * ~4 minutos de tipeo continuo y el agente le comía la cuota.
  */
 export const FREE_TIER = {
   /** 100 MB de storage; es un stock, no un flujo diario. */
   storageBytes: 100 * 1024 * 1024,
-  /** 700 acciones por día (≈ 20.000/mes). */
-  opsPerDay: 700,
+  /** 6.000 acciones de escritura humana por día (≈ 35 min de tipeo a 350 ms). */
+  humanOpsPerDay: 6_000,
+  /** 700 operaciones de agente (CLI/MCP) por día. */
+  agentOpsPerDay: 700,
 } as const
 
 export interface QuotaLine {
@@ -43,20 +51,24 @@ export function unlimitedQuota(used: number): QuotaLine {
 
 export interface FreeTierStatus {
   storage: QuotaLine
-  ops: QuotaLine
-  /** Alias histórico. */
-  agentOps: QuotaLine
+  /** Escritura humana: bloques y bodies que escribe el editor. */
+  human: QuotaLine
+  /** Operaciones de agentes CLI/MCP. */
+  agent: QuotaLine
 }
 
 export function freeTierStatus(
-  usage: Pick<UsageTotals, 'storageBytes' | 'writes' | 'deletes' | 'agentOps'> | null,
+  usage: Pick<UsageTotals, 'storageBytes' | 'humanOps' | 'agentOps'> | null,
   admin = false
 ): FreeTierStatus {
   const storageUsed = usage?.storageBytes ?? 0
-  const opsUsed = dailyOps(usage)
-  const storage = admin ? unlimitedQuota(storageUsed) : quotaLine(storageUsed, FREE_TIER.storageBytes)
-  const ops = admin ? unlimitedQuota(opsUsed) : quotaLine(opsUsed, FREE_TIER.opsPerDay)
-  return { storage, ops, agentOps: ops }
+  const humanUsed = humanOpsUsed(usage)
+  const agentUsed = agentOpsUsed(usage)
+  return {
+    storage: admin ? unlimitedQuota(storageUsed) : quotaLine(storageUsed, FREE_TIER.storageBytes),
+    human: admin ? unlimitedQuota(humanUsed) : quotaLine(humanUsed, FREE_TIER.humanOpsPerDay),
+    agent: admin ? unlimitedQuota(agentUsed) : quotaLine(agentUsed, FREE_TIER.agentOpsPerDay),
+  }
 }
 
 export type QuotaWarning = 'none' | 'soft' | 'hard'
@@ -69,25 +81,33 @@ export function quotaWarning(line: QuotaLine, softAt = 0.8): QuotaWarning {
   return 'none'
 }
 
-/** Acciones del día: escrituras, borrados y operaciones de agente. */
-export function dailyOps(
-  usage: Pick<UsageTotals, 'writes' | 'deletes' | 'agentOps'> | null
-): number {
-  if (!usage) return 0
-  return Math.max(0, (usage.writes ?? 0) + (usage.deletes ?? 0) + (usage.agentOps ?? 0))
+/** Escritura humana del día: los bloques y bodies que escribió el editor. */
+export function humanOpsUsed(usage: Pick<UsageTotals, 'humanOps'> | null): number {
+  return Math.max(0, usage?.humanOps ?? 0)
 }
 
-/** ¿Queda cuota de acciones hoy? */
-export function opsAllowed(
-  usage: Pick<UsageTotals, 'writes' | 'deletes' | 'agentOps'> | null,
+/** Operaciones de agente del día: una por comando de la CLI o tool call del MCP. */
+export function agentOpsUsed(usage: Pick<UsageTotals, 'agentOps'> | null): number {
+  return Math.max(0, usage?.agentOps ?? 0)
+}
+
+/** ¿Queda cuota de escritura humana hoy? */
+export function humanOpsAllowed(
+  usage: Pick<UsageTotals, 'humanOps'> | null,
   admin = false
 ): boolean {
   if (admin) return true
-  return dailyOps(usage) <= FREE_TIER.opsPerDay
+  return humanOpsUsed(usage) <= FREE_TIER.humanOpsPerDay
 }
 
-/** Alias histórico. */
-export const agentOpsAllowed = opsAllowed
+/** ¿Queda cuota de agente hoy? */
+export function agentOpsAllowed(
+  usage: Pick<UsageTotals, 'agentOps'> | null,
+  admin = false
+): boolean {
+  if (admin) return true
+  return agentOpsUsed(usage) <= FREE_TIER.agentOpsPerDay
+}
 
 /**
  * The exact instant the daily wall lifts, in both clocks: UTC, because that is
@@ -111,13 +131,17 @@ export function renewalLabel(
 /**
  * Uso facturable de hoy: lo que pasa la cuota diaria, ya descontado.
  * Devuelve ceros para admin y para uso dentro de la cuota.
+ *
+ * La cuota gratuita que se descuenta es la humana (6.000): el agente se corta
+ * en su propio tope de 700 operaciones/día, y lo que escriba por encima de la
+ * cuota gratuita se cobra del saldo como cualquier uso real.
  */
 export function billableUsage(
   usage: Pick<UsageTotals, 'writes' | 'deletes' | 'reads' | 'storageBytes' | 'bytesRead'> | null,
   admin = false
 ) {
   if (!usage || admin) return { writes: 0, deletes: 0, storageBytes: 0 }
-  const free = FREE_TIER.opsPerDay
+  const free = FREE_TIER.humanOpsPerDay
   const writes = Math.max(0, (usage.writes ?? 0) - free)
   const afterWrites = Math.max(0, free - (usage.writes ?? 0))
   const deletes = Math.max(0, (usage.deletes ?? 0) - afterWrites)
