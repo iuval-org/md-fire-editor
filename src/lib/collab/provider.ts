@@ -16,10 +16,12 @@ import {
 } from 'firebase/firestore'
 import { db as defaultDb } from '../../firebase'
 import { postBlock, postCompact, proxyEnabled } from '../proxy'
+import type { QuotaState } from '../quotaWall'
 import { base64ToBytes, bytesToBase64, sha256Hex } from './encoding'
 import { openLocalChannel, type LocalChannel, type LocalChannelFactory } from './localChannel'
 import { openPendingQueue, type PendingQueue, type PendingRecord } from './pendingQueue'
 import { classifyTransportError } from './transportError'
+import { nextDayStart } from '../usage'
 import { isLocalMode } from '../localStore'
 import { requestPersistentStorage, storagePersistence } from '../storagePersistence'
 
@@ -37,6 +39,9 @@ const COMPACT_IDLE_MS = 5 * 60_000
 // later ones join — well inside the window a reload or a crash can hit.
 // `pagehide`/`visibilitychange` cover the last unsaved moment.
 const PERSIST_MS = 1_000
+// A wall that names no renewal is retried a day later at most: a bogus or very
+// old `renewsAt` must not park the queue for longer than the day it bills for.
+const MAX_WALL_WAIT = 24 * 60 * 60 * 1000
 
 export interface SyncStats {
   blocksWritten: number
@@ -74,6 +79,15 @@ export interface ProviderStatus {
    * the status line must not claim it is safe (`syncStatus.ts`).
    */
   storagePersisted?: boolean
+  /**
+   * The proxy refused the write for an account reason — the daily quota, an
+   * empty balance, the storage stock — and not because the note is broken.
+   * The shell reads this to offer the way out instead of a red dot
+   * (`docs/prepaid-usage-model.md` §4).
+   */
+  quotaState?: QuotaState
+  /** ISO instant the daily quota renews, when the rejection carried it. */
+  renewsAt?: string | null
   pendingWrites: number
   updateCount: number
   error: string | null
@@ -143,6 +157,8 @@ export class FirestoreYjsProvider {
   /** The durable copy of the queue, or `null` where the browser has none. */
   private readonly pending: PendingQueue | null
   private persistTimer: ReturnType<typeof setTimeout> | null = null
+  /** Fires when the daily wall lifts by itself (00:00 UTC). */
+  private wallTimer: ReturnType<typeof setTimeout> | null = null
   /**
    * A durable draft is waiting for this note. Read synchronously (a
    * `localStorage` flag) because the editor decides during its first render
@@ -397,7 +413,9 @@ export class FirestoreYjsProvider {
 
   /**
    * A dropped socket is not a broken note: it is queued work, and the words
-   * must say so instead of showing a red dot with a raw SDK message.
+   * must say so instead of showing a red dot with a raw SDK message. A plan
+   * wall is the same idea one step further: the note is fine, the account is
+   * at a limit, and the shell explains it (`docs/prepaid-usage-model.md` §4).
    */
   private setTransportError(err: unknown) {
     const failure = classifyTransportError(err)
@@ -405,7 +423,43 @@ export class FirestoreYjsProvider {
       connected: failure.offline ? false : this.status.connected,
       offline: failure.offline || Boolean(this.status.offline),
       error: failure.error,
+      quotaState: failure.quotaState,
+      renewsAt: failure.renewsAt ?? null,
     })
+    // Only the daily quota lifts on its own; a balance needs a top-up and the
+    // storage stock needs an export, both of which come through the shell.
+    if (failure.quotaState === 'free-exhausted') this.armRollover(failure.renewsAt ?? null)
+  }
+
+  /**
+   * Lifts a wall a person already dealt with — a successful top-up, or a new
+   * day — and sends the text that was waiting for it. No keystroke required:
+   * the queue is still in memory and on disk.
+   */
+  retryNow(): void {
+    if (this.destroyed) return
+    if (this.wallTimer) {
+      clearTimeout(this.wallTimer)
+      this.wallTimer = null
+    }
+    this.setStatus({ error: null, quotaState: undefined, renewsAt: null })
+    if (this.queued.length > 0) void this.flush()
+  }
+
+  /**
+   * The daily wall names the instant it lifts; retry then, not on every tick.
+   * With no usable instant, the next UTC midnight is the same promise.
+   */
+  private armRollover(renewsAt: string | null) {
+    if (this.wallTimer || this.destroyed) return
+    const parsed = renewsAt ? Date.parse(renewsAt) : Number.NaN
+    const at = Number.isNaN(parsed) ? nextDayStart().getTime() : parsed
+    // A second of slack, so the retry lands after the server's day rolled over.
+    const delay = Math.min(Math.max(at + 1_000 - Date.now(), 1_000), MAX_WALL_WAIT)
+    this.wallTimer = setTimeout(() => {
+      this.wallTimer = null
+      this.retryNow()
+    }, delay)
   }
 
   private handleLocalUpdate = (update: Uint8Array, origin: unknown) => {
@@ -492,7 +546,9 @@ export class FirestoreYjsProvider {
       this.stats.blocksWritten++
       this.stats.bytesWritten += merged.byteLength
       this.logBytes += data.length
-      this.setStatus({ error: null })
+      // A write that lands is proof the wall is gone (top-up, renewal, a louder
+      // signal from the proxy than any client-side guess).
+      this.setStatus({ error: null, quotaState: undefined, renewsAt: null })
       // Acknowledged: the durable draft is exactly what must not come back.
       // Edits that arrived during the write keep it alive instead.
       if (this.queued.length === 0) void this.clearPending()
@@ -501,6 +557,10 @@ export class FirestoreYjsProvider {
       this.nextJid = jid
       this.queued.unshift(merged)
       this.queuedBytes += merged.byteLength
+      // The words the wall uses ("your text is saved on this device") are backed
+      // by this count: the update is back in the queue, so the status has to say
+      // so instead of showing the zero it had while the write was in flight.
+      this.setStatus({ pendingWrites: this.queued.length })
       this.setTransportError(err)
       this.schedulePersist()
     } finally {
@@ -656,6 +716,10 @@ export class FirestoreYjsProvider {
     if (this.persistTimer) {
       clearTimeout(this.persistTimer)
       this.persistTimer = null
+    }
+    if (this.wallTimer) {
+      clearTimeout(this.wallTimer)
+      this.wallTimer = null
     }
     // Flushed after the draft lands: a write that finished after the delete
     // would leave a record of text the server already has.

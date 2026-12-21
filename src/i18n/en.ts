@@ -215,6 +215,9 @@ export const en = {
       'Your changes are waiting in this browser and sync when you reconnect. This browser has not promised to keep them if storage runs low — export the note to keep a copy.',
     unsentOne: '{count} change not sent yet',
     unsentOther: '{count} changes not sent yet',
+    paused: 'Sync paused',
+    pausedDetail:
+      'Your changes are waiting here. Add credit or wait for the renewal and they sync on their own.',
   },
   theme: {
     obsidiana: { name: 'Violet' },

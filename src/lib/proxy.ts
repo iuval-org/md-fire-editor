@@ -1,5 +1,11 @@
 import { auth } from '../firebase'
 import { t } from '../i18n/index.ts'
+import { ProxyRejection, isQuotaState, type QuotaState } from './quotaWall'
+
+// The rejection class lives in `quotaWall.ts` (no Firebase, no i18n) so the
+// transport classifier and the UI can recognize a wall without loading this
+// module. Re-exported here because the proxy is where a caller meets it.
+export { ProxyRejection, isProxyRejection, isQuotaState, type QuotaState } from './quotaWall'
 
 /**
  * Cliente del proxy prepago (Cloud Run). Es el único escritor de datos de
@@ -13,14 +19,7 @@ const base = ((import.meta.env.VITE_PROXY_URL as string | undefined) ?? '').repl
 
 export const proxyEnabled = base !== ''
 
-export type AccountState =
-  | 'free'
-  | 'paid'
-  | 'low'
-  | 'free-exhausted'
-  | 'pay-exhausted'
-  | 'storage-over'
-  | 'admin'
+export type AccountState = 'free' | 'paid' | 'low' | QuotaState | 'admin'
 
 export interface Allowance {
   day: string
@@ -53,18 +52,6 @@ export interface Account {
   state: AccountState
 }
 
-/** Rechazo de negocio del proxy: no es un fallo de red, es un tope. */
-export class ProxyRejection extends Error {
-  code = 'quota'
-  state: AccountState
-
-  constructor(message: string, state: AccountState) {
-    super(message)
-    this.name = 'ProxyRejection'
-    this.state = state
-  }
-}
-
 function rejectionMessage(state: AccountState): string {
   if (state === 'storage-over') return t('error.storageOver')
   if (state === 'pay-exhausted') return t('error.balanceExhausted')
@@ -89,10 +76,18 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   })
 
   if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as { state?: AccountState; error?: string }
+    const body = (await response.json().catch(() => ({}))) as {
+      state?: unknown
+      error?: string
+      renewsAt?: string
+      allowance?: { renewsAt?: string }
+    }
     if (response.status === 402) {
-      const state = body.state ?? 'free-exhausted'
-      throw new ProxyRejection(rejectionMessage(state), state)
+      const state = isQuotaState(body.state) ? body.state : 'free-exhausted'
+      // The daily quota's renewal travels on the rejection's allowance; the
+      // shell names that instant instead of a vague "later" (§4 invariant 3).
+      const renewsAt = body.renewsAt ?? body.allowance?.renewsAt ?? null
+      throw new ProxyRejection(rejectionMessage(state), state, renewsAt)
     }
     throw new Error(body.error ?? `proxy ${response.status}`)
   }

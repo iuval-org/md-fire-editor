@@ -1,4 +1,5 @@
-import { chargeBreakdown, costBreakdown, type UsageTotals } from './usage'
+import { chargeBreakdown, costBreakdown, nextDayStart, type UsageTotals } from './usage'
+import { localeTag } from '../i18n/index.ts'
 
 /**
  * Cuota gratuita diaria (D6 de `docs/prepaid-usage-model.md`).
@@ -87,6 +88,25 @@ export function opsAllowed(
 
 /** Alias histórico. */
 export const agentOpsAllowed = opsAllowed
+
+/**
+ * The exact instant the daily wall lifts, in both clocks: UTC, because that is
+ * what the quota renews on, and the reader's own, because "00:00 UTC" alone
+ * does not say when that is where they live. §4 invariant 3 of
+ * `docs/prepaid-usage-model.md`: a cut always names the renewal instant.
+ */
+export function renewalLabel(
+  renewsAt: string | null | undefined,
+  now = new Date()
+): { utc: string; local: string } {
+  const parsed = typeof renewsAt === 'string' ? Date.parse(renewsAt) : Number.NaN
+  const when = new Date(Number.isNaN(parsed) ? nextDayStart(now).getTime() : parsed)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return {
+    utc: `${pad(when.getUTCHours())}:${pad(when.getUTCMinutes())} UTC`,
+    local: when.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' }),
+  }
+}
 
 /**
  * Uso facturable de hoy: lo que pasa la cuota diaria, ya descontado.

@@ -59,6 +59,17 @@ interface Entry {
 
 const entries = new Map<string, Entry>()
 
+/**
+ * Lifts the plan wall on every open note at once.
+ *
+ * The queue that a rejected write leaves behind belongs to each session, and
+ * the shell has no handle on those; a top-up or a refreshed balance is the
+ * moment all of them may go out again (`docs/prepaid-usage-model.md` §4).
+ */
+export function retryAllSessions(): void {
+  entries.forEach((entry) => entry.session.provider.retryNow())
+}
+
 function keyOf(uid: string, noteId: string): string {
   return `${uid}\u0000${noteId}`
 }
