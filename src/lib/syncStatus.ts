@@ -40,7 +40,11 @@ export function syncText(status: ProviderStatus): string {
 export function syncDetail(status: ProviderStatus): string | null {
   if (status.local) return t('sync.localDetail')
   if (status.error) return status.error
-  if (status.offline) return t('sync.offlineDetail')
+  // "Saved here" is a promise the browser has to keep. Until it says the origin
+  // is exempt from eviction, the words say what is actually true.
+  if (status.offline) {
+    return status.storagePersisted === true ? t('sync.offlineDetail') : t('sync.offlineDetailAtRisk')
+  }
   if (status.pendingWrites > 0) {
     return plural(status.pendingWrites, {
       one: t('sync.unsentOne', { count: status.pendingWrites }),

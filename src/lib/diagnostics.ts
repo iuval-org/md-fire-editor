@@ -1,5 +1,6 @@
 import { liveNoteSessions } from './collab/noteSession'
 import type { Note } from './notes'
+import { storagePersistence, type PersistenceState } from './storagePersistence'
 
 /**
  * What this tab is actually holding.
@@ -37,11 +38,26 @@ export function memoryReport(): MemoryReport {
 }
 
 /** IndexedDB + Cache storage, which is disk, not heap — but it is part of RAM pressure. */
-export async function storageEstimate(): Promise<{ usage: number; quota: number } | null> {
+export interface StorageReport {
+  usage: number
+  quota: number
+  /**
+   * Whether the browser promised to keep this origin out of eviction. Without
+   * it the local draft of unsent edits can be dropped under storage pressure,
+   * which is why the sync status words depend on it (`syncStatus.ts`).
+   */
+  persistence: PersistenceState
+}
+
+/** The numbers behind the diagnostics tab: how much is cached, and whether it is safe. */
+export async function storageEstimate(): Promise<StorageReport | null> {
   if (typeof navigator === 'undefined' || !navigator.storage?.estimate) return null
   try {
-    const { usage = 0, quota = 0 } = await navigator.storage.estimate()
-    return { usage, quota }
+    const [{ usage = 0, quota = 0 }, persistence] = await Promise.all([
+      navigator.storage.estimate(),
+      storagePersistence(),
+    ])
+    return { usage, quota, persistence }
   } catch {
     return null
   }

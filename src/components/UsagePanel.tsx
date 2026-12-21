@@ -13,6 +13,7 @@ import {
   Pencil,
   RefreshCw,
   Server,
+  ShieldCheck,
   Trash2,
   Upload,
 } from 'lucide-react'
@@ -37,9 +38,11 @@ import {
   freeTierStatus,
   quotaWarning,
 } from '../lib/quota'
-import { localeTag, useT, type MessageKey } from '../i18n/index.ts'
+import { localeTag, t, useT, type MessageKey } from '../i18n/index.ts'
 import type { ServerAllowance } from '../lib/allowance'
 import { CREDIT_PACKS, isLowBalance } from '../lib/credits'
+import type { StorageReport } from '../lib/diagnostics'
+import type { PersistenceState } from '../lib/storagePersistence'
 
 const TABS = ['usage', 'balance', 'diagnostics'] as const
 type UsageTab = (typeof TABS)[number]
@@ -58,7 +61,7 @@ export interface Diagnostics {
   openNoteSessions: number
   /** Bodies still travelling in the workspace list (pre-split notes). */
   pendingBodies: { count: number; characters: number }
-  storage: { usage: number; quota: number } | null
+  storage: StorageReport | null
 }
 
 interface UsagePanelProps {
@@ -446,6 +449,11 @@ export function UsagePanel({
               value={diagnostics.storage ? formatBytes(diagnostics.storage.usage) : t('usage.diagnostics.cacheUnavailable')}
               icon={<HardDrive size={14} />}
             />
+            <Stat
+              label={t('usage.diagnostics.persistence')}
+              value={persistenceLabel(diagnostics.storage?.persistence)}
+              icon={<ShieldCheck size={14} />}
+            />
           </div>
           <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
             {diagnostics.pendingBodies.count > 0 && (
@@ -462,6 +470,14 @@ export function UsagePanel({
       </div>
     </div>
   )
+}
+
+/** What the browser promised about the local draft, in words. */
+function persistenceLabel(state: PersistenceState | undefined): string {
+  if (state === 'granted') return t('usage.diagnostics.persistenceGranted')
+  if (state === 'denied') return t('usage.diagnostics.persistenceDenied')
+  if (state === 'default') return t('usage.diagnostics.persistenceDefault')
+  return t('usage.diagnostics.cacheUnavailable')
 }
 
 /** A quota meter: icon, label, used/limit and a bar that carries the state. */
