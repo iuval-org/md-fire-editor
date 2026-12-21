@@ -65,11 +65,34 @@ export function CanvasEditor({
   // second one over the same Y.Doc.
   const ycanvas = session.canvas
 
+  /**
+   * A durable draft (unsent edits from the last session) is applied after the
+   * first render. Until it lands, neither the seed nor the external-write
+   * reconcile may run: both write the note body over the recovered cards.
+   */
+  const [localReady, setLocalReady] = useState(!session.pendingOnDisk)
+  useEffect(() => {
+    if (localReady) return
+    let alive = true
+    void session.whenLocalStateReady.then(() => {
+      if (alive) setLocalReady(true)
+    })
+    return () => {
+      alive = false
+    }
+  }, [session, localReady])
+
   // Seeded during the first render, so the canvas paints with its cards instead
   // of flashing an empty grid and then fitting to nothing. Only the first view
   // seeds; a second pane renders what the document already holds.
   useState(() => {
-    if (session.claimSeed(owner) && body.trim()) ycanvas.seedFromText(body)
+    const seed = () => {
+      if (session.claimSeed(owner) && body.trim()) ycanvas.seedFromText(body)
+    }
+    // A recovered draft is applied asynchronously; seeding before it lands would
+    // write the body over the cards it is about to restore.
+    if (session.pendingOnDisk) void session.whenLocalStateReady.then(seed)
+    else seed()
     return true
   })
   const lastRef = useRef(serializeCanvas(ycanvas.toJSON()))
@@ -109,9 +132,22 @@ export function CanvasEditor({
 
   // External writes (agent CLI, vault import, another device): one view applies
   // them, the rest render what the shared document already holds.
+  /** The body the note carried before a recovered draft was applied. */
+  const staleBodyRef = useRef<string | null>(session.pendingOnDisk ? (body ?? '') : null)
   useEffect(() => {
-    if (!session.isPrimary(owner)) return
+    if (!session.isPrimary(owner) || !localReady) return
     const incoming = body ?? ''
+    if (staleBodyRef.current !== null && incoming === staleBodyRef.current) {
+      // The note has not caught up with the recovered cards yet: applying its
+      // old body would delete them. Publish what the document holds instead.
+      const current = serializeCanvas(ycanvas.toJSON())
+      if (current !== lastRef.current) {
+        lastRef.current = current
+        changeRef.current(current)
+      }
+      return
+    }
+    staleBodyRef.current = null
     if (!incoming.trim()) return
     if (incoming === lastRef.current) return
     let parsed
@@ -124,7 +160,7 @@ export function CanvasEditor({
     if (canonical === lastRef.current) return
     lastRef.current = canonical
     ycanvas.applyExternal(parsed)
-  }, [body, session, owner, ycanvas])
+  }, [body, session, owner, ycanvas, localReady])
 
   useEffect(() => {
     const offStatus = session.provider.onStatus(onStatus)
