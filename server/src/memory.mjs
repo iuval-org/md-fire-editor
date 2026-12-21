@@ -14,6 +14,17 @@ export function createMemoryStore(seed = {}) {
     async readDoc(path) {
       return docs.has(path) ? structuredClone(docs.get(path)) : null
     },
+    /**
+     * Vacía una subcolección entera (el log de un borrado). No transaccional a
+     * propósito: el número de documentos no está acotado y la transacción tiene
+     * un tope de escrituras.
+     */
+    async deleteCollection(path) {
+      const prefix = `${path}/`
+      for (const key of [...docs.keys()]) {
+        if (key.startsWith(prefix)) docs.delete(key)
+      }
+    },
     async runTransaction(fn) {
       const view = new Map([...docs].map(([path, data]) => [path, structuredClone(data)]))
       const tx = {

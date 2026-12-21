@@ -11,8 +11,10 @@ import {
   PRICES,
   STORAGE_LIMIT_BYTES,
   accountState,
+  aggregateStorage,
   chargeFor,
   dayKey,
+  deleteNoteOperation,
   describeAccount,
   executeNoteOperation,
   renewalAt,
@@ -580,5 +582,177 @@ describe('compactación por el proxy (E5)', () => {
     expect(first.ok).toBe(true)
     expect(second).toMatchObject({ ok: true, idempotent: true, chargeUsd: 0 })
     expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ opsUsed: 703 })
+  })
+})
+
+// Ticket #15 (P0): borrar una nota tiene que devolver el stock. Antes solo el
+// `body` movía `allowance/{uid}.storageBytes`, así que una cuenta que borraba
+// notas se quedaba cobrando bytes que ya no existían — y en `storage-over` no
+// había forma de salir.
+describe('borrar una nota (P0 #15)', () => {
+  const resolveStock = (store: ReturnType<typeof seed>) => store.docs.get('allowance/owner')?.storageBytes
+
+  const remove = (store: ReturnType<typeof seed>, input: Record<string, unknown> = {}) =>
+    deleteNoteOperation(store, { senderUid: 'owner', noteId: 'n1', ...input })
+
+  const saveBody = (store: ReturnType<typeof seed>, noteId: string, markdown: string, opId: string) =>
+    executeNoteOperation(store, {
+      senderUid: 'owner',
+      noteId,
+      kind: 'body',
+      opId,
+      payload: { markdown },
+      now,
+    })
+
+  it('borra la nota con su cuerpo y devuelve los bytes al stock', async () => {
+    const store = seed({
+      'notes/n1/body/main': { markdown: '# hola\n', chars: 7, version: 1 },
+      'notes/n1/collab/manifest': { epoch: 1, snapshot: 'AAAA', stateVector: 'BBBB', jid: 3 },
+      'notes/n1/updates/b1': { v: 1, jid: 1, hash: '0123456789ab', bytes: 3, data: 'AQID', clientId: 1 },
+      'notes/n1/presence/owner': { userId: 'owner', clientId: 1 },
+      'allowance/owner': { storageBytes: 100 },
+    })
+    const result = await remove(store)
+
+    expect(result).toMatchObject({
+      ok: true,
+      id: 'n1',
+      kind: 'delete',
+      idempotent: false,
+      deleted: true,
+      freedBytes: 7,
+    })
+    expect(store.docs.has('notes/n1')).toBe(false)
+    expect(store.docs.has('notes/n1/body/main')).toBe(false)
+    expect(store.docs.has('notes/n1/collab/manifest')).toBe(false)
+    // El log y la presencia son N documentos: se vacían después del commit.
+    expect(store.docs.has('notes/n1/updates/b1')).toBe(false)
+    expect(store.docs.has('notes/n1/presence/owner')).toBe(false)
+    expect(resolveStock(store)).toBe(93)
+  })
+
+  it('cuenta una nota vieja que todavía lleva el markdown en el documento', async () => {
+    const store = seed({
+      // 2 caracteres, 4 bytes UTF-8: el stock se mide en bytes, no en caracteres.
+      'notes/n1': noteDoc({ markdown: 'áé' }),
+      'allowance/owner': { storageBytes: 10 },
+    })
+    const result = await remove(store)
+
+    expect(result.freedBytes).toBe(4)
+    expect(resolveStock(store)).toBe(6)
+  })
+
+  it('nunca deja el stock bajo cero', async () => {
+    const store = seed({
+      // El stock se desvió (o la nota se escribió antes del proxy): 10 bytes en
+      // una cuenta con 3 sería un stock negativo, y el stock negativo es saldo.
+      'notes/n1/body/main': { markdown: '0123456789' },
+      'allowance/owner': { storageBytes: 3 },
+    })
+    const result = await remove(store)
+
+    expect(result.freedBytes).toBe(10)
+    expect(resolveStock(store)).toBe(0)
+  })
+
+  it('solo el dueño borra: el editor invitado no hace desaparecer la nota', async () => {
+    const store = seed({
+      'notes/n1': noteDoc({
+        ownerId: 'otro',
+        memberIds: ['otro', 'owner'],
+        roles: { otro: 'owner', owner: 'editor' },
+      }),
+      'notes/n1/body/main': { markdown: 'hola' },
+      'allowance/otro': { storageBytes: 4 },
+    })
+    const result = await remove(store)
+
+    expect(result).toMatchObject({ ok: false, status: 403, error: 'forbidden' })
+    expect(store.docs.has('notes/n1')).toBe(true)
+    expect(store.docs.has('notes/n1/body/main')).toBe(true)
+    expect(store.docs.get('allowance/otro')).toMatchObject({ storageBytes: 4 })
+  })
+
+  it('un borrado repetido responde idempotente y no descuenta dos veces', async () => {
+    const store = seed({
+      'notes/n1/body/main': { markdown: 'hola' },
+      'allowance/owner': { storageBytes: 10 },
+    })
+    const first = await remove(store)
+    const again = await remove(store)
+
+    expect(first).toMatchObject({ ok: true, idempotent: false, deleted: true })
+    expect(again).toMatchObject({ ok: true, idempotent: true, deleted: false, freedBytes: 0 })
+    expect(resolveStock(store)).toBe(6)
+  })
+
+  it('una cuenta en storage-over borra y vuelve a escribir en el acto', async () => {
+    const store = seed({
+      'notes/n2': noteDoc(),
+      'notes/n1/body/main': { markdown: '0123456789' },
+      'allowance/owner': { storageBytes: STORAGE_LIMIT_BYTES },
+    })
+
+    // Con el muro arriba, cualquier byte nuevo se rechaza.
+    const blocked = await saveBody(store, 'n2', 'x', 'op_bodyffffffff')
+    expect(blocked).toMatchObject({ ok: false, status: 402, state: 'storage-over' })
+
+    const removed = await remove(store)
+    expect(removed.freedBytes).toBe(10)
+    expect(resolveStock(store)).toBe(STORAGE_LIMIT_BYTES - 10)
+
+    // Y el borrado destraba la escritura sin que pase nada más.
+    const written = await saveBody(store, 'n2', 'x', 'op_bodyffffffff')
+    expect(written.ok).toBe(true)
+    expect(resolveStock(store)).toBe(STORAGE_LIMIT_BYTES - 9)
+  })
+
+  it('borrar no consume cuota ni cobra: es el camino de salida', async () => {
+    const store = seed({
+      'notes/n1/body/main': { markdown: 'hola' },
+      [`allowance/owner/days/${DAY}`]: {
+        day: DAY,
+        opsUsed: FREE_QUOTA_OPS,
+        writes: FREE_QUOTA_OPS,
+        quota: FREE_QUOTA_OPS,
+      },
+      'credits/owner': { balanceUsd: 0 },
+    })
+    const result = await remove(store)
+
+    // Sin saldo y con la cuota agotada el borrado pasa igual: si costara una
+    // operación, la cuenta quedaría encerrada justo cuando necesita salir.
+    expect(result).toMatchObject({ ok: true, deleted: true, freedBytes: 4 })
+    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ opsUsed: FREE_QUOTA_OPS })
+    expect([...store.docs.keys()].some((path) => path.includes('/ledger/'))).toBe(false)
+  })
+
+  it('valida el id y la sesión antes de tocar nada', async () => {
+    const store = seed({ 'allowance/owner': { storageBytes: 10 } })
+    expect(await remove(store, { senderUid: '' })).toMatchObject({ ok: false, status: 401 })
+    expect(await remove(store, { noteId: 'n1/collab/manifest' })).toMatchObject({
+      ok: false,
+      status: 400,
+      error: 'invalid-note',
+    })
+    expect(store.docs.has('notes/n1')).toBe(true)
+    expect(resolveStock(store)).toBe(10)
+  })
+
+  it('la reconciliación suma los bytes de cada nota por dueño', () => {
+    // La regla del proxy (`utf8Bytes`), aplicada por `scripts/reconcile-storage.mjs`:
+    // las notas sin dueño y los bytes inválidos no inventan stock.
+    expect(
+      aggregateStorage([
+        { ownerId: 'a', bytes: 10 },
+        { ownerId: 'b', bytes: 4 },
+        { ownerId: 'a', bytes: 5 },
+        { ownerId: '', bytes: 99 },
+        { bytes: 7 },
+        { ownerId: 'c', bytes: -3 },
+      ])
+    ).toEqual({ a: 15, b: 4, c: 0 })
   })
 })
