@@ -18,8 +18,26 @@ export function isQuotaState(value: unknown): value is QuotaState {
   return typeof value === 'string' && QUOTA_STATES.includes(value)
 }
 
+/**
+ * Un fallo del proxy que trae su status HTTP. El status es lo que decide si
+ * reintentar: sin él, el cliente solo veía el texto y reintentaba para siempre
+ * un `403` o un `400`.
+ *
+ * Vive acá, con el muro, por la misma razón: el transporte y la UI clasifican
+ * un fallo sin cargar Firebase ni i18n.
+ */
+export class ProxyError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ProxyError'
+    this.status = status
+  }
+}
+
 /** Rechazo de negocio del proxy: no es un fallo de red, es un tope. */
-export class ProxyRejection extends Error {
+export class ProxyRejection extends ProxyError {
   readonly code = 'quota'
   readonly state: QuotaState
   /**
@@ -30,7 +48,9 @@ export class ProxyRejection extends Error {
   readonly renewsAt: string | null
 
   constructor(message: string, state: QuotaState, renewsAt: string | null = null) {
-    super(message)
+    // `402` es el status del muro: es lo que hace que `isRetryable` no reintente
+    // la misma escritura cada 350 ms.
+    super(message, 402)
     this.name = 'ProxyRejection'
     this.state = state
     this.renewsAt = renewsAt

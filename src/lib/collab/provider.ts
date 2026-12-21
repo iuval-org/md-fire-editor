@@ -15,13 +15,13 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore'
 import { db as defaultDb } from '../../firebase'
-import { postBlock, postCompact, proxyEnabled } from '../proxy'
+import { newOpId, postBlock, postCompact, proxyEnabled } from '../proxy'
 import type { QuotaState } from '../quotaWall'
 import { base64ToBytes, bytesToBase64, sha256Hex } from './encoding'
 import { openLocalChannel, type LocalChannel, type LocalChannelFactory } from './localChannel'
 import { openPendingQueue, type PendingQueue, type PendingRecord } from './pendingQueue'
+import { backoffDelay, isRetryable, msUntilUtcMidnight } from './retry'
 import { classifyTransportError } from './transportError'
-import { nextDayStart } from '../usage'
 import { isLocalMode } from '../localStore'
 import { requestPersistentStorage, storagePersistence } from '../storagePersistence'
 
@@ -101,6 +101,21 @@ interface BlockDoc {
 }
 
 /**
+ * One merged write, with the ids it was born with.
+ *
+ * `jid` orders the log; `opId` is the proxy's idempotency key (the block doc is
+ * keyed by it). Both are allocated once, before the first attempt, so a retry
+ * re-sends the *same* operation instead of inventing a new one.
+ */
+interface OutgoingBatch {
+  opId: string
+  jid: number
+  hash: string
+  bytes: Uint8Array
+  data: string
+}
+
+/**
  * Yjs transport over Firestore, block based.
  *
  * Layout
@@ -135,6 +150,13 @@ export class FirestoreYjsProvider {
   private unsubs: Unsubscribe[] = []
   private queued: Uint8Array[] = []
   private queuedBytes = 0
+  /** Batches that failed transiently, oldest first, each keeping its ids. */
+  private pendingBatches: OutgoingBatch[] = []
+  /** Consecutive transient failures; drives the backoff window. */
+  private attempt = 0
+  /** Message of a business rejection: automatic flushing is paused until `retry()`. */
+  private halted: string | null = null
+  private haltTimer: ReturnType<typeof setTimeout> | null = null
   private flushTimer: ReturnType<typeof setTimeout> | null = null
   private inflight = 0
   /**
@@ -157,8 +179,6 @@ export class FirestoreYjsProvider {
   /** The durable copy of the queue, or `null` where the browser has none. */
   private readonly pending: PendingQueue | null
   private persistTimer: ReturnType<typeof setTimeout> | null = null
-  /** Fires when the daily wall lifts by itself (00:00 UTC). */
-  private wallTimer: ReturnType<typeof setTimeout> | null = null
   /**
    * A durable draft is waiting for this note. Read synchronously (a
    * `localStorage` flag) because the editor decides during its first render
@@ -208,7 +228,25 @@ export class FirestoreYjsProvider {
   }
 
   private setStatus(patch: Partial<ProviderStatus>) {
-    this.status = { ...this.status, ...patch }
+    // While the transport is halted, that reason is the only thing worth saying:
+    // a write that was already in flight when the wall came down may still
+    // confirm, and a network blip on the listener is not an excuse to erase the
+    // message that explains why the queue stopped moving. `retry()` clears
+    // `halted` first, so it can still clear the message.
+    const halted = this.halted
+    this.status = {
+      ...this.status,
+      ...(halted !== null && patch.error === null
+        ? {
+            ...patch,
+            error: halted,
+            // The wall travels with that message: a success that was already in
+            // flight must not erase which limit stopped the queue either.
+            quotaState: patch.quotaState ?? this.status.quotaState,
+            renewsAt: patch.renewsAt ?? this.status.renewsAt,
+          }
+        : patch),
+    }
     this.listeners.forEach((l) => l(this.status))
   }
 
@@ -323,7 +361,18 @@ export class FirestoreYjsProvider {
     )
   }
 
-  private handleOnline = () => this.setStatus({ offline: false })
+  private handleOnline = () => {
+    this.setStatus({ offline: false })
+    // Reconnecting says nothing about a quota or an ACL wall, but it does make
+    // the backoff pointless: try now instead of waiting out the window.
+    if (this.halted) return
+    this.attempt = 0
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = null
+    }
+    void this.flush()
+  }
 
   private handleOffline = () => this.setStatus({ offline: true, connected: false })
 
@@ -355,8 +404,8 @@ export class FirestoreYjsProvider {
       if (record.queue.byteLength > 0) {
         this.queued.push(record.queue)
         this.queuedBytes += record.queue.byteLength
-        this.setStatus({ pendingWrites: this.queued.length })
-        this.armFlush()
+        this.syncPendingWrites()
+        this.scheduleFlush(FLUSH_MS)
       }
     }
     this.resolveLocalState()
@@ -364,12 +413,13 @@ export class FirestoreYjsProvider {
 
   /**
    * Writes the durable draft: the document (so it can be shown offline) and the
-   * unacknowledged queue (so it can be sent again). Nothing to protect when the
-   * queue is empty — the server already has it.
+   * unacknowledged queue (so it can be sent again). Nothing to protect when
+   * nothing is unacknowledged — the server already has it.
    */
   private async persistNow(): Promise<void> {
-    if (!this.pending || !this.fs || this.queued.length === 0) return
-    const queue = this.queued.length === 1 ? this.queued[0] : Y.mergeUpdates(this.queued)
+    const unsent = this.unacked()
+    if (!this.pending || !this.fs || unsent.length === 0) return
+    const queue = unsent.length === 1 ? unsent[0] : Y.mergeUpdates(unsent)
     const state = Y.encodeStateAsUpdate(this.doc)
     // Asked once per page, at the first save: without it the browser may drop
     // this very record under storage pressure (`docs/prepaid-usage-model.md` §4.1).
@@ -402,15 +452,6 @@ export class FirestoreYjsProvider {
     }
   }
 
-  /** Trailing throttle: the first edit arms the timer, later edits join it. */
-  private armFlush(): void {
-    if (this.flushTimer) return
-    this.flushTimer = setTimeout(() => {
-      this.flushTimer = null
-      void this.flush()
-    }, FLUSH_MS)
-  }
-
   /**
    * A dropped socket is not a broken note: it is queued work, and the words
    * must say so instead of showing a red dot with a raw SDK message. A plan
@@ -426,40 +467,6 @@ export class FirestoreYjsProvider {
       quotaState: failure.quotaState,
       renewsAt: failure.renewsAt ?? null,
     })
-    // Only the daily quota lifts on its own; a balance needs a top-up and the
-    // storage stock needs an export, both of which come through the shell.
-    if (failure.quotaState === 'free-exhausted') this.armRollover(failure.renewsAt ?? null)
-  }
-
-  /**
-   * Lifts a wall a person already dealt with — a successful top-up, or a new
-   * day — and sends the text that was waiting for it. No keystroke required:
-   * the queue is still in memory and on disk.
-   */
-  retryNow(): void {
-    if (this.destroyed) return
-    if (this.wallTimer) {
-      clearTimeout(this.wallTimer)
-      this.wallTimer = null
-    }
-    this.setStatus({ error: null, quotaState: undefined, renewsAt: null })
-    if (this.queued.length > 0) void this.flush()
-  }
-
-  /**
-   * The daily wall names the instant it lifts; retry then, not on every tick.
-   * With no usable instant, the next UTC midnight is the same promise.
-   */
-  private armRollover(renewsAt: string | null) {
-    if (this.wallTimer || this.destroyed) return
-    const parsed = renewsAt ? Date.parse(renewsAt) : Number.NaN
-    const at = Number.isNaN(parsed) ? nextDayStart().getTime() : parsed
-    // A second of slack, so the retry lands after the server's day rolled over.
-    const delay = Math.min(Math.max(at + 1_000 - Date.now(), 1_000), MAX_WALL_WAIT)
-    this.wallTimer = setTimeout(() => {
-      this.wallTimer = null
-      this.retryNow()
-    }, delay)
   }
 
   private handleLocalUpdate = (update: Uint8Array, origin: unknown) => {
@@ -474,101 +481,214 @@ export class FirestoreYjsProvider {
     })
     this.queued.push(update)
     this.queuedBytes += update.byteLength
-    this.setStatus({ pendingWrites: this.queued.length })
+    this.syncPendingWrites()
     // The durable copy trails the flush: while the connection is healthy the
     // queue empties in 350 ms and this timer never fires.
     this.schedulePersist()
-    this.armFlush()
+    // Trailing throttle: the first edit arms the timer, later edits join it.
+    // While a rejection holds the queue, arming it would only burn timers.
+    this.scheduleFlush(FLUSH_MS)
+  }
+
+  /** Sent and queued together: what the server has not acknowledged yet. */
+  private syncPendingWrites(): void {
+    this.setStatus({ pendingWrites: this.queued.length + this.pendingBatches.length })
+  }
+
+  /**
+   * Every update the server has not acknowledged, oldest first: batches waiting
+   * for a retry, then the ones not yet turned into a batch. The durable draft
+   * merges this list, or a failed write would vanish from disk the moment it
+   * left `queued` for a retry.
+   */
+  private unacked(): Uint8Array[] {
+    return [...this.pendingBatches.map((batch) => batch.bytes), ...this.queued]
+  }
+
+  /**
+   * Trailing throttle: the first edit arms the timer, later edits join it. The
+   * delay is a parameter because a retry waits out a backoff, not `FLUSH_MS`.
+   */
+  private scheduleFlush(delay: number): void {
+    if (this.destroyed || this.halted || this.flushTimer) return
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null
+      void this.flush()
+    }, delay)
   }
 
   private async flush(): Promise<void> {
-    if (!this.fs || this.queued.length === 0) return
+    if (!this.fs || this.halted) return
     if (this.inflight >= MAX_INFLIGHT) {
       // Backpressure: retry shortly instead of piling writes up.
-      this.armFlush()
+      this.scheduleFlush(FLUSH_MS)
       return
     }
 
-    const merged = this.queued.length === 1 ? this.queued[0] : Y.mergeUpdates(this.queued)
-    const data = bytesToBase64(merged)
+    // A batch that already failed goes first, with the ids it was built with.
+    const batch = this.pendingBatches.shift() ?? (await this.takeQueuedBatch())
+    if (!batch) return
 
-    if (data.length > MAX_BLOCK_CHARS) {
-      // Cannot split a Yjs update; surface it instead of silently losing text.
-      this.queued = []
-      this.queuedBytes = 0
-      this.setStatus({
-        pendingWrites: 0,
-        error: t('error.updateTooLarge', { kb: Math.round(merged.byteLength / 1024) }),
-      })
-      // Nothing can ever send it: keeping it on disk would replay the failure
-      // on every open.
-      void this.clearPending()
-      return
-    }
-
-    this.queued = []
-    this.queuedBytes = 0
-    this.setStatus({ pendingWrites: 0 })
-
-    const hash = await sha256Hex(merged)
-    const jid = this.nextJid++
     this.inflight++
-
     try {
-      if (proxyEnabled) {
-        // El proxy es el único escritor: resuelve ACL, cuota y saldo, y debita
-        // en la misma transacción (docs/prepaid-usage-model.md §3.6).
-        const receipt = await postBlock(this.noteId, {
-          v: BLOCK_VERSION,
-          jid,
-          hash,
-          bytes: merged.byteLength,
-          data,
-          clientId: this.doc.clientID,
-        })
-        // El bloque llega por el listener con el id del opId: registrarlo ya
-        // evita aplicarlo dos veces y deja que la compactación lo pode.
-        this.appliedIds.add(receipt.id)
-      } else {
-        const ref = await addDoc(collection(this.fs, 'notes', this.noteId, 'updates'), {
-          v: BLOCK_VERSION,
-          jid,
-          hash,
-          bytes: merged.byteLength,
-          data,
-          clientId: this.doc.clientID,
-          createdAt: serverTimestamp(),
-        })
-        // Our own block arrives through the listener; record it so compaction can
-        // prune it and the document is not applied twice.
-        this.appliedIds.add(ref.id)
-      }
+      await this.send(batch)
+      this.attempt = 0
       this.stats.blocksWritten++
-      this.stats.bytesWritten += merged.byteLength
-      this.logBytes += data.length
+      this.stats.bytesWritten += batch.bytes.byteLength
+      this.logBytes += batch.data.length
       // A write that lands is proof the wall is gone (top-up, renewal, a louder
       // signal from the proxy than any client-side guess).
       this.setStatus({ error: null, quotaState: undefined, renewsAt: null })
       // Acknowledged: the durable draft is exactly what must not come back.
       // Edits that arrived during the write keep it alive instead.
-      if (this.queued.length === 0) void this.clearPending()
+      if (this.queued.length === 0 && this.pendingBatches.length === 0) void this.clearPending()
       else this.schedulePersist()
     } catch (err) {
-      this.nextJid = jid
-      this.queued.unshift(merged)
-      this.queuedBytes += merged.byteLength
-      // The words the wall uses ("your text is saved on this device") are backed
-      // by this count: the update is back in the queue, so the status has to say
-      // so instead of showing the zero it had while the write was in flight.
-      this.setStatus({ pendingWrites: this.queued.length })
-      this.setTransportError(err)
+      // The batch is never dropped: the text is the user's. It keeps its `opId`,
+      // so a write that committed before its answer was lost is not charged
+      // twice, and its `jid`, so a retry cannot collide with a newer batch.
+      this.pendingBatches.unshift(batch)
+      // The retry keeps the only in-memory copy, so the durable draft has to
+      // catch up: on disk it is a reload away from being sent again.
       this.schedulePersist()
+      if (isRetryable(err)) {
+        this.attempt++
+        this.setTransportError(err)
+      } else {
+        this.halt(err)
+      }
     } finally {
       this.inflight--
+      this.syncPendingWrites()
     }
 
-    if (this.queued.length > 0) this.armFlush()
+    if (this.halted) return
+    if (this.pendingBatches.length > 0) this.scheduleFlush(backoffDelay(this.attempt))
+    else if (this.queued.length > 0) this.scheduleFlush(FLUSH_MS)
     void this.maybeCompact()
+  }
+
+  /**
+   * Turns the queued updates into one batch. The ids are allocated here, once:
+   * allocating them per attempt is what let two concurrent failures collide on
+   * a `jid` (the rollback handed the same number out twice) and what made a
+   * retry after a timeout look like a brand-new operation to the proxy.
+   */
+  private async takeQueuedBatch(): Promise<OutgoingBatch | null> {
+    if (this.queued.length === 0) return null
+    const merged = this.queued.length === 1 ? this.queued[0] : Y.mergeUpdates(this.queued)
+    const data = bytesToBase64(merged)
+    this.queued = []
+    this.queuedBytes = 0
+
+    if (data.length > MAX_BLOCK_CHARS) {
+      // Cannot split a Yjs update; surface it instead of silently losing text.
+      this.setStatus({
+        error: t('error.updateTooLarge', { kb: Math.round(merged.byteLength / 1024) }),
+      })
+      // Nothing can ever send it: keeping it on disk would replay the failure
+      // on every open.
+      void this.clearPending()
+      this.syncPendingWrites()
+      return null
+    }
+
+    return {
+      opId: newOpId(),
+      jid: this.nextJid++,
+      hash: await sha256Hex(merged),
+      bytes: merged,
+      data,
+    }
+  }
+
+  private async send(batch: OutgoingBatch): Promise<void> {
+    const block = {
+      v: BLOCK_VERSION,
+      jid: batch.jid,
+      hash: batch.hash,
+      bytes: batch.bytes.byteLength,
+      data: batch.data,
+      clientId: this.doc.clientID,
+    }
+    if (proxyEnabled) {
+      // El proxy es el único escritor: resuelve ACL, cuota y saldo, y debita
+      // en la misma transacción (docs/prepaid-usage-model.md §3.6).
+      const receipt = await postBlock(this.noteId, block, batch.opId)
+      // El bloque llega por el listener con el id del opId: registrarlo ya
+      // evita aplicarlo dos veces y deja que la compactación lo pode.
+      this.appliedIds.add(receipt.id)
+      return
+    }
+    const ref = await addDoc(collection(this.fs!, 'notes', this.noteId, 'updates'), {
+      ...block,
+      createdAt: serverTimestamp(),
+    })
+    // Our own block arrives through the listener; record it so compaction can
+    // prune it and the document is not applied twice.
+    this.appliedIds.add(ref.id)
+  }
+
+  /**
+   * A rejection that asking again cannot fix. The batch stays queued, but
+   * nothing is sent until `retry()` — after a top-up, a quota renewal or a
+   * permission fix. This is what stops the 350 ms hammer on `402`/`403`.
+   */
+  private halt(err: unknown): void {
+    const failure = classifyTransportError(err)
+    const message = failure.error ?? (err instanceof Error ? err.message : String(err))
+    this.halted = message
+    // The wall travels with the reason: the shell names which limit it is and,
+    // for the daily one, when it lifts (`docs/prepaid-usage-model.md` §4).
+    this.setStatus({
+      error: message,
+      quotaState: failure.quotaState,
+      renewsAt: failure.renewsAt ?? null,
+    })
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = null
+    }
+    // Only the daily quota lifts by itself; a balance needs a top-up and the
+    // storage stock needs an export, both of which come through the shell. The
+    // instant travels on the rejection, so the retry lands on the server's day
+    // rollover instead of a client-side guess.
+    if (failure.quotaState === 'free-exhausted') this.armRollover(failure.renewsAt ?? null)
+  }
+
+  /**
+   * The daily wall names the instant it lifts; retry then, not on every tick.
+   * With no usable instant — or one already in the past, which is a stale copy
+   * of an allowance — the next 00:00 UTC is the same promise, and a `renewsAt`
+   * far ahead never parks the queue for longer than the day it bills for.
+   */
+  private armRollover(renewsAt: string | null): void {
+    if (this.haltTimer || this.destroyed) return
+    const parsed = renewsAt ? Date.parse(renewsAt) : Number.NaN
+    // A second of slack, so the retry lands after the server's day rolled over.
+    const fromRenewal = Number.isNaN(parsed) ? 0 : parsed + 1_000 - Date.now()
+    const delay = Math.min(fromRenewal > 0 ? fromRenewal : msUntilUtcMidnight(), MAX_WALL_WAIT)
+    this.haltTimer = setTimeout(() => {
+      this.haltTimer = null
+      this.retry()
+    }, delay)
+  }
+
+  /**
+   * Explicit retry: after a top-up, when the quota renews, or once write access
+   * is back. Automatic flushing stays paused until then.
+   */
+  retry(): void {
+    if (this.destroyed) return
+    this.halted = null
+    this.attempt = 0
+    if (this.haltTimer) {
+      clearTimeout(this.haltTimer)
+      this.haltTimer = null
+    }
+    // The wall is the thing being retried, so the status stops claiming it.
+    this.setStatus({ error: null, quotaState: undefined, renewsAt: null })
+    void this.flush()
   }
 
   private async applyBlock(block: BlockDoc): Promise<void> {
@@ -648,7 +768,7 @@ export class FirestoreYjsProvider {
         // cobrando los borrados (E5). Mismo límite de 400 por mensaje.
         for (let i = 0; i < prune.length; i += 400) {
           const chunk = prune.slice(i, i + 400)
-          await postCompact(this.noteId, { blockIds: chunk, manifest })
+          await postCompact(this.noteId, { blockIds: chunk, manifest }, newOpId())
           this.stats.manifestWrites++
           this.stats.blocksDeleted += chunk.length
         }
@@ -697,7 +817,7 @@ export class FirestoreYjsProvider {
     // Before the document goes: the durable draft has to exist even if the last
     // flush never completes. `persistNow` encodes synchronously, so the write is
     // already started when this returns.
-    const draft = this.queued.length > 0 ? this.persistNow() : null
+    const draft = this.unacked().length > 0 ? this.persistNow() : null
     this.destroyed = true
     this.channel?.close()
     this.channel = null
@@ -713,18 +833,18 @@ export class FirestoreYjsProvider {
       clearTimeout(this.flushTimer)
       this.flushTimer = null
     }
+    if (this.haltTimer) {
+      clearTimeout(this.haltTimer)
+      this.haltTimer = null
+    }
     if (this.persistTimer) {
       clearTimeout(this.persistTimer)
       this.persistTimer = null
     }
-    if (this.wallTimer) {
-      clearTimeout(this.wallTimer)
-      this.wallTimer = null
-    }
     // Flushed after the draft lands: a write that finished after the delete
     // would leave a record of text the server already has.
     if (draft) void draft.then(() => this.flush())
-    else if (this.queued.length > 0) void this.flush()
+    else if (this.queued.length > 0 || this.pendingBatches.length > 0) void this.flush()
     this.doc.off('update', this.handleLocalUpdate)
     this.unsubs.forEach((unsub) => unsub())
     this.unsubs = []

@@ -39,6 +39,8 @@ vi.mock('../src/lib/proxy', async () => {
   const { ProxyRejection } = await import('../src/lib/quotaWall')
   return {
     proxyEnabled: true,
+    // El `opId` lo asigna quien reintenta (main, #40): el mock lo tiene que exponer.
+    newOpId: () => 'op-test',
     postBlock: async () => {
       if (wall) {
         throw new ProxyRejection(`refused: ${wall.state}`, wall.state, wall.renewsAt)
@@ -154,7 +156,7 @@ describe('a wall that stops being true', () => {
 
     // The buyer came back from checkout: the proxy accepts writes again.
     wall = null
-    live.provider.retryNow()
+    live.provider.retry()
 
     // The queue goes out without a keystroke. A write already in flight when
     // the wall is lifted is re-sent by the next flush, so wait for the ack, not
@@ -173,7 +175,7 @@ describe('a wall that stops being true', () => {
     await waitFor(() => live!.seen.some((status) => status.quotaState === 'free-exhausted'))
 
     const before = live.seen.length
-    live.provider.retryNow()
+    live.provider.retry()
     await waitFor(() => live!.seen.slice(before).some((status) => status.quotaState === 'free-exhausted'))
     expect(live.seen[live.seen.length - 1].quotaState).toBe('free-exhausted')
   })

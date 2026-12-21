@@ -67,7 +67,7 @@ const entries = new Map<string, Entry>()
  * moment all of them may go out again (`docs/prepaid-usage-model.md` §4).
  */
 export function retryAllSessions(): void {
-  entries.forEach((entry) => entry.session.provider.retryNow())
+  entries.forEach((entry) => entry.session.provider.retry())
 }
 
 function keyOf(uid: string, noteId: string): string {
