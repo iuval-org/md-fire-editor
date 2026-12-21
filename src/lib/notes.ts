@@ -18,7 +18,7 @@ import {
   type Firestore,
 } from 'firebase/firestore'
 import { auth, db } from '../firebase'
-import { postBody, proxyEnabled } from './proxy'
+import { newOpId, postBody, proxyEnabled } from './proxy'
 import {
   applyLocalOrder,
   createLocalFolder,
@@ -612,7 +612,9 @@ export async function saveNoteContent(
   // Sin proxy configurado se mantiene la escritura directa (desarrollo).
   const markdown = patch.markdown
   if (proxyEnabled && markdown !== undefined) {
-    await postBody(noteId, { ...patch, markdown })
+    // One save is one operation: the id is generated here, before the only
+    // attempt, so a caller that retries can reuse it instead of paying twice.
+    await postBody(noteId, { ...patch, markdown }, newOpId())
     return
   }
   if (!db) return
