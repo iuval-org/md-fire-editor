@@ -110,9 +110,12 @@ describe('pricing page: the numbers are the ones we charge', () => {
     expect(page).toContain(`expires ${CREDIT_EXPIRY_MONTHS} months after purchase`)
   })
 
-  it('publishes the free tier the app grants', () => {
+  it('publishes the free tier the app grants, one limit per use', () => {
     expect(page).toContain(`${mb(FREE_TIER.storageBytes)} of storage`)
-    expect(page).toContain(`${FREE_TIER.opsPerDay} operations per day`)
+    expect(page).toContain(
+      `${FREE_TIER.humanOpsPerDay.toLocaleString('en-US')} writing actions`
+    )
+    expect(page).toContain(`${FREE_TIER.agentOpsPerDay} agent operations per day`)
   })
 
   it('publishes the refund window with the merchant of record named', () => {

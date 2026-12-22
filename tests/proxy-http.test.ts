@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createProxyHandler } from '../server/src/http.mjs'
 import { createMemoryStore } from '../server/src/memory.mjs'
+import { FREE_HUMAN_OPS } from '../server/src/core.mjs'
 
 const now = new Date('2026-11-23T10:00:00.000Z')
 const DAY = '2026-11-23'
@@ -112,18 +113,20 @@ describe('proxy HTTP', () => {
       chargeUsd: 0,
       state: 'free',
     })
-    expect(receipt.allowance).toMatchObject({ day: DAY, opsUsed: 1, quota: 700 })
+    expect(receipt.allowance).toMatchObject({ day: DAY, humanOps: 1, opsUsed: 1, quota: FREE_HUMAN_OPS })
     expect(store.docs.has('notes/n1/updates/op_aaaaaaaaaaaa')).toBe(true)
   })
 
   it('responde 402 con el estado cuando no hay saldo ni cuota', async () => {
-    await start({ [`allowance/owner/days/${DAY}`]: { day: DAY, opsUsed: 700 } })
+    // Bucket viejo: `opsUsed` es el nombre anterior de `humanOps` y se sigue
+    // leyendo, así que un día escrito antes del split también frena.
+    await start({ [`allowance/owner/days/${DAY}`]: { day: DAY, opsUsed: FREE_HUMAN_OPS } })
     const response = await post('/v1/notes/n1/blocks', { opId: 'op_bbbbbbbbbbbb', block })
     const body = await response.json()
 
     expect(response.status).toBe(402)
     expect(body).toMatchObject({ ok: false, error: 'no-funds', state: 'free-exhausted' })
-    expect(body.allowance).toMatchObject({ day: DAY, opsUsed: 700 })
+    expect(body.allowance).toMatchObject({ day: DAY, humanOps: FREE_HUMAN_OPS })
   })
 
   it('un payload inválido no escribe ni cobra', async () => {
@@ -144,7 +147,7 @@ describe('proxy HTTP', () => {
     const receipt = await response.json()
 
     expect(response.status).toBe(200)
-    expect(receipt.allowance.opsUsed).toBe(3)
+    expect(receipt.allowance.humanOps).toBe(3)
     expect(store.docs.get('notes/n1/body/main')).toMatchObject({ markdown: '# hola' })
     expect(store.docs.get('notes/n1')).toMatchObject({ title: 'Nueva' })
   })
@@ -160,7 +163,7 @@ describe('proxy HTTP', () => {
     const account = await response.json()
 
     expect(response.status).toBe(200)
-    expect(account).toMatchObject({ day: DAY, opsUsed: 0, quota: 700, state: 'free', admin: false })
+    expect(account).toMatchObject({ day: DAY, humanOps: 0, opsUsed: 0, quota: FREE_HUMAN_OPS, state: 'free', admin: false })
   })
 
   it('acepta cualquier monto dentro del rango, no solo los presets', async () => {
@@ -262,7 +265,7 @@ describe('compactación por HTTP', () => {
     const receipt = await response.json()
 
     expect(response.status).toBe(200)
-    expect(receipt.allowance).toMatchObject({ opsUsed: 3, writes: 1, deletes: 2 })
+    expect(receipt.allowance).toMatchObject({ humanOps: 3, opsUsed: 3, writes: 1, deletes: 2 })
     expect(store.docs.has('notes/n1/updates/b1')).toBe(false)
     expect(store.docs.get('notes/n1/collab/manifest')).toMatchObject({ snapshot: 'AAAA' })
   })

@@ -610,7 +610,7 @@ service cloud.firestore {
         allow write: if signedIn()
           && uid() == userId
           && request.resource.data.keys().hasOnly([
-              'day', 'writes', 'reads', 'deletes', 'bytesWritten', 'bytesRead', 'storageBytes', 'agentOps', 'updatedAt'
+              'day', 'writes', 'reads', 'deletes', 'bytesWritten', 'bytesRead', 'storageBytes', 'humanOps', 'agentOps', 'updatedAt'
             ])
           && request.resource.data.day == day
           && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -626,6 +626,8 @@ service cloud.firestore {
             || (request.resource.data.bytesRead is int && request.resource.data.bytesRead >= 0))
           && (!request.resource.data.keys().hasAny(['storageBytes'])
             || (request.resource.data.storageBytes is int && request.resource.data.storageBytes >= 0))
+          && (!request.resource.data.keys().hasAny(['humanOps'])
+            || (request.resource.data.humanOps is int && request.resource.data.humanOps >= 0))
           && (!request.resource.data.keys().hasAny(['agentOps'])
             || (request.resource.data.agentOps is int && request.resource.data.agentOps >= 0))
           && isTimestamp(request.resource.data.updatedAt);

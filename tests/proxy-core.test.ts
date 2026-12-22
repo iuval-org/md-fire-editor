@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest'
 import {
   CREDIT_PACKS,
   DEFAULT_MAX_MARKDOWN,
-  FREE_QUOTA_OPS,
+  FREE_AGENT_OPS,
+  FREE_HUMAN_OPS,
   HARD_MAX_MARKDOWN,
   MAX_TITLE_CHARS,
   PRICES,
@@ -69,10 +70,10 @@ const op = (store: ReturnType<typeof seed>, input: Record<string, unknown> = {})
 
 describe('precio y cuota', () => {
   it('cobra solo la parte que cruza la cuota gratuita', () => {
-    expect(chargeFor({ opsUsed: 0, writes: 1 }).costUsd).toBe(0)
-    expect(chargeFor({ opsUsed: 699, writes: 1 }).costUsd).toBe(0)
-    expect(chargeFor({ opsUsed: 700, writes: 1 }).costUsd).toBe(PRICES.write)
-    expect(chargeFor({ opsUsed: 700, writes: 3 }).costUsd).toBe(roundUsd(3 * PRICES.write))
+    expect(chargeFor({ humanOps: 0, writes: 1 }).costUsd).toBe(0)
+    expect(chargeFor({ humanOps: FREE_HUMAN_OPS - 1, writes: 1 }).costUsd).toBe(0)
+    expect(chargeFor({ humanOps: FREE_HUMAN_OPS, writes: 1 }).costUsd).toBe(PRICES.write)
+    expect(chargeFor({ humanOps: FREE_HUMAN_OPS, writes: 3 }).costUsd).toBe(roundUsd(3 * PRICES.write))
   })
 
   it('la cuota se renueva a las 00:00 UTC del día siguiente', () => {
@@ -81,20 +82,31 @@ describe('precio y cuota', () => {
   })
 
   it('estados de la cuenta', () => {
-    expect(accountState({ opsUsed: 10 })).toBe('free')
-    expect(accountState({ opsUsed: 700 })).toBe('free')
-    expect(accountState({ opsUsed: 701, balanceUsd: 0 })).toBe('free-exhausted')
-    expect(accountState({ opsUsed: 701, balanceUsd: 0, totalToppedUpUsd: 5 })).toBe('pay-exhausted')
-    expect(accountState({ opsUsed: 701, balanceUsd: 0.5 })).toBe('low')
-    expect(accountState({ opsUsed: 701, balanceUsd: 1 })).toBe('paid')
-    expect(accountState({ opsUsed: 701, balanceUsd: 3 })).toBe('paid')
-    expect(accountState({ opsUsed: 5000, admin: true })).toBe('admin')
+    expect(accountState({ humanOps: 10 })).toBe('free')
+    expect(accountState({ humanOps: FREE_HUMAN_OPS })).toBe('free')
+    expect(accountState({ humanOps: FREE_HUMAN_OPS + 1, balanceUsd: 0 })).toBe('free-exhausted')
+    expect(accountState({ humanOps: FREE_HUMAN_OPS + 1, balanceUsd: 0, totalToppedUpUsd: 5 })).toBe('pay-exhausted')
+    expect(accountState({ humanOps: FREE_HUMAN_OPS + 1, balanceUsd: 0.5 })).toBe('low')
+    expect(accountState({ humanOps: FREE_HUMAN_OPS + 1, balanceUsd: 1 })).toBe('paid')
+    expect(accountState({ humanOps: FREE_HUMAN_OPS + 1, balanceUsd: 3 })).toBe('paid')
+    expect(accountState({ humanOps: FREE_HUMAN_OPS - 1000, admin: true })).toBe('admin')
   })
 
   it('los packs y el mínimo son los del documento', () => {
     expect([...CREDIT_PACKS]).toEqual([1, 5, 20])
-    expect(FREE_QUOTA_OPS).toBe(700)
+    expect(FREE_HUMAN_OPS).toBe(6000)
+    expect(FREE_AGENT_OPS).toBe(700)
     expect(STORAGE_LIMIT_BYTES).toBe(100 * 1024 * 1024)
+  })
+
+  it('la cuota humana y la de agente son topes distintos', () => {
+    // El proxy solo cuenta escritura humana: 700 operaciones de agente no
+    // acercan a la cuenta al muro humano.
+    expect(chargeFor({ humanOps: FREE_AGENT_OPS, writes: 1 }).costUsd).toBe(0)
+    expect(accountState({ humanOps: FREE_AGENT_OPS })).toBe('free')
+    // El muro humano llega recién a las 6.000.
+    expect(accountState({ humanOps: FREE_HUMAN_OPS })).toBe('free')
+    expect(accountState({ humanOps: FREE_HUMAN_OPS + 1, balanceUsd: 0 })).toBe('free-exhausted')
   })
 })
 
@@ -107,9 +119,9 @@ describe('operación dentro de la cuota', () => {
     expect(result.chargeUsd).toBe(0)
     expect(result.balanceUsd).toBe(5)
     expect(result.state).toBe('free')
-    expect(result.allowance).toMatchObject({ day: DAY, opsUsed: 1, quota: 700, remaining: 699 })
+    expect(result.allowance).toMatchObject({ day: DAY, humanOps: 1, opsUsed: 1, quota: FREE_HUMAN_OPS, remaining: FREE_HUMAN_OPS - 1 })
     expect(store.docs.has('notes/n1/updates/op_aaaaaaaaaaaa')).toBe(true)
-    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ opsUsed: 1 })
+    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ humanOps: 1, opsUsed: 1 })
     // Sin débito no hay asiento: el libro solo registra plata que se movió.
     expect([...store.docs.keys()].some((path) => path.includes('/ledger/'))).toBe(false)
   })
@@ -126,7 +138,7 @@ describe('operación dentro de la cuota', () => {
     })
 
     expect(result.ok).toBe(true)
-    expect(result.allowance.opsUsed).toBe(3)
+    expect(result.allowance.humanOps).toBe(3)
     expect(store.docs.get('notes/n1/body/main')).toMatchObject({ markdown: 'hola mundo' })
     expect(store.docs.get('notes/n1')).toMatchObject({ title: 'T', version: 2 })
     expect(store.docs.get('allowance/owner')).toMatchObject({ storageBytes: 10 })
@@ -137,7 +149,7 @@ describe('idempotencia', () => {
   it('reenviar el mismo bloque no vuelve a cobrar ni a contar', async () => {
     const store = seed({
       'credits/owner': { balanceUsd: 1 },
-      [`allowance/owner/days/${DAY}`]: { day: DAY, opsUsed: 700 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: FREE_HUMAN_OPS },
     })
     const first = await op(store)
     expect(first.ok).toBe(true)
@@ -148,13 +160,13 @@ describe('idempotencia', () => {
     expect(second.ok).toBe(true)
     expect(second.idempotent).toBe(true)
     expect(second.chargeUsd).toBe(0)
-    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ opsUsed: 701 })
+    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ humanOps: FREE_HUMAN_OPS + 1 })
   })
 
   it('un body reintentado no duplica ni el débito ni el libro', async () => {
     const store = seed({
       'credits/owner': { balanceUsd: 1 },
-      [`allowance/owner/days/${DAY}`]: { day: DAY, opsUsed: 700 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: FREE_HUMAN_OPS },
     })
     const input = {
       senderUid: 'owner',
@@ -180,7 +192,7 @@ describe('pasada la cuota', () => {
   it('debita el saldo y escribe un asiento negativo', async () => {
     const store = seed({
       'credits/owner': { balanceUsd: 2 },
-      [`allowance/owner/days/${DAY}`]: { day: DAY, opsUsed: 700 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: FREE_HUMAN_OPS },
     })
     const result = await op(store)
 
@@ -200,19 +212,19 @@ describe('pasada la cuota', () => {
   })
 
   it('sin saldo rechaza con free-exhausted y no escribe el bloque', async () => {
-    const store = seed({ [`allowance/owner/days/${DAY}`]: { day: DAY, opsUsed: 700 } })
+    const store = seed({ [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: FREE_HUMAN_OPS } })
     const result = await op(store)
 
     expect(result.ok).toBe(false)
     expect(result).toMatchObject({ status: 402, error: 'no-funds', state: 'free-exhausted' })
     expect(store.docs.has('notes/n1/updates/op_aaaaaaaaaaaa')).toBe(false)
-    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ opsUsed: 700 })
+    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ humanOps: FREE_HUMAN_OPS })
   })
 
   it('con saldo pero insuficiente rechaza con pay-exhausted y no deja saldo negativo', async () => {
     const store = seed({
       'credits/owner': { balanceUsd: 0.000001, totalToppedUpUsd: 5 },
-      [`allowance/owner/days/${DAY}`]: { day: DAY, opsUsed: 700 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: FREE_HUMAN_OPS },
     })
     const result = await op(store)
 
@@ -224,7 +236,7 @@ describe('pasada la cuota', () => {
     const store = seed({
       // A legacy doc may still carry the old auto top-up fields: they are inert.
       'credits/owner': { balanceUsd: 0.5, thresholdUsd: 1, topUpUsd: 15, autoTopUp: true },
-      [`allowance/owner/days/${DAY}`]: { day: DAY, opsUsed: 700 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: FREE_HUMAN_OPS },
     })
     const result = await op(store)
 
@@ -257,14 +269,14 @@ describe('ACL y pagador', () => {
       'notes/n1': noteDoc({ memberIds: ['owner', 'guest'], roles: { owner: 'owner', guest: 'editor' } }),
       'credits/owner': { balanceUsd: 3 },
       'credits/guest': { balanceUsd: 99 },
-      [`allowance/owner/days/${DAY}`]: { day: DAY, opsUsed: 700 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: FREE_HUMAN_OPS },
     })
     const result = await op(store, { senderUid: 'guest' })
 
     expect(result.ok).toBe(true)
     expect(store.docs.get('credits/owner')).toMatchObject({ balanceUsd: roundUsd(3 - PRICES.write) })
     expect(store.docs.get('credits/guest')).toMatchObject({ balanceUsd: 99 })
-    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ opsUsed: 701 })
+    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ humanOps: FREE_HUMAN_OPS + 1 })
   })
 
   it('la carpeta manda cuando la nota hereda su ACL', async () => {
@@ -279,14 +291,14 @@ describe('ACL y pagador', () => {
   it('el admin no paga ni tiene tope (D11)', async () => {
     const store = seed({
       'admins/owner': { createdAt: '2026-11-01T00:00:00.000Z' },
-      [`allowance/owner/days/${DAY}`]: { day: DAY, opsUsed: 5000 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: FREE_HUMAN_OPS - 1000 },
     })
     const result = await op(store)
 
     expect(result.ok).toBe(true)
     expect(result.chargeUsd).toBe(0)
     expect(result.state).toBe('admin')
-    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ opsUsed: 5001 })
+    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ humanOps: FREE_HUMAN_OPS - 999 })
     expect([...store.docs.keys()].some((path) => path.includes('/ledger/'))).toBe(false)
   })
 })
@@ -367,7 +379,7 @@ describe('validación del body (P0: topes alineados con firestore.rules)', () =>
       maxChars: HARD_MAX_MARKDOWN,
     })
     expect(result.ok).toBe(true)
-    expect(result.allowance.opsUsed).toBe(3)
+    expect(result.allowance.humanOps).toBe(3)
     expect(store.docs.get('notes/n1')).toMatchObject({ markdownBytes: HARD_MAX_MARKDOWN })
   })
 
@@ -455,14 +467,15 @@ describe('lectura del estado', () => {
     const store = seed({
       'credits/owner': { balanceUsd: 1.25 },
       'allowance/owner': { storageBytes: 2048 },
-      [`allowance/owner/days/${DAY}`]: { day: DAY, opsUsed: 3 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 3 },
     })
     const account = await describeAccount(store, 'owner', { now })
 
     expect(account).toMatchObject({
       day: DAY,
+      humanOps: 3,
       opsUsed: 3,
-      remaining: 697,
+      remaining: FREE_HUMAN_OPS - 3,
       storageBytes: 2048,
       balanceUsd: 1.25,
       state: 'free',
@@ -511,7 +524,7 @@ describe('compactación por el proxy (E5)', () => {
 
     expect(result.ok).toBe(true)
     // 1 escritura (manifest) + 2 borrados.
-    expect(result.allowance.opsUsed).toBe(3)
+    expect(result.allowance.humanOps).toBe(3)
     expect(result.chargeUsd).toBe(0)
     expect(store.docs.has('notes/n1/updates/b1')).toBe(false)
     expect(store.docs.has('notes/n1/updates/b2')).toBe(false)
@@ -527,7 +540,7 @@ describe('compactación por el proxy (E5)', () => {
     const store = seed({
       'notes/n1/updates/b1': blockDoc(1),
       'notes/n1/updates/b2': blockDoc(2),
-      [`allowance/owner/days/${DAY}`]: { day: DAY, opsUsed: 699, writes: 699, deletes: 0 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: FREE_HUMAN_OPS - 1, writes: FREE_HUMAN_OPS - 1, deletes: 0 },
       'credits/owner': { balanceUsd: 1 },
     })
     const result = await compact(store)
@@ -535,7 +548,7 @@ describe('compactación por el proxy (E5)', () => {
     expect(result.ok).toBe(true)
     // Quedaba 1 op gratis: la paga el manifest, los 2 borrados se cobran.
     expect(result.chargeUsd).toBe(roundUsd(2 * PRICES.delete))
-    expect(result.allowance).toMatchObject({ opsUsed: 702, writes: 700, deletes: 2 })
+    expect(result.allowance).toMatchObject({ humanOps: FREE_HUMAN_OPS + 2, writes: FREE_HUMAN_OPS, deletes: 2 })
   })
 
   it('rechaza más de 400 ids y no borra nada', async () => {
@@ -573,7 +586,7 @@ describe('compactación por el proxy (E5)', () => {
     const store = seed({
       'notes/n1/updates/b1': blockDoc(1),
       'notes/n1/updates/b2': blockDoc(2),
-      [`allowance/owner/days/${DAY}`]: { day: DAY, opsUsed: 700 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: FREE_HUMAN_OPS },
       'credits/owner': { balanceUsd: 1 },
     })
     const first = await compact(store)
@@ -581,7 +594,7 @@ describe('compactación por el proxy (E5)', () => {
 
     expect(first.ok).toBe(true)
     expect(second).toMatchObject({ ok: true, idempotent: true, chargeUsd: 0 })
-    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ opsUsed: 703 })
+    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ humanOps: FREE_HUMAN_OPS + 3 })
   })
 })
 
@@ -714,9 +727,9 @@ describe('borrar una nota (P0 #15)', () => {
       'notes/n1/body/main': { markdown: 'hola' },
       [`allowance/owner/days/${DAY}`]: {
         day: DAY,
-        opsUsed: FREE_QUOTA_OPS,
-        writes: FREE_QUOTA_OPS,
-        quota: FREE_QUOTA_OPS,
+        humanOps: FREE_HUMAN_OPS,
+        writes: FREE_HUMAN_OPS,
+        quota: FREE_HUMAN_OPS,
       },
       'credits/owner': { balanceUsd: 0 },
     })
@@ -725,7 +738,7 @@ describe('borrar una nota (P0 #15)', () => {
     // Sin saldo y con la cuota agotada el borrado pasa igual: si costara una
     // operación, la cuenta quedaría encerrada justo cuando necesita salir.
     expect(result).toMatchObject({ ok: true, deleted: true, freedBytes: 4 })
-    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ opsUsed: FREE_QUOTA_OPS })
+    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ humanOps: FREE_HUMAN_OPS })
     expect([...store.docs.keys()].some((path) => path.includes('/ledger/'))).toBe(false)
   })
 

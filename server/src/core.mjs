@@ -9,12 +9,18 @@
 //   1. ACL      ¿puede este uid escribir esta nota?
 //   2. Pagador  dueño del documento (D7), no el remitente
 //   3. Idempotencia  ¿opId ya aplicado? → responder ok sin cobrar
-//   4. Cuota    opsUsed + costo ≤ cuota gratuita → aplicar y no debitar
+//   4. Cuota    humanOps + costo ≤ cuota gratuita → aplicar y no debitar
 //   5. Saldo    balanceUsd ≥ costo → aplicar, debitar y escribir el libro
 //   6. Ninguno  rechazar con un estado explícito, sin escribir nada
 
-/** Cuota gratuita diaria de operaciones (D6). */
-export const FREE_QUOTA_OPS = 700
+/**
+ * Cuota gratuita diaria de escritura humana (D6). El proxy solo ve escritura
+ * humana: los agentes CLI/MCP hablan con Firestore por su cuenta y se frenan en
+ * `FREE_AGENT_OPS`, que no toca esta cuota.
+ */
+export const FREE_HUMAN_OPS = 6000
+/** Tope diario de operaciones de agente (CLI/MCP). Espejo de `FREE_TIER.agentOpsPerDay`. */
+export const FREE_AGENT_OPS = 700
 /** Vence a las 00:00 UTC. */
 export const QUOTA_PERIOD = 'UTC-day'
 /** 100 MB: es un stock, no un flujo. */
@@ -138,8 +144,8 @@ export function payerOf(note) {
  * Parte del costo que cae fuera de la cuota gratuita. Un op que cruza el tope
  * se cobra solo por la parte que cruza.
  */
-export function chargeFor({ opsUsed = 0, writes = 0, deletes = 0, quota = FREE_QUOTA_OPS } = {}) {
-  const freeLeft = Math.max(0, quota - Math.max(0, opsUsed))
+export function chargeFor({ humanOps = 0, writes = 0, deletes = 0, quota = FREE_HUMAN_OPS } = {}) {
+  const freeLeft = Math.max(0, quota - Math.max(0, humanOps))
   const chargeableWrites = Math.max(0, Math.max(0, writes) - freeLeft)
   const chargeableDeletes = Math.max(
     0,
@@ -157,30 +163,42 @@ export function chargeFor({ opsUsed = 0, writes = 0, deletes = 0, quota = FREE_Q
  * muestra con un aviso; se agrega para no mentir con `free` cuando ya se cobró.
  */
 export function accountState({
-  opsUsed = 0,
-  quota = FREE_QUOTA_OPS,
+  humanOps = 0,
+  quota = FREE_HUMAN_OPS,
   balanceUsd = 0,
   totalToppedUpUsd = 0,
   admin = false,
 } = {}) {
   if (admin) return 'admin'
-  if (opsUsed <= quota) return 'free'
+  if (humanOps <= quota) return 'free'
   if (balanceUsd <= 0) return totalToppedUpUsd > 0 ? 'pay-exhausted' : 'free-exhausted'
   if (balanceUsd < LOW_BALANCE_USD) return 'low'
   return 'paid'
 }
 
+/**
+ * Escritura humana contada hoy. `opsUsed` es el nombre viejo del mismo campo
+ * (el proxy solo cuenta escritura humana), así que un bucket escrito antes del
+ * split de cuotas se sigue leyendo sin migración.
+ */
+function humanOpsOf(allowanceDay) {
+  return Math.max(0, Number(allowanceDay?.humanOps ?? allowanceDay?.opsUsed ?? 0))
+}
+
 export function allowanceOf(
   day,
-  { opsUsed = 0, writes = 0, deletes = 0, quota = FREE_QUOTA_OPS, now = new Date() } = {}
+  { humanOps = 0, writes = 0, deletes = 0, quota = FREE_HUMAN_OPS, now = new Date() } = {}
 ) {
   return {
     day,
-    opsUsed,
+    humanOps,
+    // Alias histórico: el proxy solo cuenta escritura humana, así que `opsUsed`
+    // y `humanOps` son el mismo número. Se mantiene para clientes cacheados.
+    opsUsed: humanOps,
     writes,
     deletes,
     quota,
-    remaining: Math.max(0, quota - opsUsed),
+    remaining: Math.max(0, quota - humanOps),
     renewsAt: renewalAt(now).toISOString(),
   }
 }
@@ -316,7 +334,7 @@ export async function executeNoteOperation(store, input) {
     opId,
     payload = {},
     now = new Date(),
-    quota = FREE_QUOTA_OPS,
+    quota = FREE_HUMAN_OPS,
   } = input ?? {}
 
   if (!senderUid) return failure(401, 'unauthenticated')
@@ -358,6 +376,7 @@ export async function executeNoteOperation(store, input) {
       const allowanceDay = await tx.get(docPath.allowanceDay(payerUid, day))
       const credits = (await tx.get(docPath.credits(payerUid))) ?? {}
       const admin = await isAdminUid(tx, senderUid)
+      const humanOps = humanOpsOf(allowanceDay)
       return {
         ok: true,
         id: opId,
@@ -366,13 +385,13 @@ export async function executeNoteOperation(store, input) {
         chargeUsd: 0,
         balanceUsd: roundUsd(credits.balanceUsd ?? 0),
         state: accountState({
-          opsUsed: allowanceDay?.opsUsed ?? 0,
+          humanOps,
           quota,
           balanceUsd: credits.balanceUsd ?? 0,
           totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
           admin,
         }),
-        allowance: allowanceOf(day, { opsUsed: allowanceDay?.opsUsed ?? 0, quota, now }),
+        allowance: allowanceOf(day, { humanOps, quota, now }),
       }
     }
 
@@ -402,12 +421,12 @@ export async function executeNoteOperation(store, input) {
     const writes = OP_WRITES[kind]
     const deletes = kind === 'compact' ? payload.blockIds.length : 0
     const allowanceDay = await tx.get(docPath.allowanceDay(payerUid, day))
-    const opsUsedBefore = Math.max(0, Number(allowanceDay?.opsUsed ?? 0))
+    const humanOpsBefore = humanOpsOf(allowanceDay)
     const credits = (await tx.get(docPath.credits(payerUid))) ?? {}
     const balanceBefore = Math.max(0, Number(credits.balanceUsd ?? 0))
     const charge = admin
       ? { chargeableWrites: 0, chargeableDeletes: 0, costUsd: 0 }
-      : chargeFor({ opsUsed: opsUsedBefore, writes, deletes, quota })
+      : chargeFor({ humanOps: humanOpsBefore, writes, deletes, quota })
 
     if (charge.costUsd > 0 && balanceBefore < charge.costUsd) {
       const state = balanceBefore <= 0
@@ -417,7 +436,7 @@ export async function executeNoteOperation(store, input) {
         state,
         balanceUsd: roundUsd(balanceBefore),
         neededUsd: charge.costUsd,
-        allowance: allowanceOf(day, { opsUsed: opsUsedBefore, quota, now }),
+        allowance: allowanceOf(day, { humanOps: humanOpsBefore, quota, now }),
       })
     }
 
@@ -467,14 +486,16 @@ export async function executeNoteOperation(store, input) {
       tx.set(docPath.allowance(payerUid), { storageBytes: storageNow + storageDelta }, { merge: true })
     }
 
-    const opsUsed = opsUsedBefore + writes + deletes
-    const writesTotal = Math.max(0, Number(allowanceDay?.writes ?? opsUsedBefore)) + writes
+    const humanOps = humanOpsBefore + writes + deletes
+    const writesTotal = Math.max(0, Number(allowanceDay?.writes ?? humanOpsBefore)) + writes
     const deletesTotal = Math.max(0, Number(allowanceDay?.deletes ?? 0)) + deletes
     tx.set(
       docPath.allowanceDay(payerUid, day),
       {
         day,
-        opsUsed,
+        humanOps,
+        // Alias histórico del mismo contador, para bundles cacheados.
+        opsUsed: humanOps,
         writes: writesTotal,
         deletes: deletesTotal,
         quota,
@@ -522,14 +543,14 @@ export async function executeNoteOperation(store, input) {
       chargeUsd: charge.costUsd,
       balanceUsd,
       state: accountState({
-        opsUsed,
+        humanOps,
         quota,
         balanceUsd,
         totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
         admin,
       }),
       allowance: allowanceOf(day, {
-        opsUsed,
+        humanOps,
         writes: writesTotal,
         deletes: deletesTotal,
         quota,
@@ -618,7 +639,7 @@ export async function deleteNoteOperation(store, input) {
 }
 
 /** Lo que se muestra en la UI: cuota del día, saldo y estado, sin escribir nada. */
-export async function describeAccount(store, uid, { now = new Date(), quota = FREE_QUOTA_OPS } = {}) {
+export async function describeAccount(store, uid, { now = new Date(), quota = FREE_HUMAN_OPS } = {}) {
   const day = dayKey(now)
   const [dayDoc, credits, allowance, adminDoc] = await Promise.all([
     store.readDoc(docPath.allowanceDay(uid, day)),
@@ -626,22 +647,24 @@ export async function describeAccount(store, uid, { now = new Date(), quota = FR
     store.readDoc(docPath.allowance(uid)),
     store.readDoc(docPath.admin(uid)),
   ])
-  const opsUsed = Math.max(0, Number(dayDoc?.opsUsed ?? 0))
+  const humanOps = humanOpsOf(dayDoc)
   const balanceUsd = roundUsd(credits?.balanceUsd ?? 0)
   return {
     day,
-    opsUsed,
-    writes: Math.max(0, Number(dayDoc?.writes ?? opsUsed)),
+    humanOps,
+    // Alias histórico del mismo contador, para bundles cacheados.
+    opsUsed: humanOps,
+    writes: Math.max(0, Number(dayDoc?.writes ?? humanOps)),
     deletes: Math.max(0, Number(dayDoc?.deletes ?? 0)),
     quota,
-    remaining: Math.max(0, quota - opsUsed),
+    remaining: Math.max(0, quota - humanOps),
     renewsAt: renewalAt(now).toISOString(),
     storageBytes: Math.max(0, Number(allowance?.storageBytes ?? 0)),
     storageLimit: STORAGE_LIMIT_BYTES,
     balanceUsd,
     admin: adminDoc != null,
     state: accountState({
-      opsUsed,
+      humanOps,
       quota,
       balanceUsd,
       totalToppedUpUsd: credits?.totalToppedUpUsd ?? 0,

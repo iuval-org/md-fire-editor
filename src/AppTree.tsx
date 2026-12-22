@@ -596,17 +596,22 @@ function AppTree() {
       lastStats.current = stats
       if (!previous) return
       const delta = (next: number, before: number) => Math.max(0, next - before)
+      const writes =
+        delta(stats.blocksWritten, previous.blocksWritten) +
+        delta(stats.manifestWrites, previous.manifestWrites) +
+        delta(stats.presenceWrites ?? 0, previous.presenceWrites ?? 0)
+      const deletes =
+        delta(stats.blocksDeleted, previous.blocksDeleted) +
+        delta(stats.presenceDeletes ?? 0, previous.presenceDeletes ?? 0)
       void recordUsage(user.uid, {
-        writes:
-          delta(stats.blocksWritten, previous.blocksWritten) +
-          delta(stats.manifestWrites, previous.manifestWrites) +
-          delta(stats.presenceWrites ?? 0, previous.presenceWrites ?? 0),
+        writes,
         reads: delta(stats.blocksApplied, previous.blocksApplied),
-        deletes:
-          delta(stats.blocksDeleted, previous.blocksDeleted) +
-          delta(stats.presenceDeletes ?? 0, previous.presenceDeletes ?? 0),
+        deletes,
         bytesWritten: delta(stats.bytesWritten, previous.bytesWritten),
         bytesRead: delta(stats.bytesApplied, previous.bytesApplied),
+        // La cuota humana cuenta acciones del editor, no escrituras de
+        // Firestore: el mismo delta que produjo esta sesión.
+        humanOps: writes + deletes,
       }).catch(() => undefined)
     },
     [user]
@@ -2251,7 +2256,8 @@ function AppTree() {
               <p className="hint">
                 {t('gate.freeQuota', {
                   storage: formatBytes(FREE_TIER.storageBytes),
-                  ops: FREE_TIER.opsPerDay.toLocaleString(localeTag()),
+                  human: FREE_TIER.humanOpsPerDay.toLocaleString(localeTag()),
+                  agent: FREE_TIER.agentOpsPerDay.toLocaleString(localeTag()),
                 })}
               </p>
               <button

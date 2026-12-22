@@ -1,5 +1,6 @@
 import { doc, onSnapshot } from 'firebase/firestore'
 import { db } from '../firebase'
+import { FREE_TIER } from './quota'
 import { currentDay, nextDayStart } from './usage'
 
 /**
@@ -10,10 +11,14 @@ import { currentDay, nextDayStart } from './usage'
  */
 export interface ServerAllowance {
   day: string
+  /** Escritura humana contada por el proxy: es la que tiene cuota gratuita. */
+  humanOps: number
+  /** Alias histórico: el proxy solo cuenta escritura humana. */
   opsUsed: number
   /** Escrituras y borrados del día, para valorizar el cargo igual que el proxy. */
   writes: number
   deletes: number
+  /** Tope diario de escritura humana. */
   quota: number
   /** ISO; la cuota se renueva a las 00:00 UTC. */
   renewsAt: string | null
@@ -55,16 +60,27 @@ export function subscribeAllowance(
       (snap) => {
         const data = snap.data()
         if (!data) {
-          onChange({ day, opsUsed: 0, writes: 0, deletes: 0, quota: 700, renewsAt: null })
+          onChange({
+            day,
+            humanOps: 0,
+            opsUsed: 0,
+            writes: 0,
+            deletes: 0,
+            quota: FREE_TIER.humanOpsPerDay,
+            renewsAt: null,
+          })
           return
         }
-        const opsUsed = Number(data.opsUsed ?? 0)
+        // `opsUsed` es el nombre viejo del mismo contador: el proxy escribe los
+        // dos para que un bundle cacheado siga mostrando el día en curso.
+        const humanOps = Number(data.humanOps ?? data.opsUsed ?? 0)
         onChange({
           day: typeof data.day === 'string' ? data.day : day,
-          opsUsed,
-          writes: Number(data.writes ?? opsUsed),
+          humanOps,
+          opsUsed: humanOps,
+          writes: Number(data.writes ?? humanOps),
           deletes: Number(data.deletes ?? 0),
-          quota: Number(data.quota ?? 700),
+          quota: Number(data.quota ?? FREE_TIER.humanOpsPerDay),
           renewsAt: typeof data.renewsAt === 'string' ? data.renewsAt : null,
         })
       },

@@ -25,7 +25,7 @@ producto; las demás son consecuencias que se derivan de ellas y que el diseño 
 | **D3** | Cada cuenta paga **su uso real por encima de la cuota diaria**, más el margen de la app. Se cobra **por día**, no con un fee mensual. | El storage deja de ser un regalo sin techo y pasa a ser exacto y atribuible. |
 | **D4** | El **sync de escritorio es realtime, bidireccional y prepago**. | El motor de escritorio pasa de poll cada 15 s a suscriptor metered del mismo canal. |
 | **D5** | **No hay planes fijos**: un tarifario único por uso + fee. Nada de tiers ni de "incluye X". | Se retira `entitlements.plan` como eje de gating. |
-| **D6** | La gratuidad es una **cuota diaria renovable** (`free quota`), no un "free tier permanente" ni un crédito de bienvenida. Dos muros: **espacio** y **operaciones**. | El corte es **temporal** (se renueva a las 00:00 UTC) o se resuelve cargando saldo. |
+| **D6** | La gratuidad es una **cuota diaria renovable** (`free quota`), no un "free tier permanente" ni un crédito de bienvenida. Tres muros: **espacio**, **escritura humana** y **operaciones de agente**, con topes separados. | El corte es **temporal** (se renueva a las 00:00 UTC) o se resuelve cargando saldo. |
 | **D7** | Un **invitado** que escribe en un documento compartido consume la cuota/saldo del **dueño**; leer un link compartido es gratis. | Se preserva el loop viral (canal de adquisición #1) y el costo queda atribuido. |
 | **D8** | Se retira `entitlements` / `hasPaidPlan()` / `UpgradeDialog`. **Compartir vuelve a ser gratis.** | Menos estados, menos UI, menos soporte. |
 | **D9** | **Nunca** se cortan las lecturas de los datos propios, ni se borra nada por falta de pago. | El export y la lectura sobreviven a cualquier corte. Requisito legal y de confianza. |
@@ -109,23 +109,43 @@ suscripción, no hay tiers, no hay "incluye".
 
 ### 2.3 La cuota gratuita (D6)
 
-**100 MB de storage + 700 operaciones por día calendario UTC** (≈ 20.000/mes). Se renueva sola
-a las 00:00 UTC. El storage es un stock, no un flujo: los 100 MB no se renuevan, se mantienen.
+**100 MB de storage + 6.000 acciones de escritura humana + 700 operaciones de agente por día
+calendario UTC.** Se renueva sola a las 00:00 UTC. El storage es un stock, no un flujo: los
+100 MB no se renuevan, se mantienen.
+
+Los dos contadores de acciones están separados porque son dos usos distintos:
+
+| Contador | Tope gratis | Quién lo consume | Por qué |
+|---|---|---|---|
+| `humanOps` | **6.000/día** (≈ 35 min de tipeo a 350 ms) | el editor: bloques y bodies | es el hábito que la app quiere crear; el muro no puede llegar en 4 minutos |
+| `agentOps` | **700/día** | CLI y MCP: un comando o una tool call = 1 | el consumo alto de un agente es legítimo y esperado: se acota y se cobra |
+
+Un solo pool de 700 compartido entre los dos hacía que el humano llegara al tope en ~4
+minutos de tipeo continuo (350 ms/bloque) y que un agente en bucle le comiera la cuota: el
+muro castigaba justo el hábito que la app quiere crear ("ansiedad de taxímetro").
 
 | Concepto | Al tope | Costo tuyo/mes |
 |---|---|---|
-| 700 ops/día (todas escrituras, 30 días) | $0,09/100k | **$0,0189** |
+| 6.000 ops humanas/día (todas escrituras, 30 días = 180.000) | $0,09/100k | **$0,162** |
 | Storage 100 MB con PITR + backup | $0,33/GiB-mes | **$0,032** |
-| **Total por cuenta gratis al tope** | | **≈ $0,05** |
+| **Total por cuenta gratis con escritura intensa** | | **≈ $0,19** |
+| 700 ops de agente/día (21.000/mes) | $0,09/100k | **$0,019** |
 
-- 1.000 cuentas gratis al tope ≈ **$50/mes**; 10.000 ≈ **$500/mes**.
+- El usuario intenso (30 min de tipeo por día) cuesta **≤ $0,20/mes**, cubierto con holgura
+  por una suscripción de $5.
+- 1.000 cuentas gratis al tope humano ≈ **$190/mes**; 10.000 ≈ **$1.900/mes**. Es el techo
+  teórico, no el caso esperado: la cuenta típica (≈ 170 ops/día) cuesta ≈ $0,04/mes.
 - De eso, **$0,032/cuenta es storage que persiste para siempre** aunque la cuenta no vuelva
   → hace falta política de dormancia (§6.4).
 - Comparación con el statu quo: 1.000 DAU sin medidor ≈ **$513/mes** y sin techo.
 
-**Por qué 700/día y no 70.** El usuario de notas chicas hace sesiones de ~5 min (~860
-escrituras en total, ~170/día): 700/día son ~4 sesiones cortas al día, holgado para probar y
-para vivir. El que escribe 30 min/día lo toca en una sesión. Ese es el disparador.
+**Por qué 6.000/día para el humano.** 30 minutos de tipeo continuo a 350 ms/bloque son
+~5.140 bloques: 6.000 dejan ese hábito entero dentro de la cuota, con margen para el guardado
+de bodies. El usuario de notas chicas (~170 ops/día) ni se acerca.
+
+**Por qué 700/día para el agente.** Un comando de la CLI o una tool call del MCP es una
+operación: 700/día alcanza para trabajo real y corta el bucle infinito antes de que queme
+saldo. Los admins no tienen tope (D11).
 
 **Por qué el muro de storage está en 100 MB y no antes.** Con texto no se llega nunca
 (~50.000 notas); su función es cortar el abuso (un vault de adjuntos, un script), no
@@ -136,7 +156,7 @@ pesada y se ofrece export. **Nunca se borra.**
 
 | Situación | Paga |
 |---|---|
-| Edición propia dentro de la cuota | nadie (tu costo: ≤ $0,05/mes) |
+| Edición propia dentro de la cuota | nadie (tu costo: ≤ $0,19/mes) |
 | Edición propia pasada la cuota | el saldo del usuario |
 | Lectura de un documento propio | nunca se cobra (D9) |
 | Lectura de un link compartido | gratis (es barata y es el canal de adquisición) |
@@ -150,9 +170,11 @@ pensado), para que un dueño no hospede 50 personas gratis.
 
 ### 2.5 Conversión esperada (para no engañarse)
 
-De 10.000 cuentas gratis al tope ($500/mes de costo) hacen falta ~**350 cuentas pagas**
-(fee $0,50 + ~$1 de uso) para cubrirlo. El negocio depende de que la cuota gratuita sea
-barata y de que el uso pago sea fácil de activar, no de que "el free tier se sostenga solo".
+Con la cuenta típica (≈ $0,04/mes), 10.000 cuentas gratis cuestan ≈ **$400/mes**; si todas
+escribieran al tope humano, ≈ **$1.900/mes**. A ~$1,50 de ingreso por cuenta paga (fee $0,50
++ ~$1 de uso), el caso típico necesita ~**270 cuentas pagas** y el techo teórico ~**1.300**.
+El negocio depende de que la cuota gratuita sea barata y de que el uso pago sea fácil de
+activar, no de que "el free tier se sostenga solo".
 
 ---
 
@@ -220,11 +242,11 @@ remitente.
 
 | Documento | Escribe | Contenido |
 |---|---|---|
-| `allowance/{uid}/days/{YYYY-MM-DD}` | solo proxy | `opsUsed`, `storageBytes`, `renewedAt` |
+| `allowance/{uid}/days/{YYYY-MM-DD}` | solo proxy | `humanOps` (alias `opsUsed`), `writes`, `deletes`, `quota`, `renewsAt` |
 | `credits/{uid}` | solo servidor | `balanceUsd`, `totalToppedUpUsd`, `expiresAt` |
 | `credits/{uid}/ledger/{id}` | solo servidor | entrada inmutable: cargo/recarga, motivo, `opId` |
 | `credits/{uid}/topups/{id}` | el usuario (solicitud) | `amountUsd`, `status: pending` |
-| `usage/{uid}/days/{YYYY-MM-DD}` | **nadie** (se retira) | absorbido por `allowance` |
+| `usage/{uid}/days/{YYYY-MM-DD}` | el cliente y el medidor de agentes | `humanOps`, `agentOps`, `writes`, `reads`, `deletes`, `storageBytes`: transparencia, nunca cobro |
 
 `credits` es de solo lectura para el dueño (`firestore.rules`: el saldo lo escribe el servidor
 con el Admin SDK). El débito ya lo hace el proxy.
@@ -235,7 +257,7 @@ con el Admin SDK). El débito ya lo hace el proxy.
 1. ACL: ¿puede este uid escribir este documento? (proxy, cacheado por doc)
 2. Pagador: dueño del documento o remitente, según D7
 3. Idempotencia: ¿opId ya aplicado? → responder ok sin cobrar
-4. Cuota: ¿opsUsed + costo ≤ cuota gratuita? → aplicar, sumar, NO debitar
+4. Cuota: ¿humanOps + costo ≤ cuota gratuita? → aplicar, sumar, NO debitar
 5. Saldo: ¿balanceUsd ≥ costo? → aplicar, debitar, escribir ledger
 6. Ninguno: rechazar con estado explícito (free-exhausted | pay-exhausted)
             + reservar el cobro de la última operación en vuelo (nunca negativo)
@@ -251,7 +273,7 @@ vuelo y se corta en la siguiente.
 | Estado | Disparador | Qué puede hacer el usuario | UI |
 |---|---|---|---|
 | `free` | dentro de la cuota | todo, en modo liviano | barra discreta en el diálogo de uso |
-| `free-exhausted` | ops al tope, día en curso | lectura cloud + escritura local | «Llegaste al tope de hoy. Se renueva a las 00:00 UTC **o** cargá $1.» |
+| `free-exhausted` | `humanOps` al tope, día en curso | lectura cloud + escritura local | «Llegaste al tope de hoy. Se renueva a las 00:00 UTC **o** cargá $1.» |
 | `low` | saldo < $1 | todo | aviso de saldo bajo + botón de recarga |
 | `pay-exhausted` | saldo 0 | lectura cloud + escritura local | «Sin saldo» + export + cargar |
 | `storage-over` | storage > 100 MB | lectura + export; se rechaza la escritura que cruza | nombra la nota más pesada, no borra |
@@ -387,12 +409,13 @@ Un solo escenario end-to-end, en este orden. Es el criterio de aceptación de E1
 
 | # | Escenario | Se verifica |
 |---|---|---|
-| 1 | Usuario nuevo escribe 30 mensajes | `allowance.opsUsed` sube por el proxy; `credits` no se toca |
+| 1 | Usuario nuevo escribe 30 mensajes | `allowance.humanOps` sube por el proxy; `credits` no se toca |
 | 2 | Llega al tope a mitad de tipeo | la nota pasa a «borrador local», **el texto sigue visible**, y tras reload sigue ahí |
-| 3 | Cambia el día | el borrador se sincroniza sin duplicar; `opsUsed` arranca en 0 |
+| 3 | Cambia el día | el borrador se sincroniza sin duplicar; `humanOps` arranca en 0 |
 | 4 | Carga $5 a mitad de mes | el texto se sube; el conflicto se resuelve por el `etag` del manifest, no por «el último gana» |
 | 5 | Segundo usuario abre el link y escribe | se debita la cuota/saldo **del dueño**; el invitado no ve muro |
 | 6 | Cliente directo intenta escribir una nota | falla: `allow write: if false`. Solo el proxy escribe |
+| 7 | Un agente en bucle hace 700 tool calls | se corta en `agentOps` sin tocar `humanOps` ni el saldo humano |
 
 Sin el 6, la cuota es una sugerencia. Sin el 2 y el 3, se pierden datos.
 
@@ -450,7 +473,7 @@ Este documento **reemplaza**:
 - `pricing.md` §7 pasos 4-6 (orden: cuota antes que medición server-side) → el proxy es la
   medición, y va antes de cualquier cobro.
 - `roadmap.md` §4 «Cuota y créditos» (free tier permanente 250 MB / 10k agentes) → cuota
-  diaria 100 MB / 700 ops, unificada.
+  diaria 100 MB + 6.000 ops humanas + 700 de agente, separadas.
 - `comercial-review.md` §2 tabla de márgenes con precio flat $4/$12 → tarifario por uso.
 
 Lo que **sigue vigente** de `pricing.md`: §1 tarifas, §2 medición del costo por usuario, §3

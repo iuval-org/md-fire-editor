@@ -436,6 +436,8 @@ describe('agent usage metering', () => {
     expect(flushed.agentOps).toBe(2)
     const bucket = await db.get('usage', `${editorUid}/days/${day()}`)
     expect(bucket.data.agentOps).toBe(2)
+    // La cuota humana es otro contador: un agente en bucle nunca la consume.
+    expect(bucket.data.humanOps).toBeUndefined()
   })
 })
 

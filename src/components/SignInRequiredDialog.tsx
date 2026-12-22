@@ -33,7 +33,8 @@ export function SignInRequiredDialog({ action, onSignIn, onClose }: SignInRequir
       <p className="hint">
         {t('gate.freeQuota', {
           storage: formatBytes(FREE_TIER.storageBytes),
-          ops: FREE_TIER.opsPerDay.toLocaleString(localeTag()),
+          human: FREE_TIER.humanOpsPerDay.toLocaleString(localeTag()),
+          agent: FREE_TIER.agentOpsPerDay.toLocaleString(localeTag()),
         })}
       </p>
       <div className="row" style={{ justifyContent: 'flex-end' }}>

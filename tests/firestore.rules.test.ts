@@ -1330,6 +1330,7 @@ describe('usage and credits', () => {
     bytesWritten: 2048,
     bytesRead: 1024,
     storageBytes: 512,
+    humanOps: 8,
     updatedAt: ts(),
     ...overrides,
   })
@@ -1355,6 +1356,26 @@ describe('usage and credits', () => {
     )
     await assertFails(
       setDoc(doc(db(OWNER), 'usage', OWNER, 'days', '2026-11-22'), usageDay({ agentOps: -1 }))
+    )
+  })
+
+  it('a daily bucket counts human writing apart from agent operations', async () => {
+    // Las dos cuotas son contadores distintos: el bucket acepta los dos campos
+    // y rechaza un humano negativo igual que un agente negativo.
+    await assertSucceeds(
+      setDoc(
+        doc(db(OWNER), 'usage', OWNER, 'days', '2026-11-22'),
+        usageDay({ humanOps: 6000, agentOps: 700 })
+      )
+    )
+    await assertFails(
+      setDoc(doc(db(OWNER), 'usage', OWNER, 'days', '2026-11-22'), usageDay({ humanOps: -1 }))
+    )
+    await assertFails(
+      setDoc(
+        doc(db(OWNER), 'usage', OWNER, 'days', '2026-11-22'),
+        usageDay({ humanOps: 'muchas' })
+      )
     )
   })
 

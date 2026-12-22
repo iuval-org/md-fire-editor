@@ -2,17 +2,31 @@ import { describe, expect, it } from 'vitest'
 import {
   FREE_TIER,
   agentOpsAllowed,
+  agentOpsUsed,
   dailyCharge,
   freeTierStatus,
+  humanOpsAllowed,
+  humanOpsUsed,
   quotaLine,
   quotaWarning,
   unlimitedQuota,
 } from '../src/lib/quota'
+import {
+  RATE_BACKUP_GIB_MONTH,
+  RATE_PITR_GIB_MONTH,
+  RATE_STORAGE_GIB_MONTH,
+  RATE_WRITES_PER_100K,
+} from '../src/lib/usage'
+
+const GIB = 1024 ** 3
+/** Un bloque del CRDT cada 350 ms: el throttle del editor. */
+const BLOCK_MS = 350
 
 describe('free tier quota', () => {
-  it('keeps the published daily limits', () => {
+  it('keeps the published daily limits, one per use', () => {
     expect(FREE_TIER.storageBytes).toBe(100 * 1024 * 1024)
-    expect(FREE_TIER.opsPerDay).toBe(700)
+    expect(FREE_TIER.humanOpsPerDay).toBe(6_000)
+    expect(FREE_TIER.agentOpsPerDay).toBe(700)
   })
 
   it('computes a quota line', () => {
@@ -36,30 +50,39 @@ describe('free tier quota', () => {
     expect(quotaWarning(quotaLine(101, 100))).toBe('hard')
   })
 
-  it('reads the daily quota status', () => {
+  it('reads the two daily quota lines apart', () => {
     const status = freeTierStatus({
       storageBytes: FREE_TIER.storageBytes / 2,
-      agentOps: FREE_TIER.opsPerDay,
+      humanOps: FREE_TIER.humanOpsPerDay / 2,
+      agentOps: FREE_TIER.agentOpsPerDay,
     })
     expect(status.storage.percent).toBeCloseTo(0.5)
-    expect(status.ops.percent).toBe(1)
-    expect(status.agentOps).toBe(status.ops)
-    expect(agentOpsAllowed({ agentOps: FREE_TIER.opsPerDay })).toBe(true)
-    expect(agentOpsAllowed({ agentOps: FREE_TIER.opsPerDay + 1 })).toBe(false)
+    expect(status.human.percent).toBeCloseTo(0.5)
+    expect(status.agent.percent).toBe(1)
+    expect(status.human.used).toBe(FREE_TIER.humanOpsPerDay / 2)
+    expect(status.agent.used).toBe(FREE_TIER.agentOpsPerDay)
   })
 
   it('treats missing usage as zero', () => {
     const status = freeTierStatus(null)
     expect(status.storage.used).toBe(0)
-    expect(status.ops.used).toBe(0)
+    expect(status.human.used).toBe(0)
+    expect(status.agent.used).toBe(0)
+    expect(humanOpsUsed(null)).toBe(0)
+    expect(agentOpsUsed(null)).toBe(0)
   })
 
   it('gives admins an unlimited quota and no warning', () => {
-    const status = freeTierStatus({ storageBytes: 10 ** 12, agentOps: 10 ** 9 }, true)
+    const status = freeTierStatus(
+      { storageBytes: 10 ** 12, humanOps: 10 ** 9, agentOps: 10 ** 9 },
+      true
+    )
     expect(status.storage.unlimited).toBe(true)
-    expect(status.ops.unlimited).toBe(true)
+    expect(status.human.unlimited).toBe(true)
+    expect(status.agent.unlimited).toBe(true)
     expect(status.storage.used).toBe(10 ** 12)
     expect(quotaWarning(status.storage)).toBe('none')
+    expect(humanOpsAllowed({ humanOps: 10 ** 9 }, true)).toBe(true)
     expect(agentOpsAllowed({ agentOps: 10 ** 9 }, true)).toBe(true)
     expect(unlimitedQuota(5).unlimited).toBe(true)
   })
@@ -67,9 +90,66 @@ describe('free tier quota', () => {
   it('charges only the usage over the daily quota', () => {
     const within = { writes: 700, deletes: 0, reads: 10_000, storageBytes: 0, bytesRead: 0 }
     expect(dailyCharge(within)).toBe(0)
-    const over = { writes: 100_700, deletes: 0, reads: 10_000, storageBytes: 0, bytesRead: 0 }
+    const over = {
+      writes: FREE_TIER.humanOpsPerDay + 100_000,
+      deletes: 0,
+      reads: 10_000,
+      storageBytes: 0,
+      bytesRead: 0,
+    }
     // 100k writes over the quota at the published rate, reads are free.
     expect(dailyCharge(over)).toBeCloseTo(0.5, 8)
     expect(dailyCharge(over, true)).toBe(0)
+  })
+})
+
+describe('the human writing quota', () => {
+  it('30 minutes of continuous typing do not reach the wall', () => {
+    const halfHour = Math.round((30 * 60 * 1000) / BLOCK_MS)
+    expect(halfHour).toBeGreaterThan(5_000)
+    expect(halfHour).toBeLessThan(FREE_TIER.humanOpsPerDay)
+    expect(humanOpsAllowed({ humanOps: halfHour })).toBe(true)
+    expect(freeTierStatus({ humanOps: halfHour }).human.over).toBe(false)
+  })
+
+  it('a month of that habit costs the app under $0.20', () => {
+    const halfHour = Math.round((30 * 60 * 1000) / BLOCK_MS)
+    const writes = halfHour * 30
+    const writesCost = (writes / 100_000) * RATE_WRITES_PER_100K
+    const gib = FREE_TIER.storageBytes / GIB
+    const storageCost =
+      gib * (RATE_STORAGE_GIB_MONTH + RATE_PITR_GIB_MONTH + RATE_BACKUP_GIB_MONTH)
+    expect(writesCost + storageCost).toBeLessThanOrEqual(0.2)
+  })
+
+  it('stops at its own cap', () => {
+    expect(humanOpsAllowed({ humanOps: FREE_TIER.humanOpsPerDay })).toBe(true)
+    expect(humanOpsAllowed({ humanOps: FREE_TIER.humanOpsPerDay + 1 })).toBe(false)
+  })
+})
+
+describe('the agent quota', () => {
+  it('stops a loop at 700 operations a day', () => {
+    expect(agentOpsAllowed({ agentOps: FREE_TIER.agentOpsPerDay })).toBe(true)
+    expect(agentOpsAllowed({ agentOps: FREE_TIER.agentOpsPerDay + 1 })).toBe(false)
+  })
+
+  it('an agent loop never touches the human quota', () => {
+    const agentOnly = { humanOps: 0, agentOps: FREE_TIER.agentOpsPerDay + 1 }
+    expect(agentOpsAllowed(agentOnly)).toBe(false)
+    expect(humanOpsAllowed(agentOnly)).toBe(true)
+    const status = freeTierStatus(agentOnly)
+    expect(status.human.used).toBe(0)
+    expect(status.human.over).toBe(false)
+    expect(status.agent.over).toBe(true)
+  })
+
+  it('human writing never touches the agent quota', () => {
+    const humanOnly = { humanOps: FREE_TIER.humanOpsPerDay + 1, agentOps: 0 }
+    expect(humanOpsAllowed(humanOnly)).toBe(false)
+    expect(agentOpsAllowed(humanOnly)).toBe(true)
+    const status = freeTierStatus(humanOnly)
+    expect(status.agent.used).toBe(0)
+    expect(status.agent.over).toBe(false)
   })
 })
