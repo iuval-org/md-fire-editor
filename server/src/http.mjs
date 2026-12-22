@@ -306,9 +306,13 @@ export function createProxyHandler({
       if (deleteRoute) {
         if (req.method !== 'DELETE') throw new HttpError(405, 'method-not-allowed')
         const noteId = decodeURIComponent(deleteRoute[1])
+        const actor = req.headers['x-firemd-actor'] === 'agent' ? 'agent' : 'human'
         const result = await deleteNoteOperation(store, {
           senderUid: identity.uid,
           noteId,
+          actor,
+          claims: identity.claims ?? null,
+          now: now(),
         })
         sendOperation(res, result, cors)
         return

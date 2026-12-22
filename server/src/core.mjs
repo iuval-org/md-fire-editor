@@ -491,6 +491,21 @@ async function subscriptionCovers(tx, { senderUid, payerUid, claims, now, limite
  * Ejecuta (y cobra) una operación sobre una nota, dentro de una única
  * transacción: si el cobro se rechaza, la escritura no ocurre.
  */
+/**
+ * Identidad de agente verificada por el servidor. Los claims del ID token
+ * (`claims.agent === true` o proveedor `anonymous`) mandan sobre cualquier
+ * header o campo del payload: un agente no puede hacerse pasar por humano
+ * omitiendo `X-FireMD-Actor`. El header/payload solo puede restringir más
+ * (clasificar como `'agent'`), nunca relajar.
+ */
+export function isAgentIdentity({ actor = 'human', claims = null } = {}) {
+  return (
+    actor === 'agent' ||
+    claims?.agent === true ||
+    claims?.firebase?.sign_in_provider === 'anonymous'
+  )
+}
+
 export async function executeNoteOperation(store, input) {
   const {
     senderUid,
@@ -525,7 +540,7 @@ export async function executeNoteOperation(store, input) {
   const day = dayKey(now)
   if (!DAY.test(day)) return failure(500, 'invalid-day')
 
-  const isAgent = actor === 'agent' || claims?.firebase?.sign_in_provider === 'anonymous'
+  const isAgent = isAgentIdentity({ actor, claims })
   const effectiveActor = isAgent ? 'agent' : 'human'
 
   return store.runTransaction(async (tx) => {
@@ -848,10 +863,21 @@ export function aggregateStorage(entries) {
  * escribir la nota, no hacer desaparecer el documento de otro.
  */
 export async function deleteNoteOperation(store, input) {
-  const { senderUid, noteId } = input ?? {}
+  const {
+    senderUid,
+    noteId,
+    now = new Date(),
+    agentQuota = FREE_AGENT_OPS,
+    actor = 'human',
+    claims = null,
+  } = input ?? {}
   if (!senderUid) return failure(401, 'unauthenticated')
   if (typeof noteId !== 'string' || !noteId) return failure(400, 'missing-note')
   if (!NOTE_ID.test(noteId)) return failure(400, 'invalid-note')
+
+  const isAgent = isAgentIdentity({ actor, claims })
+  const day = dayKey(now)
+  if (!DAY.test(day)) return failure(500, 'invalid-day')
 
   const result = await store.runTransaction(async (tx) => {
     const note = await tx.get(docPath.note(noteId))
@@ -861,6 +887,48 @@ export async function deleteNoteOperation(store, input) {
       return { ok: true, id: noteId, kind: 'delete', idempotent: true, deleted: false, freedBytes: 0 }
     }
     if (note.ownerId !== senderUid) return failure(403, 'forbidden')
+
+    let charge = { chargeableWrites: 0, chargeableDeletes: 0, costUsd: 0 }
+    let balanceUsd = 0
+    let expired = false
+    let credits = {}
+    let admin = false
+    let teamId = null
+    let allowanceDay = null
+    let agentOpsBefore = 0
+
+    if (isAgent) {
+      admin = await isAdminUid(tx, senderUid)
+      credits = (await tx.get(docPath.credits(senderUid))) ?? {}
+      teamId = attributedTeamId({ payerUid: senderUid, credits })
+      expired = creditsExpired(credits, now)
+      const balanceBefore = roundUsd(spendableUsd(credits, now))
+      allowanceDay = await tx.get(docPath.allowanceDay(senderUid, day))
+      agentOpsBefore = agentOpsOf(allowanceDay)
+      charge = admin
+        ? { chargeableWrites: 0, chargeableDeletes: 0, costUsd: 0 }
+        : chargeForAgent({ agentOps: agentOpsBefore, writes: 0, deletes: 1, agentQuota })
+
+      if (charge.costUsd > 0 && balanceBefore < charge.costUsd) {
+        const state = balanceBefore <= 0
+          ? (Number(credits.totalToppedUpUsd ?? 0) > 0 ? 'pay-exhausted' : 'free-exhausted')
+          : 'pay-exhausted'
+        return failure(402, 'no-funds', {
+          state,
+          balanceUsd: roundUsd(balanceBefore),
+          neededUsd: charge.costUsd,
+          expired,
+          allowance: allowanceOf(day, {
+            humanOps: humanOpsOf(allowanceDay),
+            agentOps: agentOpsBefore,
+            quota: Math.max(0, Number(allowanceDay?.quota ?? FREE_HUMAN_OPS)),
+            agentQuota,
+            now,
+          }),
+        })
+      }
+      balanceUsd = admin ? roundUsd(balanceBefore) : roundUsd(balanceBefore - charge.costUsd)
+    }
 
     // Una nota escrita antes de que existiera `body/main` lleva el markdown en el
     // propio documento; el stock lo contó igual, así que el borrado lo devuelve.
@@ -882,6 +950,79 @@ export async function deleteNoteOperation(store, input) {
     tx.delete(docPath.noteManifest(noteId))
     tx.delete(docPath.note(noteId))
     tx.set(docPath.allowance(senderUid), { storageBytes }, { merge: true })
+
+    if (isAgent) {
+      const humanOps = humanOpsOf(allowanceDay)
+      const agentOps = agentOpsBefore + 1
+      const writesTotal = Math.max(0, Number(allowanceDay?.writes ?? humanOps))
+      const deletesTotal = Math.max(0, Number(allowanceDay?.deletes ?? 0)) + 1
+      const quota = Math.max(0, Number(allowanceDay?.quota ?? FREE_HUMAN_OPS))
+      tx.set(
+        docPath.allowanceDay(senderUid, day),
+        {
+          day,
+          humanOps,
+          opsUsed: humanOps,
+          agentOps,
+          writes: writesTotal,
+          deletes: deletesTotal,
+          quota,
+          agentQuota,
+          renewsAt: renewalAt(now).toISOString(),
+          updatedAt: now.toISOString(),
+        },
+        { merge: true }
+      )
+
+      if (!admin && !expired && charge.costUsd > 0) {
+        tx.set(docPath.credits(senderUid), { balanceUsd, updatedAt: now }, { merge: true })
+        tx.set(docPath.ledger(senderUid, tx.newId()), {
+          kind: 'usage',
+          amountUsd: -charge.costUsd,
+          noteId,
+          opKind: 'delete',
+          writes: 0,
+          deletes: 1,
+          ops: 1,
+          day,
+          actor: 'agent',
+          ...(teamId ? { teamId } : {}),
+          at: now.toISOString(),
+        })
+      }
+
+      return {
+        ok: true,
+        id: noteId,
+        kind: 'delete',
+        idempotent: false,
+        deleted: true,
+        freedBytes,
+        chargeUsd: charge.costUsd,
+        balanceUsd,
+        expired,
+        state: accountState({
+          humanOps,
+          quota,
+          agentOps,
+          agentQuota,
+          actor: 'agent',
+          balanceUsd,
+          totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
+          admin,
+          subscribed: false,
+        }),
+        allowance: allowanceOf(day, {
+          humanOps,
+          agentOps,
+          writes: writesTotal,
+          deletes: deletesTotal,
+          quota,
+          agentQuota,
+          now,
+        }),
+      }
+    }
 
     return { ok: true, id: noteId, kind: 'delete', idempotent: false, deleted: true, freedBytes }
   })

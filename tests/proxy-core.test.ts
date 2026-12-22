@@ -1111,4 +1111,136 @@ describe('operaciones de agente (Stage E4)', () => {
     expect(replay).toMatchObject({ ok: true, idempotent: true, chargeUsd: 0 })
     expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ agentOps: 1 })
   })
+
+  it('cobra y frena el borrado de agente al alcanzar agentQuota (B1)', async () => {
+    const storeUnderCap = seed({
+      'notes/n1/body/main': { markdown: 'hola' },
+      'allowance/owner': { storageBytes: 4 },
+    })
+    const freeDel = await deleteNoteOperation(storeUnderCap, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      actor: 'agent',
+      now,
+    })
+    expect(freeDel).toMatchObject({
+      ok: true,
+      deleted: true,
+      chargeUsd: 0,
+      freedBytes: 4,
+      allowance: { humanOps: 0, agentOps: 1, deletes: 1 },
+    })
+    expect(storeUnderCap.docs.has('notes/n1')).toBe(false)
+    expect(storeUnderCap.docs.get('allowance/owner')).toMatchObject({ storageBytes: 0 })
+
+    // Al tope de cuota sin saldo: 402 y la nota permanece intacta.
+    const storeAtCap = seed({
+      'notes/n1/body/main': { markdown: 'no borrar' },
+      'allowance/owner': { storageBytes: 9 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: FREE_AGENT_OPS },
+      'credits/owner': { balanceUsd: 0 },
+    })
+    const blocked = await deleteNoteOperation(storeAtCap, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      actor: 'agent',
+      now,
+    })
+    expect(blocked).toMatchObject({
+      ok: false,
+      status: 402,
+      error: 'no-funds',
+      state: 'free-exhausted',
+    })
+    expect(storeAtCap.docs.has('notes/n1')).toBe(true)
+    expect(storeAtCap.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({
+      agentOps: FREE_AGENT_OPS,
+    })
+    expect(storeAtCap.docs.get('allowance/owner')).toMatchObject({ storageBytes: 9 })
+
+    // Al tope con saldo: borra, incrementa agentOps y debita PRICES.delete.
+    const storePaid = seed({
+      'notes/n1/body/main': { markdown: 'pago' },
+      'allowance/owner': { storageBytes: 4 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: FREE_AGENT_OPS },
+      'credits/owner': { balanceUsd: 2, totalToppedUpUsd: 5 },
+    })
+    const paid = await deleteNoteOperation(storePaid, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      actor: 'agent',
+      now,
+    })
+    expect(paid).toMatchObject({
+      ok: true,
+      deleted: true,
+      chargeUsd: roundUsd(PRICES.delete),
+      balanceUsd: roundUsd(2 - PRICES.delete),
+      state: 'paid',
+      allowance: { humanOps: 0, agentOps: FREE_AGENT_OPS + 1, deletes: 1 },
+    })
+    expect(storePaid.docs.has('notes/n1')).toBe(false)
+    const ledger = [...storePaid.docs.entries()].filter(([path]) =>
+      path.startsWith('credits/owner/ledger/')
+    )
+    expect(ledger).toHaveLength(1)
+    expect(ledger[0][1]).toMatchObject({
+      kind: 'usage',
+      opKind: 'delete',
+      actor: 'agent',
+      writes: 0,
+      deletes: 1,
+      ops: 1,
+      amountUsd: -roundUsd(PRICES.delete),
+    })
+  })
+
+  it('el claim verificado agent: true no se puede evadir omitiendo actor (B2)', async () => {
+    const store = seed({
+      'notes/n1/body/main': { markdown: 'hola' },
+      'allowance/owner': { storageBytes: 4 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: FREE_AGENT_OPS },
+      'credits/owner': { balanceUsd: 0 },
+    })
+    const agentClaims = {
+      agent: true,
+      firebase: { sign_in_provider: 'google.com' },
+      subscription: true,
+      subscriptionUntil: Math.floor(now.getTime() / 1000) + 86_400,
+    }
+
+    const writeBlocked = await executeNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      kind: 'body',
+      opId: 'op_agent_claim_01',
+      claims: agentClaims,
+      payload: { markdown: 'bypass' },
+      now,
+    })
+    expect(writeBlocked).toMatchObject({
+      ok: false,
+      status: 402,
+      error: 'no-funds',
+      state: 'free-exhausted',
+    })
+    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({
+      humanOps: 0,
+      agentOps: FREE_AGENT_OPS,
+    })
+
+    const deleteBlocked = await deleteNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      claims: agentClaims,
+      now,
+    })
+    expect(deleteBlocked).toMatchObject({
+      ok: false,
+      status: 402,
+      error: 'no-funds',
+      state: 'free-exhausted',
+    })
+    expect(store.docs.has('notes/n1')).toBe(true)
+  })
 })

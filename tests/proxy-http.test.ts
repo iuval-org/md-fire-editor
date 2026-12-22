@@ -63,6 +63,18 @@ async function start(seed: Record<string, unknown> = {}, options: Record<string,
           claims: { subscription: true, subscriptionUntil: Math.floor(now.getTime() / 1000) + 30 * 86_400 },
         }
       }
+      if (token === 'agent-claim') {
+        return {
+          uid: 'owner',
+          email: 'o@x',
+          claims: {
+            agent: true,
+            firebase: { sign_in_provider: 'google.com' },
+            subscription: true,
+            subscriptionUntil: Math.floor(now.getTime() / 1000) + 30 * 86_400,
+          },
+        }
+      }
       return null
     },
     checkout,
@@ -513,5 +525,71 @@ describe('suscripción individual por HTTP (D15)', () => {
     )
     expect(blocked.status).toBe(402)
     expect(await blocked.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+  })
+
+  it('DELETE con X-FireMD-Actor: agent respeta agentQuota y devuelve 402 al tope (B1)', async () => {
+    await start({
+      'notes/n1/body/main': { markdown: 'hola' },
+      'allowance/owner': { storageBytes: 4 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: 700 },
+      'credits/owner': { balanceUsd: 0 },
+    })
+
+    const blocked = await fetch(`${base}/v1/notes/n1`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: 'Bearer good',
+        'X-FireMD-Actor': 'agent',
+      },
+    })
+    expect(blocked.status).toBe(402)
+    expect(await blocked.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+    expect(store.docs.has('notes/n1')).toBe(true)
+
+    // Bajo el tope sí borra e incrementa agentOps sin tocar humanOps.
+    await start({
+      'notes/n1/body/main': { markdown: 'hola' },
+      'allowance/owner': { storageBytes: 4 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: 0 },
+    })
+    const ok = await fetch(`${base}/v1/notes/n1`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: 'Bearer good',
+        'X-FireMD-Actor': 'agent',
+      },
+    })
+    expect(ok.status).toBe(200)
+    expect(await ok.json()).toMatchObject({
+      ok: true,
+      deleted: true,
+      allowance: { humanOps: 0, agentOps: 1, deletes: 1 },
+    })
+    expect(store.docs.has('notes/n1')).toBe(false)
+  })
+
+  it('token no-anónimo con claim agent: true y sin header recibe 402 al tope (B2)', async () => {
+    await start({
+      'notes/n1/body/main': { markdown: 'hola' },
+      'allowance/owner': { storageBytes: 4 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: 700 },
+      'credits/owner': { balanceUsd: 0 },
+    })
+
+    const writeBlocked = await post(
+      '/v1/notes/n1/body',
+      { opId: 'op_http_claim_01', body: { markdown: 'sin header' } },
+      'agent-claim'
+    )
+    expect(writeBlocked.status).toBe(402)
+    expect(await writeBlocked.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+
+    const deleteBlocked = await fetch(`${base}/v1/notes/n1`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer agent-claim' },
+    })
+    expect(deleteBlocked.status).toBe(402)
+    expect(await deleteBlocked.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+    expect(store.docs.has('notes/n1')).toBe(true)
   })
 })
