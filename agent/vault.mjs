@@ -276,6 +276,8 @@ export async function pullAttachments(db, { dir, notes, manifest, nextManifest, 
 
 function attachmentTargetKeys(raw) {
   const cleaned = String(raw ?? '').trim().replace(/^\.\//, '').replace(/\\/g, '/')
+  // A URL on the web is not a vault file: its basename must not match one.
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(cleaned)) return []
   const keys = [cleaned]
   const base = cleaned.split('/').pop() ?? cleaned
   if (base !== cleaned) keys.push(base)

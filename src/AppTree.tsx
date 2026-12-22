@@ -1259,6 +1259,10 @@ function AppTree() {
                 })
                 for (const path of result.failed) failedPaths.add(path)
                 wall ??= result.wall
+              } else {
+                // The note itself was not created, so its files never got a chance:
+                // they count as failed, not as skipped.
+                for (const att of referenced) failedPaths.add(att.path)
               }
               progress.done += 1
               publishProgress()

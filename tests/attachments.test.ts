@@ -405,6 +405,16 @@ describe('markdown, canvas, and link helpers', () => {
     expect(findReferencedAttachments('plain text only', attachments)).toEqual([])
   })
 
+  it('never treats an external URL as a vault attachment just because its basename matches', () => {
+    const attachments = [{ path: 'Adjuntos/logo.png', name: 'logo.png' }]
+    expect(findReferencedAttachments('[x](https://example.com/logo.png)', attachments)).toEqual([])
+    expect(findReferencedAttachments('![](https://example.com/Adjuntos/logo.png)', attachments)).toEqual([])
+    const toProxy = new Map([['logo.png', '/api/v1/notes/n1/attachments/deadbeef']])
+    expect(rewriteAttachmentLinks('[x](https://example.com/logo.png)', toProxy)).toBe(
+      '[x](https://example.com/logo.png)'
+    )
+  })
+
   it('keeps n2 attachment readable after deleting n1 when linked to both notes', async () => {
     const store = seedBase()
     const blobStore = createMemoryBlobStore()

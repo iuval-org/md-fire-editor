@@ -89,6 +89,10 @@ fn collect_referenced_keys(markdown: &str) -> BTreeSet<String> {
         if cleaned.is_empty() {
             return;
         }
+        // A URL names a place on the web, never a vault file: no basename match.
+        if cleaned.contains("://") || cleaned.starts_with("//") {
+            return;
+        }
         if let Some(base) = cleaned.rsplit('/').next() {
             if base != cleaned {
                 out.insert(base.to_string());
@@ -528,13 +532,6 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
 
         for rel in list_attachments(dir)? {
             let full = dir.join(from_slash(&rel));
-            let bytes = match fs::read(&full) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    report.errors.push(format!("{rel}: {error}"));
-                    continue;
-                }
-            };
             let normalized = rel.replace('\\', "/");
             let name = normalized.rsplit('/').next().unwrap_or(&normalized);
             let target_ids: BTreeSet<String> = note_refs
@@ -542,9 +539,18 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
                 .filter(|(_, keys)| keys.contains(&normalized) || keys.contains(name))
                 .map(|(id, _)| id.clone())
                 .collect();
+            // Read only what a note links: this loop runs every interval and a
+            // vault of photos must not be read whole for files nobody uses.
             if target_ids.is_empty() {
                 continue;
             }
+            let bytes = match fs::read(&full) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    report.errors.push(format!("{rel}: {error}"));
+                    continue;
+                }
+            };
             // Sólo se avisa de los que alguna nota usa: el ciclo corre cada pocos
             // segundos y un PDF suelto en la carpeta no es un error.
             if bytes.is_empty() || bytes.len() > MAX_ATTACHMENT_BYTES {

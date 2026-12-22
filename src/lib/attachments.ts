@@ -57,12 +57,18 @@ export function isProxyAttachmentUrl(src: string): boolean {
   }
 }
 
+/** `scheme:` or protocol-relative: a link to somewhere else, not to the vault. */
+const EXTERNAL_TARGET = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i
+
 /**
  * Normalizes a markdown link target for matching against vault attachment paths
  * and basenames (handles `./` prefixes and percent-encoding).
  */
 function targetCandidates(raw: string): string[] {
   const cleaned = raw.trim().replace(/^\.\//, '')
+  // An absolute URL names a place on the web, never a file in the vault: its
+  // basename (`https://x/logo.png`) must not match an attachment `logo.png`.
+  if (EXTERNAL_TARGET.test(cleaned)) return []
   const out = [cleaned]
   const base = cleaned.split('/').pop() ?? cleaned
   if (base !== cleaned) out.push(base)

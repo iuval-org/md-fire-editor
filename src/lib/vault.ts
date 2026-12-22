@@ -313,6 +313,8 @@ export function rewriteAttachmentLinks(
 
   const resolve = (raw: string): string | undefined => {
     const cleaned = raw.trim().replace(/^\.\//, '')
+    // A URL on the web is not a vault file, whatever its basename is.
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(cleaned)) return undefined
     if (mapping.has(cleaned)) return mapping.get(cleaned)
     const base = cleaned.split('/').pop() ?? cleaned
     if (mapping.has(base)) return mapping.get(base)
