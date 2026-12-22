@@ -319,6 +319,14 @@ export function validBody(body) {
     }
   }
   if (body.version !== undefined && !Number.isInteger(body.version)) return 'invalid-version'
+  // Precondición del push del escritorio (docs/proxy.md §2): la versión que el
+  // cliente leyó antes de escribir. Opcional, así el cliente web no cambia.
+  if (
+    body.expectedVersion !== undefined &&
+    (!Number.isInteger(body.expectedVersion) || body.expectedVersion < 0)
+  ) {
+    return 'invalid-expected-version'
+  }
   return null
 }
 
@@ -478,6 +486,17 @@ export async function executeNoteOperation(store, input) {
           subscribed,
         }),
         allowance: allowanceOf(day, { humanOps, quota, now }),
+      }
+    }
+
+    // Precondición del push del escritorio: si la nota cambió entre la lectura
+    // del cliente y este mensaje, gana el remoto (409) en vez de pisarlo. Va
+    // después de la idempotencia a propósito: un reintento del mismo `opId`
+    // tiene que devolver su recibo, no un conflicto porque ya subió la versión.
+    if (kind === 'body' && payload.expectedVersion !== undefined) {
+      const currentVersion = Number(note.version ?? 0)
+      if (currentVersion !== payload.expectedVersion) {
+        return failure(409, 'version-conflict', { version: currentVersion })
       }
     }
 

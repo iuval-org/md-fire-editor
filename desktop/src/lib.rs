@@ -13,6 +13,7 @@ pub mod error;
 pub mod firestore;
 pub mod link;
 pub mod model;
+pub mod proxy;
 pub mod sync;
 pub mod tags;
 pub mod vault;
@@ -48,6 +49,7 @@ pub fn run() {
         ])
         .setup(|app| {
             build_tray(app.handle())?;
+            watch_tray_tooltip(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -114,4 +116,31 @@ fn build_tray(handle: &tauri::AppHandle) -> tauri::Result<()> {
     }
     builder.build(handle)?;
     Ok(())
+}
+
+/// La bandeja es el único estado visible cuando la ventana está cerrada (la app
+/// sigue sincronizando). Este hilo copia el estado del motor al tooltip: cuota o
+/// saldo agotado, archivos pendientes, error. Cada 2 s, porque leer el
+/// `Mutex<Status>` no cuesta nada.
+fn watch_tray_tooltip(handle: &tauri::AppHandle) {
+    let handle = handle.clone();
+    std::thread::spawn(move || loop {
+        let status = handle.state::<commands::AppState>().engine().status();
+        let text = match (&status.paused, status.pending) {
+            (Some(wall), pending) if pending > 0 => {
+                format!("FireMD Sync — {} ({pending} sin subir)", wall.message())
+            }
+            (Some(wall), _) => format!("FireMD Sync — {}", wall.message()),
+            (None, pending) if pending > 0 => format!("FireMD Sync — {pending} sin subir"),
+            (None, _) if status.syncing => "FireMD Sync — sincronizando…".to_string(),
+            (None, _) if status.last_error.is_some() => {
+                "FireMD Sync — error, abrí la ventana".to_string()
+            }
+            (None, _) => "FireMD Sync".to_string(),
+        };
+        if let Some(tray) = handle.tray_by_id("main") {
+            let _ = tray.set_tooltip(Some(&text));
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    });
 }

@@ -515,6 +515,13 @@ nota, con su `id` y su `etag`, no un borrador suelto) ni la cola CRDT.
 - Efecto bueno: un pull pasa de N lecturas de Firestore a 1 evento del proxy → el realtime se
   vuelve **más barato** que el polling actual.
 
+> **Estado (ticket #18).** La fase 1 está hecha: el push escribe por
+> `POST /v1/notes/{id}/body` con `opId` y `expectedVersion`, así que funciona con
+> `config/proxy.enforced` y se mide (cuota o saldo del dueño, D16). Un `402` no toca el
+> archivo local: lo deja `pending` en `.firemd/manifest.json` y la bandeja dice «sin cuota /
+> saldo» hasta que se renueve o llegue el saldo. La fase 2 (canal realtime) **no existe
+> todavía en el proxy**: el pull sigue leyendo Firestore cada 15 s, que no se cobra (D9).
+
 ### 5.3 CLI / MCP
 
 - Token propio de agente, todas las operaciones por el proxy → el número de ops deja de ser
