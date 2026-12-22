@@ -7,15 +7,15 @@ import {
   type Locale,
 } from '../i18n/index.ts'
 
-const LOCALES: Locale[] = ['en', 'es']
+const LOCALES: Locale[] = ['en', 'es', 'fr']
 
 /** Two letters, so the tile says which language without saying it in one. */
-const ISO: Record<Locale, string> = { en: 'EN', es: 'ES' }
+const ISO: Record<Locale, string> = { en: 'EN', es: 'ES', fr: 'FR' }
 
 /**
- * The interface language, as a list of two choices.
+ * The interface language, as a list of choices.
  *
- * Same choice card as the order list (`SortPanel`): two options, one pressed, so
+ * Same choice card as the order list (`SortPanel`): one pressed, so
  * the panel needs no new look. Each language is named in its own language and
  * carries its `lang`, because "Español" read with English phonetics is not the
  * word on screen; neither label ever goes through the catalogue, which is the

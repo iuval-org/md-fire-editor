@@ -35,17 +35,25 @@ type Paths<T, Prefix extends string = ''> = {
 /** Every valid dot path, e.g. `'auth.signIn'`. */
 export type MessageKey = Paths<Messages>
 
-export type Locale = 'en' | 'es'
+export type Locale = 'en' | 'es' | 'fr'
 
 /** BCP 47 tags for `Intl` (dates, numbers, relative times). */
-export const LOCALE_TAGS: Record<Locale, string> = { en: 'en-US', es: 'es-ES' }
+export const LOCALE_TAGS: Record<Locale, string> = {
+  en: 'en-US',
+  es: 'es-ES',
+  fr: 'fr-FR',
+}
 
 /**
  * Each language in its own name, which is the only label a language selector
  * can show without translating itself. Not catalogue values: "Español" is
- * called that in both catalogues.
+ * called that in every catalogue.
  */
-export const LOCALE_NAMES: Record<Locale, string> = { en: 'English', es: 'Español' }
+export const LOCALE_NAMES: Record<Locale, string> = {
+  en: 'English',
+  es: 'Español',
+  fr: 'Français',
+}
 
 /**
  * Loaders. Only the default language is in the boot chunk; every other
@@ -56,6 +64,7 @@ export const LOCALE_NAMES: Record<Locale, string> = { en: 'English', es: 'Españ
 const LOADERS: Record<Locale, () => Promise<Messages>> = {
   en: async () => en,
   es: async () => (await import('./es.ts')).es,
+  fr: async () => (await import('./fr.ts')).fr,
 }
 
 /** Lookup helper, so the call site never narrows `LOADERS[next]` to `never`. */
@@ -82,12 +91,16 @@ export function isLocale(value: unknown): value is Locale {
 }
 
 /**
- * The language to start in: what this browser asked for, mapped onto the two
- * catalogues. Anything that is not Spanish gets English, which is also the
- * fallback for a browser that reports nothing.
+ * The language to start in: the first tag this browser asks for that has a
+ * translation. Anything else gets English, which is also the fallback for a
+ * browser that reports nothing.
  */
 export function browserLocale(tags: readonly string[]): Locale {
-  return tags.some((tag) => tag.toLowerCase().startsWith('es')) ? 'es' : 'en'
+  for (const tag of tags) {
+    const language = tag.toLowerCase().split('-')[0]
+    if (language !== 'en' && isLocale(language)) return language
+  }
+  return 'en'
 }
 
 function storage(): Storage | null {
@@ -189,11 +202,22 @@ export function t(key: MessageKey, params?: Params): string {
   )
 }
 
-/** Plural form for the current locale; `count` is available as `{count}`. */
-export function plural(count: number, forms: { one: string; other: string }): string {
+/**
+ * Plural form for the current locale; `{count}` is the number written the way
+ * the language writes it ("1 000 000").
+ *
+ * `many` is the third CLDR category of French and Spanish, used for exact
+ * millions ("1 000 000 de notes"). A language without it never selects it, and
+ * a caller that leaves it out gets `other`.
+ */
+export function plural(
+  count: number,
+  forms: { one: string; many?: string; other: string }
+): string {
   const rule = new Intl.PluralRules(localeTag()).select(count)
-  const template = rule === 'one' ? forms.one : forms.other
-  return template.replace(/\{count\}/g, String(count))
+  const template =
+    rule === 'one' ? forms.one : rule === 'many' ? (forms.many ?? forms.other) : forms.other
+  return template.replace(/\{count\}/g, count.toLocaleString(localeTag()))
 }
 
 /** For components: subscribes to locale changes and returns the same `t`. */

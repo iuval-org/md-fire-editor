@@ -16,6 +16,7 @@ import {
 } from '../src/i18n/index.ts'
 import { en } from '../src/i18n/en.ts'
 import { es } from '../src/i18n/es.ts'
+import { fr } from '../src/i18n/fr.ts'
 
 describe('t', () => {
   it('reads a dot path from the catalogue', () => {
@@ -90,7 +91,7 @@ describe('Spanish catalogue', () => {
   it('names each language in its own language, outside the catalogue', () => {
     // A selector whose labels come from the catalogue would translate itself:
     // "Spanish" would read "Español" only after switching to it.
-    expect(LOCALE_NAMES).toEqual({ en: 'English', es: 'Español' })
+    expect(LOCALE_NAMES).toEqual({ en: 'English', es: 'Español', fr: 'Français' })
   })
 })
 
@@ -116,7 +117,12 @@ describe('locale preference', () => {
   it('maps the browser tags onto the catalogues that exist', () => {
     expect(browserLocale(['es-AR'])).toBe('es')
     expect(browserLocale(['en-GB', 'es'])).toBe('es')
-    expect(browserLocale(['fr-FR'])).toBe('en')
+    expect(browserLocale(['fr-FR'])).toBe('fr')
+    expect(browserLocale(['fr-CA', 'es'])).toBe('fr')
+    expect(browserLocale(['es', 'fr'])).toBe('es')
+    // North Frisian is not French: the whole language subtag has to match.
+    expect(browserLocale(['frr'])).toBe('en')
+    expect(browserLocale(['de-DE'])).toBe('en')
     expect(browserLocale([])).toBe('en')
   })
 
@@ -193,19 +199,23 @@ describe('catalogue shape', () => {
     }
     expect(walk(en, 'en')).toEqual([])
     expect(walk(es, 'es')).toEqual([])
+    expect(walk(fr, 'fr')).toEqual([])
   })
 
   it('keeps every key of the English catalogue: `tsc` enforces it, this says where', () => {
     const english = Object.keys(flatten(en)).sort()
-    const spanish = Object.keys(flatten(es)).sort()
-    expect(spanish).toEqual(english)
+    expect(Object.keys(flatten(es)).sort()).toEqual(english)
+    expect(Object.keys(flatten(fr)).sort()).toEqual(english)
   })
 
-  it('keeps the placeholders of every value, so no sentence loses its param', () => {
+  it.each([
+    ['es', es],
+    ['fr', fr],
+  ])('keeps the placeholders of every value in %s, so no sentence loses its param', (_, messages) => {
     const english = flatten(en)
-    const spanish = flatten(es)
+    const translated = flatten(messages)
     const mismatched = Object.keys(english).filter(
-      (key) => placeholders(english[key]).join() !== placeholders(spanish[key]).join()
+      (key) => placeholders(english[key]).join() !== placeholders(translated[key]).join()
     )
     expect(mismatched).toEqual([])
   })
