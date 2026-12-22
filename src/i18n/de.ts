@@ -122,7 +122,7 @@ export const de: Messages = {
     importDone: 'Importierte Notizen: {count}.',
     importDoneSkipped: 'Importierte Notizen: {count}. Übersprungen: {details}.',
     importSkippedSystem: 'macOS-Systemdateien ({count})',
-    importSkippedAttachments: 'Anhänge ({count}; über 10 MB, nicht unterstützt oder in keiner Notiz verlinkt)',
+    importSkippedAttachments: 'Anhänge ({count}; über 10\u00a0MB, nicht unterstützt oder in keiner Notiz verlinkt)',
     importFailedAttachments: 'Anhänge nicht hochgeladen oder verlinkt ({count})',
     importSkippedLarge: 'Notizen über 250 KB ({count})',
     importSkippedFailed: 'nicht gespeichert ({count})',
@@ -346,7 +346,7 @@ export const de: Messages = {
     corruptBlockFromPeer: 'Eine beschädigte Änderung von einem anderen Gerät wurde verworfen',
     blockHashMismatch: 'Eine Änderung, die nicht zu ihrer Signatur passt, wurde verworfen',
     signInFailed: 'Die Anmeldung mit Google ist fehlgeschlagen.',
-    attachmentTooLarge: '„{name}“ überschreitet das Limit von 10 MB pro Anhang.',
+    attachmentTooLarge: '„{name}“ überschreitet das Limit von 10\u00a0MB pro Anhang.',
     attachmentUploadFailed: '„{name}“ konnte nicht hochgeladen werden. Prüfe die Verbindung und versuche es erneut.',
     noPermissionEdit: 'Du hast keine Berechtigung, diese Notiz zu bearbeiten',
     quotaExhausted:

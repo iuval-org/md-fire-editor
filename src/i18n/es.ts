@@ -95,7 +95,7 @@ export const es: Messages = {
     importDone: 'Se importaron {count} notas.',
     importDoneSkipped: 'Se importaron {count} notas. Salteadas: {details}.',
     importSkippedSystem: '{count} archivos de sistema de macOS',
-    importSkippedAttachments: '{count} adjuntos (de más de 10 MB, no compatibles o sin enlazar en una nota)',
+    importSkippedAttachments: '{count} adjuntos (de más de 10\u00a0MB, no compatibles o sin enlazar en una nota)',
     importFailedAttachments: '{count} adjuntos no se pudieron subir o enlazar',
     importSkippedLarge: '{count} notas de más de 250 KB',
     importSkippedFailed: '{count} no se pudieron guardar',
@@ -325,7 +325,7 @@ export const es: Messages = {
     corruptBlockFromPeer: 'Se descartó un cambio corrupto de otro dispositivo',
     blockHashMismatch: 'Se descartó un cambio que no coincide con su firma',
     signInFailed: 'No se pudo entrar con Google.',
-    attachmentTooLarge: '«{name}» supera el límite de 10 MB por adjunto.',
+    attachmentTooLarge: '«{name}» supera el límite de 10\u00a0MB por adjunto.',
     attachmentUploadFailed: 'No se pudo subir «{name}». Revisá la conexión y probá de nuevo.',
     noPermissionEdit: 'No tenés permiso para editar esta nota',
     quotaExhausted:

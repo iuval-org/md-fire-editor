@@ -122,7 +122,7 @@ export const it: Messages = {
     importDone: 'Note importate: {count}.',
     importDoneSkipped: 'Note importate: {count}. Elementi ignorati: {details}.',
     importSkippedSystem: 'file di sistema macOS ({count})',
-    importSkippedAttachments: 'allegati ({count}; oltre 10 MB, non supportati o non collegati a una nota)',
+    importSkippedAttachments: 'allegati ({count}; oltre 10\u00a0MB, non supportati o non collegati a una nota)',
     importFailedAttachments: 'allegati non caricati o non collegati ({count})',
     importSkippedLarge: 'note oltre 250 KB ({count})',
     importSkippedFailed: 'note non salvate ({count})',
@@ -344,7 +344,7 @@ export const it: Messages = {
     corruptBlockFromPeer: 'Una modifica danneggiata da un altro dispositivo è stata scartata',
     blockHashMismatch: 'Una modifica che non corrisponde alla sua firma è stata scartata',
     signInFailed: 'Impossibile accedere con Google.',
-    attachmentTooLarge: '“{name}” supera il limite di 10 MB per allegato.',
+    attachmentTooLarge: '“{name}” supera il limite di 10\u00a0MB per allegato.',
     attachmentUploadFailed: 'Impossibile caricare “{name}”. Controlla la connessione e riprova.',
     noPermissionEdit: 'Non hai il permesso di modificare questa nota',
     quotaExhausted:
