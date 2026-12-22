@@ -339,8 +339,8 @@ export function UsagePanel({
           </div>
           <p className="stat-group-label">{t('usage.group.content')}</p>
           <div className="stat-grid">
-            <Stat label={t('usage.stat.notes')} value={String(notes)} icon={<FileText size={14} />} />
-            <Stat label={t('usage.stat.folders')} value={String(folders)} icon={<Folder size={14} />} />
+            <Stat label={t('usage.stat.notes')} value={notes.toLocaleString(localeTag())} icon={<FileText size={14} />} />
+            <Stat label={t('usage.stat.folders')} value={folders.toLocaleString(localeTag())} icon={<Folder size={14} />} />
             <Stat label={t('usage.stat.storage')} value={formatBytes(totals.storageBytes)} icon={<HardDrive size={14} />} />
           </div>
           <p className="stat-group-label">{t('usage.group.sync')}</p>
@@ -547,7 +547,7 @@ export function UsagePanel({
                 diagnostics.pendingBodies.count === 0
                   ? t('usage.diagnostics.pendingNone')
                   : t('usage.diagnostics.pendingListed', {
-                      count: diagnostics.pendingBodies.count,
+                      count: diagnostics.pendingBodies.count.toLocaleString(localeTag()),
                       size: formatBytes(diagnostics.pendingBodies.characters * 2),
                     })
               }
