@@ -59,14 +59,20 @@ export interface FreeTierStatus {
 
 export function freeTierStatus(
   usage: Pick<UsageTotals, 'storageBytes' | 'humanOps' | 'agentOps'> | null,
-  admin = false
+  admin = false,
+  /**
+   * D15: la suscripción apaga el medidor **humano**, no los otros dos. Los
+   * agentes siguen con su tope y el storage sigue siendo antabuso.
+   */
+  subscribed = false
 ): FreeTierStatus {
   const storageUsed = usage?.storageBytes ?? 0
   const humanUsed = humanOpsUsed(usage)
   const agentUsed = agentOpsUsed(usage)
   return {
     storage: admin ? unlimitedQuota(storageUsed) : quotaLine(storageUsed, FREE_TIER.storageBytes),
-    human: admin ? unlimitedQuota(humanUsed) : quotaLine(humanUsed, FREE_TIER.humanOpsPerDay),
+    human:
+      admin || subscribed ? unlimitedQuota(humanUsed) : quotaLine(humanUsed, FREE_TIER.humanOpsPerDay),
     agent: admin ? unlimitedQuota(agentUsed) : quotaLine(agentUsed, FREE_TIER.agentOpsPerDay),
   }
 }
@@ -138,9 +144,11 @@ export function renewalLabel(
  */
 export function billableUsage(
   usage: Pick<UsageTotals, 'writes' | 'deletes' | 'reads' | 'storageBytes' | 'bytesRead'> | null,
-  admin = false
+  admin = false,
+  /** D15: con plan activo las operaciones humanas no se cobran. */
+  subscribed = false
 ) {
-  if (!usage || admin) return { writes: 0, deletes: 0, storageBytes: 0 }
+  if (!usage || admin || subscribed) return { writes: 0, deletes: 0, storageBytes: 0 }
   const free = FREE_TIER.humanOpsPerDay
   const writes = Math.max(0, (usage.writes ?? 0) - free)
   const afterWrites = Math.max(0, free - (usage.writes ?? 0))
@@ -155,9 +163,10 @@ export function billableUsage(
  */
 export function dailyCharge(
   usage: Pick<UsageTotals, 'writes' | 'deletes' | 'reads' | 'storageBytes' | 'bytesRead'> | null,
-  admin = false
+  admin = false,
+  subscribed = false
 ): number {
-  const billable = billableUsage(usage, admin)
+  const billable = billableUsage(usage, admin, subscribed)
   // D9: leer los datos propios nunca se cobra. Solo se factura lo que escribe
   // el usuario (o su agente) por encima de la cuota diaria.
   return chargeBreakdown({
@@ -172,9 +181,10 @@ export function dailyCharge(
 /** Desglose del costo real de hoy con la misma base que `dailyCharge`. */
 export function dailyCostBreakdown(
   usage: Pick<UsageTotals, 'writes' | 'deletes' | 'reads' | 'storageBytes' | 'bytesRead'> | null,
-  admin = false
+  admin = false,
+  subscribed = false
 ) {
-  const billable = billableUsage(usage, admin)
+  const billable = billableUsage(usage, admin, subscribed)
   return costBreakdown({
     reads: 0,
     writes: billable.writes,
@@ -187,9 +197,10 @@ export function dailyCostBreakdown(
 /** Desglose del cargo de hoy con la misma base que `dailyCharge`. */
 export function dailyChargeBreakdown(
   usage: Pick<UsageTotals, 'writes' | 'deletes' | 'reads' | 'storageBytes' | 'bytesRead'> | null,
-  admin = false
+  admin = false,
+  subscribed = false
 ) {
-  const billable = billableUsage(usage, admin)
+  const billable = billableUsage(usage, admin, subscribed)
   return chargeBreakdown({
     reads: 0,
     writes: billable.writes,

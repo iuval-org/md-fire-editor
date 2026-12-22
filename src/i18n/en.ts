@@ -87,6 +87,7 @@ export const en = {
     migrateDoneFailed: 'Migrated {count}. {failed} failed: check that the rules are deployed.',
     migrateFailed: 'Could not migrate the bodies.',
     topUpDone: 'Credit added. Your waiting changes are syncing now.',
+    subscribed: 'Plan active. Unlimited writing is on.',
   },
   /**
    * The plan wall above the page. Each state names what happened, when it ends
@@ -376,6 +377,7 @@ export const en = {
         notes: 'Notes',
         folders: 'Folders',
         free: 'Free plan',
+        plan: 'Monthly plan',
         admin: 'Admin',
         guest: 'This browser',
       },
@@ -510,7 +512,7 @@ export const en = {
   usage: {
     heading: 'Account usage',
     todayCharge: 'Today’s charge',
-    badge: { admin: 'Admin', prepaid: 'Prepaid' },
+    badge: { admin: 'Admin', prepaid: 'Prepaid', subscribed: 'Plan' },
     quota: {
       admin: 'Quota (admin)',
       daily: 'Daily quota',
@@ -591,7 +593,29 @@ export const en = {
       model: 'Model',
       modelAdmin: 'Admin (no charges)',
       modelPrepaid: 'Daily prepaid usage',
+      modelSubscribed: 'Monthly plan',
       today: 'Today’s charge',
+    },
+    plan: {
+      title: 'Monthly plan',
+      price: '{price} / month',
+      none: '$5 a month covers your own writing, real-time collaboration and desktop sync, with no daily cap and no topping up. Agents stay prepaid, charged per operation.',
+      subscribe: 'Subscribe for {price}/month',
+      manage: 'Manage subscription',
+      activeUntil: 'Active until {date}',
+      renews: 'Renews every month. You can cancel any time; the plan stays active to the end of the period.',
+      grace: 'The last payment failed. Your plan stays active until {date}: update the card to keep it.',
+      cancelled: 'Cancelled. Your plan stays active until {date}, then it drops to the free daily quota.',
+      expired: 'The plan ended on {date}. You are on the free daily quota again.',
+      expiry:
+        'When the plan ends nothing is deleted: reading and export stay, and writing falls back to the free daily quota ({storage}, {human} writing actions a day).',
+      unavailable: 'Subscriptions open once card payments are enabled in this build.',
+      state: {
+        active: 'Active',
+        grace: 'Payment failed',
+        cancelled: 'Cancelled',
+        expired: 'Ended',
+      },
     },
     topUp: {
       pack: 'Top up {amount}',

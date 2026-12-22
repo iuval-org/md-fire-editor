@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import {
   Activity,
   BookOpen,
+  CalendarClock,
   Coins,
   CreditCard,
   Database,
@@ -14,6 +15,7 @@ import {
   RefreshCw,
   Server,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react'
@@ -41,6 +43,13 @@ import {
 import { localeTag, t, useT, type MessageKey } from '../i18n/index.ts'
 import type { ServerAllowance } from '../lib/allowance'
 import { CREDIT_PACKS, isLowBalance } from '../lib/credits'
+import {
+  SUBSCRIPTION_PRICE_USD,
+  formatPeriodEnd,
+  subscriptionState,
+  type Subscription,
+  type SubscriptionState,
+} from '../lib/subscription'
 import type { StorageReport } from '../lib/diagnostics'
 import type { PersistenceState } from '../lib/storagePersistence'
 
@@ -69,6 +78,8 @@ interface UsagePanelProps {
   credits: Credits | null
   /** Cuota contada por el proxy: es la que se cobra, no la del cliente. */
   serverAllowance?: ServerAllowance | null
+  /** Suscripción individual $5/mes (D15); null hasta que el webhook escriba. */
+  subscription?: Subscription | null
   /** Cuenta admin: sin tope y sin fee. */
   isAdmin?: boolean
   notes: number
@@ -77,6 +88,10 @@ interface UsagePanelProps {
   onRefreshDiagnostics: () => void
   onMigrateBodies: () => void
   onRequestTopUp: (amountUsd: number) => Promise<void>
+  /** Checkout del plan; sin él (sin proxy) la tarjeta solo explica el plan. */
+  onSubscribe?: () => Promise<void>
+  /** Portal del MoR: cancela y cambia la tarjeta. */
+  onManageSubscription?: () => Promise<void>
 }
 
 /**
@@ -87,6 +102,7 @@ export function UsagePanel({
   usage,
   credits,
   serverAllowance = null,
+  subscription = null,
   isAdmin = false,
   notes,
   folders,
@@ -94,6 +110,8 @@ export function UsagePanel({
   onRefreshDiagnostics,
   onMigrateBodies,
   onRequestTopUp,
+  onSubscribe,
+  onManageSubscription,
 }: UsagePanelProps) {
   const t = useT()
   const totals: UsageTotals = usage ?? {
@@ -120,10 +138,14 @@ export function UsagePanel({
     : totals
   // Se cobra solo lo que pasa la cuota diaria; el uso dentro de la cuota es gratis.
   // El héroe y el detalle usan la misma base para no mostrar dos cifras distintas.
-  const charge = dailyChargeBreakdown(chargedTotals, isAdmin)
-  const cost = dailyCostBreakdown(chargedTotals, isAdmin)
-  const todayCharge = dailyCharge(chargedTotals, isAdmin)
-  const quota = freeTierStatus(chargedTotals, isAdmin)
+  const planState = subscriptionState(subscription)
+  const planActive = planState === 'active' || planState === 'grace' || planState === 'cancelled'
+  // Con el plan activo el proxy no cobra ni consume cuota humana (D15), así que
+  // el diálogo no puede mostrar un cargo que nadie debitó.
+  const charge = dailyChargeBreakdown(chargedTotals, isAdmin, planActive)
+  const cost = dailyCostBreakdown(chargedTotals, isAdmin, planActive)
+  const todayCharge = dailyCharge(chargedTotals, isAdmin, planActive)
+  const quota = freeTierStatus(chargedTotals, isAdmin, planActive)
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
   /** Monto libre: los presets son atajos, el input manda. */
   const [customAmount, setCustomAmount] = useState('')
@@ -174,6 +196,16 @@ export function UsagePanel({
     }
   }
 
+  /** El plan abre el checkout del MoR o su portal; un fallo se dice, no se traga. */
+  const runPlanAction = async (action?: () => Promise<void>) => {
+    if (!action) return
+    try {
+      await action()
+    } catch (error) {
+      setFeedback({ tone: 'error', text: String((error as Error)?.message ?? error) })
+    }
+  }
+
   return (
     <div className="usage-panel-root">
       {lowBalance && !isAdmin && (
@@ -189,8 +221,12 @@ export function UsagePanel({
             {totals.day ? ` · ${totals.day}` : ''}
           </span>
         </div>
-        <span className={`usage-badge${isAdmin ? ' is-admin' : ''}`}>
-          {isAdmin ? t('usage.badge.admin') : t('usage.badge.prepaid')}
+        <span className={`usage-badge${isAdmin ? ' is-admin' : planActive ? ' is-plan' : ''}`}>
+          {isAdmin
+            ? t('usage.badge.admin')
+            : planActive
+              ? t('usage.badge.subscribed')
+              : t('usage.badge.prepaid')}
         </span>
       </div>
 
@@ -340,6 +376,58 @@ export function UsagePanel({
       >
         <section className="usage-section">
           <div className="usage-section-head">
+            <Sparkles size={14} />
+            <p className="usage-section-title">{t('usage.plan.title')}</p>
+            <span className="usage-section-value">
+              {t('usage.plan.price', { price: formatUsd(SUBSCRIPTION_PRICE_USD) })}
+            </span>
+          </div>
+          {planState !== 'none' && (
+            <div className={`plan-card${planActive ? ' is-active' : ''}`}>
+              <div className="plan-main">
+                <span className="plan-status">{t(PLAN_LABEL[planState])}</span>
+                {planActive && (
+                  <span className="plan-until">
+                    {t('usage.plan.activeUntil', { date: formatPeriodEnd(subscription) })}
+                  </span>
+                )}
+              </div>
+              {planActive && onManageSubscription && (
+                <button className="btn ghost" onClick={() => void runPlanAction(onManageSubscription)}>
+                  <CalendarClock size={13} /> {t('usage.plan.manage')}
+                </button>
+              )}
+            </div>
+          )}
+          {planState !== 'none' && (
+            <p className="hint">
+              {t(PLAN_HINT[planState], { date: formatPeriodEnd(subscription) })}
+            </p>
+          )}
+          {(planState === 'none' || planState === 'expired') && (
+            <>
+              <p className="hint">{t('usage.plan.none')}</p>
+              {onSubscribe ? (
+                <div className="row" style={{ justifyContent: 'flex-end' }}>
+                  <button className="btn" onClick={() => void runPlanAction(onSubscribe)}>
+                    {t('usage.plan.subscribe', { price: formatUsd(SUBSCRIPTION_PRICE_USD) })}
+                  </button>
+                </div>
+              ) : (
+                <p className="hint">{t('usage.plan.unavailable')}</p>
+              )}
+            </>
+          )}
+          <p className="hint">
+            {t('usage.plan.expiry', {
+              storage: formatBytes(FREE_TIER.storageBytes),
+              human: FREE_TIER.humanOpsPerDay.toLocaleString(localeTag()),
+            })}
+          </p>
+        </section>
+
+        <section className="usage-section">
+          <div className="usage-section-head">
             <CreditCard size={14} />
             <p className="usage-section-title">{t('usage.balance.title')}</p>
           </div>
@@ -350,7 +438,13 @@ export function UsagePanel({
             </div>
             <div className="balance-meta">
               <span>{t('usage.balance.model')}</span>
-              <strong>{isAdmin ? t('usage.balance.modelAdmin') : t('usage.balance.modelPrepaid')}</strong>
+              <strong>
+                {isAdmin
+                  ? t('usage.balance.modelAdmin')
+                  : planActive
+                    ? t('usage.balance.modelSubscribed')
+                    : t('usage.balance.modelPrepaid')}
+              </strong>
               <span>{t('usage.balance.today')}</span>
               <strong>{formatUsd(todayCharge)}</strong>
             </div>
@@ -487,12 +581,28 @@ export function UsagePanel({
   )
 }
 
-/** What the browser promised about the local draft, in words. */
-function persistenceLabel(state: PersistenceState | undefined): string {
+/** What the browser promised about the local draft, in words. */function persistenceLabel(state: PersistenceState | undefined): string {
   if (state === 'granted') return t('usage.diagnostics.persistenceGranted')
   if (state === 'denied') return t('usage.diagnostics.persistenceDenied')
   if (state === 'default') return t('usage.diagnostics.persistenceDefault')
   return t('usage.diagnostics.cacheUnavailable')
+}
+
+type PlanState = Exclude<SubscriptionState, 'none'>
+
+/** El estado del plan se dice con una palabra y una frase por estado. */
+const PLAN_LABEL: Record<PlanState, MessageKey> = {
+  active: 'usage.plan.state.active',
+  grace: 'usage.plan.state.grace',
+  cancelled: 'usage.plan.state.cancelled',
+  expired: 'usage.plan.state.expired',
+}
+
+const PLAN_HINT: Record<PlanState, MessageKey> = {
+  active: 'usage.plan.renews',
+  grace: 'usage.plan.grace',
+  cancelled: 'usage.plan.cancelled',
+  expired: 'usage.plan.expired',
 }
 
 /** A quota meter: icon, label, used/limit and a bar that carries the state. */

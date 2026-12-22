@@ -2976,6 +2976,44 @@ body.tree-dragging .root-drop {
   color: light-dark(var(--color-accent-ink), var(--color-accent-ink-dark));
 }
 
+/* Plan mensual (D15): el estado pesa más que el detalle, y la fecha es el dato. */
+.usage-badge.is-plan {
+  border-color: light-dark(var(--color-accent), var(--color-accent-dark));
+  color: light-dark(var(--color-accent-ink), var(--color-accent-ink-dark));
+}
+
+.plan-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px;
+  border-radius: 7px;
+  border: 1px solid light-dark(var(--color-border), var(--color-border-dark));
+  background: light-dark(var(--color-bg-2), var(--color-bg-3-dark));
+}
+
+.plan-card.is-active {
+  border-color: light-dark(var(--color-accent), var(--color-accent-dark));
+}
+
+.plan-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.plan-status {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.plan-until {
+  font-size: 11.5px;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+  font-variant-numeric: tabular-nums;
+}
+
 /* Three tabs instead of one long scroll: the bill, the receipt, the debug view. */
 .usage-tabs {
   display: flex;
