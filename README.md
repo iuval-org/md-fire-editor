@@ -69,10 +69,11 @@ de datos, cambios de reglas, riesgos y orden sugerido. La revisión del plan com
 precios en [`docs/pricing.md`](docs/pricing.md) (números reproducibles con
 `node scripts/pricing-model.mjs`).
 
-El modelo comercial vigente —uso prepago, cuota gratuita diaria que se renueva, el cargo por día
-sobre el uso que pasa la cuota, la suscripción individual de $5/mes para uso humano (D15), el
-proxy que mide y debita, y qué pasa cuando se termina la
-cuota— está en
+El modelo comercial vigente es **dual** (D16): cuota gratuita diaria que se renueva y
+suscripción de $5/mes ($12 equipo hasta 5) para el uso humano; prepago por operación real,
+cobrado por día sobre lo que pasa la cuota, para CLI/MCP y sync realtime de escritorio; piso
+de compra $5. Eso, el proxy que mide y debita, el ARPU que lo justifica y qué pasa cuando se
+termina la cuota están en
 [`docs/prepaid-usage-model.md`](docs/prepaid-usage-model.md). Ese documento reemplaza el
 modelo de precios de `pricing.md` §4 y §7. El proxy que lo implementa (API, datos que escribe,
 despliegue en Cloud Run y cómo prender el corte de escritura directa) está en
