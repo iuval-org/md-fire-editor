@@ -1,16 +1,18 @@
 # i18n migration
 
-Status: **done**. The runtime and the English catalogue cover the whole app: sign-in,
-sidebar, rail, tabs, pane bar, crash screen, the menus and every dialog (usage, move,
-share, agents, sort, rename tag, theme, guest draft), the editor chrome, the desktop
-link page and the canvas. No user-facing string is left inline in Spanish.
+Status: **done**, in two languages. The runtime and the catalogues cover the whole
+app: sign-in, sidebar, rail, tabs, pane bar, crash screen, the menus and every dialog
+(usage, move, share, agents, sort, rename tag, theme, language, guest draft), the
+editor chrome, the desktop link page and the canvas. No user-facing string is left
+inline in Spanish — and none in English inside `src/i18n/es.ts`.
 
 What stays in Spanish on purpose: code comments and developer-only invariant messages
 (they never reach the UI).
 
 ## How it works
 
-`src/i18n/index.ts` is the runtime, `src/i18n/en.ts` is the catalogue. No dependency.
+`src/i18n/index.ts` is the runtime, `src/i18n/en.ts` is the source catalogue and
+`src/i18n/es.ts` is the Spanish one. No dependency.
 
 ```ts
 import { t } from './i18n/index.ts'       // non-React code
@@ -26,14 +28,36 @@ plural(n, { one: '{count} note', other: '{count} notes' })
 - Placeholders are `{name}` and come from the params object. A missing param leaves
   the placeholder visible instead of printing `undefined`.
 - In development a missing key throws (`i18n: missing key "…"`).
-- `tests/i18n.test.ts` also asserts no catalogue value is blank.
+- `tests/i18n.test.ts` asserts both catalogues have the same keys and the same
+  `{placeholders}`, that no value is blank, and that neither is a copy of the other.
+  A translation that drops a parameter or blanks a label fails there.
+
+## Languages
+
+English is the default and the only catalogue in the boot chunk. Spanish ships as a
+lazy chunk (`import('./es.ts')` inside `LOADERS`), so it costs nothing until someone
+picks it.
+
+The choice lives in `localStorage['firemd-locale']` and is applied by `startLocale()`
+before the tree mounts, so a returning visitor never sees a flash of the other
+language. With nothing stored, it comes from `navigator.languages`: a browser asking
+in Spanish gets Spanish, anything else gets English. `setLocale()` also rewrites the
+`lang` of `<html>`, which is what a screen reader reads out loud.
+
+The selector is **Settings → Language**: two cards, each language named in its own
+language (`LOCALE_NAMES`, deliberately outside the catalogue — a selector whose labels
+come from the catalogue translates itself). Switching re-renders every component that
+used `useT()`, so no reload and no stale copy.
 
 ## Adding a language
 
+`es` is the worked example. In short:
+
 1. Copy `src/i18n/en.ts` to `xx.ts`, translate the values, keep every key.
-2. Type it as `Messages` — a missing key fails `tsc`.
-3. In `src/i18n/index.ts`: add the loader to `LOADERS` and the tag to `LOCALE_TAGS`.
-4. `await setLocale('xx')`. It loads lazily, switches `Intl` formatting through
+2. Type it as `Messages` — a missing or extra key fails `tsc`.
+3. In `src/i18n/index.ts`: add the loader to `LOADERS` (with `await import()`), and
+   the tag to `LOCALE_TAGS` and the endonym to `LOCALE_NAMES`.
+4. `setLocale('xx')`. It loads lazily, switches `Intl` formatting through
    `localeTag()`, and re-renders every component that used `useT()`.
 
 ## Rules for the remaining files
@@ -46,8 +70,9 @@ plural(n, { one: '{count} note', other: '{count} notes' })
 
 ## Where the strings live
 
-- `src/i18n/en.ts` is the only catalogue. Menus, dialogs and the shell read from it
-  through `t()`/`useT()`; `aria-label`, `title` and `placeholder` go through it too.
+- `src/i18n/en.ts` is the source catalogue and `src/i18n/es.ts` its Spanish pair.
+  Menus, dialogs and the shell read from them through `t()`/`useT()`; `aria-label`,
+  `title` and `placeholder` go through them too.
 - `src/DesktopLink.tsx` (the desktop handshake page) is fully migrated and lazy-loads
   its own copy, so it never drags Firebase into the boot chunk.
 - Canvas colours, connection labels and property fields all use catalogue keys.
@@ -71,5 +96,8 @@ Menus are read while the pointer is already moving, so they carry no prose:
 ## Guard on the boot chunk
 
 `tests/bundle-budget.test.ts` allows one nested hop in the static boot graph, and
-`src/i18n/` is the only exemption (runtime + catalogue, max 2 modules), so the
-catalogue can never grow into a dependency tree behind the login screen.
+`src/i18n/` is the only exemption (runtime + `en` catalogue, max 2 modules), so the
+catalogue can never grow into a dependency tree behind the login screen. Every other
+language is reached through a dynamic `import()`, so it never enters that graph: adding
+one grows its own chunk (Spanish is ~11.6 kB gzip) and the boot chunk by the few
+hundred bytes of runtime, not by another catalogue.
