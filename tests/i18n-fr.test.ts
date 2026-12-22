@@ -137,6 +137,9 @@ describe('no leftover English', () => {
     'canvas.colour.orange', 'canvas.colour.cyan', 'canvas.colour.violet',
     'canvas.menu.canvas', 'canvas.menu.addNote',
     'usage.badge.admin', 'usage.quota.admin', 'usage.agentOps', 'usage.stat.notes',
+    // Duration units: French writes hours and minutes with the same symbols.
+    'usage.duration.hours', 'usage.duration.hoursOnly',
+    'usage.duration.minutes', 'usage.duration.seconds',
     'auth.subtitleAfter', 'quickSwitch.canvas',
     'themeDialog.typefaceSans', 'themeDialog.typefaceSerif', 'themeDialog.typefaceMono',
     'themeDialog.accent', 'themeDialog.tokenLabels.accent', 'themeDialog.families.accent',

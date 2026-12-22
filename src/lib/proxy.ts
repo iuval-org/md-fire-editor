@@ -1,6 +1,7 @@
 import { auth } from '../firebase'
 import { t } from '../i18n/index.ts'
 import { ProxyError, ProxyRejection, isQuotaState, type QuotaState } from './quotaWall'
+import { wallMessage } from './quotaCopy'
 
 // The refusal classes live in `quotaWall.ts` (no Firebase, no i18n) so the
 // transport classifier and the UI can recognize a wall, or carry its status into
@@ -82,11 +83,13 @@ export interface Account {
   teamId?: string | null
 }
 
-function rejectionMessage(state: AccountState): string {
-  if (state === 'storage-over') return t('error.storageOver')
-  if (state === 'pay-exhausted') return t('error.balanceExhausted')
-  if (state === 'email-unverified') return t('error.emailUnverified')
-  return t('error.quotaExhausted')
+/**
+ * The message a rejected write carries. `wallMessage` is the single source of
+ * truth for the three §4 walls, shared with the usage panel; a state that is
+ * not a wall keeps the quota sentence as its fallback.
+ */
+export function rejectionMessage(state: AccountState): string {
+  return wallMessage(isQuotaState(state) ? state : 'free-exhausted')
 }
 
 /** Idempotencia: el mismo opId no se cobra dos veces. */

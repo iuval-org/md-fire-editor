@@ -6,11 +6,14 @@ import {
   dailyCharge,
   dailyChargeBreakdown,
   dailyCostBreakdown,
+  durationLabel,
   freeTierStatus,
   humanOpsAllowed,
   humanOpsUsed,
   quotaLine,
   quotaWarning,
+  renewalCountdown,
+  renewalCountdownLabel,
   unlimitedQuota,
 } from '../src/lib/quota'
 import {
@@ -182,5 +185,66 @@ describe('plan activo (D15)', () => {
     expect(dailyCharge(heavy, false, true)).toBe(0)
     expect(dailyChargeBreakdown(heavy, false, true).total).toBe(0)
     expect(dailyCostBreakdown(heavy, false, true).writes).toBe(0)
+  })
+})
+
+/**
+ * The reset as a state machine, not a timestamp (issue #33).
+ *
+ * `docs/prepaid-usage-model.md` §4 invariant 3: the cut names the renewal. A
+ * countdown that can print "in 0s", or a negative one, is worse than no
+ * countdown at all, so the three states are fixed here and the panel only
+ * formats them.
+ */
+describe('the reset countdown', () => {
+  const NOW = new Date('2026-11-23T20:48:00.000Z')
+  const NEXT_MIDNIGHT = '2026-11-24T00:00:00.000Z'
+
+  it('counts down to the instant the proxy sent', () => {
+    const countdown = renewalCountdown(NEXT_MIDNIGHT, NOW)
+    expect(countdown.state).toBe('in')
+    // 3 h 12 min, in milliseconds.
+    expect(countdown.ms).toBe(3 * 3600_000 + 12 * 60_000)
+    expect(countdown.at.toISOString()).toBe(NEXT_MIDNIGHT)
+    expect(renewalCountdownLabel(countdown)).toBe('Resets in 3 h 12 min')
+  })
+
+  it('falls back to the UTC rule when renewsAt is missing', () => {
+    const countdown = renewalCountdown(null, NOW)
+    expect(countdown.at.toISOString()).toBe(NEXT_MIDNIGHT)
+    expect(countdown.ms).toBe(3 * 3600_000 + 12 * 60_000)
+    expect(countdown.state).toBe('in')
+  })
+
+  it('never renders a negative or stale value for a renewsAt in the past', () => {
+    const countdown = renewalCountdown('2026-11-23T00:00:00.000Z', NOW)
+    expect(countdown.ms).toBeGreaterThan(0)
+    // The rule takes over: the next UTC midnight, not the instant that passed.
+    expect(countdown.at.toISOString()).toBe(NEXT_MIDNIGHT)
+    expect(renewalCountdownLabel(countdown)).not.toContain('-')
+  })
+
+  it('says "now" at the instant itself and "momentarily" under a minute', () => {
+    expect(renewalCountdown(NOW.toISOString(), NOW).state).toBe('now')
+    expect(renewalCountdownLabel(renewalCountdown(NOW.toISOString(), NOW))).toBe('Resets now')
+
+    const soon = new Date(NOW.getTime() + 30_000).toISOString()
+    const countdown = renewalCountdown(soon, NOW)
+    expect(countdown.state).toBe('momentarily')
+    expect(renewalCountdownLabel(countdown)).toBe('Resets momentarily')
+  })
+
+  it('treats a garbage renewsAt as missing', () => {
+    const countdown = renewalCountdown('not-a-date', NOW)
+    expect(countdown.at.toISOString()).toBe(NEXT_MIDNIGHT)
+    expect(countdown.state).toBe('in')
+  })
+
+  it('writes durations in the catalogue, from hours down to seconds', () => {
+    expect(durationLabel(3 * 3600_000 + 12 * 60_000)).toBe('3 h 12 min')
+    expect(durationLabel(2 * 3600_000)).toBe('2 h')
+    expect(durationLabel(45 * 60_000)).toBe('45 min')
+    expect(durationLabel(40_000)).toBe('40 s')
+    expect(durationLabel(-5_000)).toBe('0 s')
   })
 })
