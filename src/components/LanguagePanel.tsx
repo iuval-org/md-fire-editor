@@ -7,12 +7,13 @@ import {
   type Locale,
 } from '../i18n/index.ts'
 
-const LOCALES: Locale[] = ['en', 'es', 'fr', 'it', 'pt']
+const LOCALES: Locale[] = ['en', 'es', 'de', 'fr', 'it', 'pt']
 
 /** Two letters, so the tile says which language without saying it in one. */
 const ISO: Record<Locale, string> = {
   en: 'EN',
   es: 'ES',
+  de: 'DE',
   fr: 'FR',
   it: 'IT',
   pt: 'PT',

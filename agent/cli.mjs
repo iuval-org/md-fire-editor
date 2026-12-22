@@ -127,6 +127,7 @@ try {
       if (!db.proxy && !(await db.isAdmin())) {
         const used = await db.agentOpsUsed()
         if (used >= AGENT_OPS_PER_DAY) {
+          await db.reportQuotaWall({ source: 'cli', opsUsed: used })
           fail(
             `Cuota gratuita de agentes agotada (${AGENT_OPS_PER_DAY.toLocaleString('es')}/día). ` +
               'Cargá saldo en FireMD para seguir usando la CLI.',

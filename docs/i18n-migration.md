@@ -1,18 +1,20 @@
 # i18n migration
 
-Status: **done**, in five languages (en, es, fr, it, pt). The runtime and the catalogues cover the whole
-app: sign-in, sidebar, rail, tabs, pane bar, crash screen, the menus and every dialog
-(usage, move, share, agents, sort, rename tag, theme, language, guest draft), the
-editor chrome, the desktop link page and the canvas. No user-facing string is left
-inline in Spanish — and none in English inside `src/i18n/es.ts`.
+Status: **done**, in six languages: English, Spanish, German, French, Italian and
+Brazilian Portuguese. The runtime and the catalogues cover the whole app: sign-in,
+sidebar, rail, tabs, pane bar, crash screen, the menus and every dialog (usage, move,
+share, agents, sort, rename tag, theme, language, guest draft), the editor chrome, the
+desktop link page and the canvas. No user-facing string is left inline in Spanish —
+and none in English inside `src/i18n/es.ts`, `src/i18n/de.ts`, `src/i18n/fr.ts`,
+`src/i18n/it.ts` or `src/i18n/pt.ts`.
 
 What stays in Spanish on purpose: code comments and developer-only invariant messages
 (they never reach the UI).
 
 ## How it works
 
-`src/i18n/index.ts` is the runtime, `src/i18n/en.ts` is the source catalogue and
-`src/i18n/es.ts` is the Spanish one. No dependency.
+`src/i18n/index.ts` is the runtime, `src/i18n/en.ts` is the source catalogue, and
+`es.ts`, `de.ts`, `fr.ts`, `it.ts` and `pt.ts` are the translations. No dependency.
 
 ```ts
 import { t } from './i18n/index.ts'       // non-React code
@@ -27,6 +29,8 @@ plural(n, { one: '{count} note', other: '{count} notes' })
   error, so a typo can never reach a user as `[missing]`.
 - Placeholders are `{name}` and come from the params object. A missing param leaves
   the placeholder visible instead of printing `undefined`.
+- A numeric param is written the way the language writes it (`1,234`, `1.234`), so
+  callers pass the number. An identifier that is a number (a version) goes in as a string.
 - In development a missing key throws (`i18n: missing key "…"`).
 - `tests/i18n.test.ts` asserts every catalogue has the same keys and the same
   `{placeholders}`, that no value is blank, and that neither is a copy of the other.
@@ -34,21 +38,48 @@ plural(n, { one: '{count} note', other: '{count} notes' })
 
 ## Languages
 
-English is the default and the only catalogue in the boot chunk. Spanish, French,
-Italian and Portuguese each ship as a lazy chunk (`import('./es.ts')` inside `LOADERS`),
-so a catalogue costs nothing until someone picks it.
+English is the default and the only catalogue in the boot chunk. Spanish, German,
+French, Italian and Portuguese each ship as a lazy chunk (`import()` inside `LOADERS`),
+so the boot chunk carries the runtime and English only.
 
 The choice lives in `localStorage['firemd-locale']` and is applied by `startLocale()`
 before the tree mounts, so a returning visitor never sees a flash of the other
 language. With nothing stored, it comes from `navigator.languages`: the first tag with
-a translation wins (Spanish, French, Italian or Portuguese), anything else gets
+a translation wins (Spanish, German, French, Italian or Portuguese), anything else gets
 English. `setLocale()` also rewrites the `lang` of `<html>`, which is what a screen
 reader reads out loud.
 
-The selector is **Settings → Language**: one card per language, each language named in its own
+The selector is **Settings → Language**: one card per language, each named in its own
 language (`LOCALE_NAMES`, deliberately outside the catalogue — a selector whose labels
 come from the catalogue translates itself). Switching re-renders every component that
 used `useT()`, so no reload and no stale copy.
+
+## German (`de`, de-DE)
+
+`src/i18n/de.ts` ships as its own lazy chunk, like Spanish. Its header holds the
+glossary, the typography rules and who reviewed it; read it before editing a value.
+
+**It ships web-only.** Decided per surface in #30:
+
+| Surface | German | Why |
+|---|---|---|
+| Web app | yes | the whole catalogue |
+| CLI and MCP (`agent/`) | no | output and tool descriptions are a contract read by agents |
+| Desktop (`desktop/`) | no | German copy quotes its buttons in English ("Sign in with my account") |
+| Landing, pricing, downloads | no | static pages: a translation means new URLs and `hreflang`, not a catalogue |
+| Privacy, terms, refund | no | legal text: the English version is the one that binds |
+
+**Plurals.** German has only `one` and `other`, and zero is `other` ("0 Notizen"), so two
+forms would be enough. `plural()` also takes the optional `many` of French and Spanish;
+German never selects that category, so `src/i18n/de.ts` repeats the `other` wording for
+the `*Many` keys. A sentence that shows a count *outside* `plural()` is worded so nothing
+agrees with it ("Importierte Notizen: 1").
+
+**Numbers.** `formatBytes()` and `formatUsd()` follow `localeTag()`: "2,0 KB", "5,00 $".
+The byte units live in the catalogue (`units.*`).
+
+`tests/i18n-de.test.ts` covers the plural forms, `Intl` output, typography, values left
+in English and the length of fixed-size labels.
 
 ## French (`fr`, fr-FR)
 

@@ -46,7 +46,8 @@ import {
   looksLikeCanvas,
 } from './lib/canvas/model'
 import type { CanvasFileRef } from './lib/canvas/files'
-import { track } from './lib/analytics'
+import { planStateForAnalytics, track } from './lib/analytics'
+import { reportPlanState } from './lib/planMetrics'
 import { currentBrowser, embeddedBrowserHint } from './lib/browser'
 import {
   memoryReport,
@@ -745,6 +746,15 @@ function AppTree() {
     if (!user || presence.length === 0) return
     track('collab_session', user.uid, { peers: presence.length })
   }, [user, presence.length])
+
+  useEffect(() => {
+    if (!user) return
+    const state = planStateForAnalytics({
+      subscribed: subscription?.status === 'active' || subscription?.status === 'grace' || subscription?.status === 'cancelled',
+      quotaState: status.quotaState ?? null,
+    })
+    reportPlanState(user.uid, state)
+  }, [user, subscription?.status, status.quotaState])
 
   // A visitor who signs in brings the workspace with them: the local notes and
   // folders are copied into Firestore once, and the local copy is cleared only
@@ -2253,7 +2263,7 @@ function AppTree() {
     {
       id: 'account',
       label: t('settings.tabs.account'),
-      icon: <User size={15} />,
+      icon: <User size={16} />,
       hint: guest ? t('account.guestSubtitle') : viewer.email ?? undefined,
       content: (
         <div className="settings-section">
@@ -2345,14 +2355,14 @@ function AppTree() {
     {
       id: 'appearance',
       label: t('settings.tabs.appearance'),
-      icon: <Palette size={15} />,
+      icon: <Palette size={16} />,
       hint: t('settings.hints.appearance'),
       content: <ThemePanel />,
     },
     {
       id: 'language',
       label: t('settings.tabs.language'),
-      icon: <Languages size={15} />,
+      icon: <Languages size={16} />,
       hint: t('settings.hints.language'),
       content: (
         <div className="settings-section">
@@ -2363,7 +2373,7 @@ function AppTree() {
     {
       id: 'order',
       label: t('settings.tabs.order'),
-      icon: <ArrowDownWideNarrow size={15} />,
+      icon: <ArrowDownWideNarrow size={16} />,
       hint: t('settings.hints.order'),
       content: (
         <div className="settings-section">
@@ -2381,7 +2391,7 @@ function AppTree() {
           {
             id: 'usage',
             label: t('settings.tabs.usage'),
-            icon: <Activity size={15} />,
+            icon: <Activity size={16} />,
             hint: t('settings.hints.usage'),
             content: (
               <UsagePanel
@@ -2437,7 +2447,7 @@ function AppTree() {
           {
             id: 'team',
             label: t('settings.tabs.team'),
-            icon: <Users size={15} />,
+            icon: <Users size={16} />,
             hint: t('settings.hints.team'),
             content: (
               <TeamPanel
@@ -2466,7 +2476,7 @@ function AppTree() {
           {
             id: 'agents',
             label: t('settings.tabs.agents'),
-            icon: <Bot size={15} />,
+            icon: <Bot size={16} />,
             hint: t('settings.hints.agents'),
             content: (
               <AgentsPanel
@@ -2485,7 +2495,7 @@ function AppTree() {
     {
       id: 'vault',
       label: t('settings.tabs.vault'),
-      icon: <HardDrive size={15} />,
+      icon: <HardDrive size={16} />,
       hint: t('settings.hints.vault'),
       content: (
         <div className="settings-section">

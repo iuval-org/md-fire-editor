@@ -38,7 +38,7 @@ export function FirstVisitBand({ onOpenTour, onDismiss }: FirstVisitBandProps) {
         aria-label={t('firstVisit.dismiss')}
         title={t('firstVisit.dismiss')}
       >
-        <X size={13} aria-hidden="true" />
+        <X size={14} aria-hidden="true" />
       </button>
     </div>
   )

@@ -27,8 +27,11 @@ export class AgentError extends Error {
 
 let cache = null
 
-/** Opens (and memoizes) a rules-bound store for the current agent identity. */
-export async function openStore() {
+/**
+ * Opens (and memoizes) a rules-bound store for the current agent identity.
+ * `source` (`cli` | `mcp`) only labels the proxy's analytics.
+ */
+export async function openStore({ source = 'cli' } = {}) {
   const token = await idToken()
   const creds = await readCredentials()
   const projectId = process.env.FIREMD_PROJECT || creds?.projectId || 'md-sync-app'
@@ -43,7 +46,7 @@ export async function openStore() {
     cache.token = token
     cache.projectId = projectId
     cache.proxyUrl = proxyUrl
-    cache.proxy = proxyUrl ? new ProxyClient({ url: proxyUrl, token }) : null
+    cache.proxy = proxyUrl ? new ProxyClient({ url: proxyUrl, token, source }) : null
     cache.uid = await currentUid()
   }
   return cache

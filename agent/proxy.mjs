@@ -54,9 +54,10 @@ function formatQuotaRejection(data) {
 }
 
 export class ProxyClient {
-  constructor({ url, token }) {
+  constructor({ url, token, source = 'cli' }) {
     this.base = String(url).replace(/\/+$/, '')
     this.token = token
+    this.source = source
   }
 
   async request(path, init = {}) {
@@ -65,6 +66,8 @@ export class ProxyClient {
       headers: {
         Authorization: `Bearer ${this.token}`,
         'X-FireMD-Actor': 'agent',
+        // De dónde viene el muro, para la analítica (`/v1/admin/metrics`).
+        'X-Firemd-Source': this.source,
         ...(init.body ? { 'Content-Type': 'application/json' } : {}),
         ...(init.headers ?? {}),
       },

@@ -1,5 +1,6 @@
 import { auth } from '../firebase'
 import { t } from '../i18n/index.ts'
+import type { PlanRenderState } from './analytics'
 import { ProxyError, ProxyRejection, isQuotaState, type QuotaState } from './quotaWall'
 import { wallMessage } from './quotaCopy'
 
@@ -109,6 +110,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
       // agente y sin el plan (docs/proxy.md §2).
       'X-FireMD-Client': 'web',
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init.headers as Record<string, string> | undefined),
     },
   })
 
@@ -190,6 +192,18 @@ export function postCompact(
   return call<Receipt>(`/v1/notes/${encodeURIComponent(noteId)}/compact`, {
     method: 'POST',
     body: JSON.stringify({ opId, compact: compaction }),
+  })
+}
+
+/**
+ * Analítica que agrega el servidor (`GET /v1/admin/metrics`). Un `track()` va a
+ * `analytics/{uid}/events`, que el agregado no lee: este es el camino que suma.
+ */
+export function postPlanState(state: PlanRenderState): Promise<{ ok: boolean }> {
+  return call<{ ok: boolean }>('/v1/metrics/event', {
+    method: 'POST',
+    headers: { 'X-Firemd-Source': 'web' },
+    body: JSON.stringify({ name: 'plan_state_rendered', props: { state } }),
   })
 }
 

@@ -4,6 +4,7 @@
 // agent's own identity, so the rules decide what the agent can touch. REST also
 // avoids pulling the whole web SDK into the CLI.
 
+import { siteUrl } from './auth.mjs'
 import { createBudget, envLimit } from './rate-limit.mjs'
 
 const DEFAULT_PROJECT = 'md-sync-app'
@@ -141,6 +142,44 @@ export class RestStore {
       return ops
     } catch {
       return 0
+    }
+  }
+
+  /**
+   * Dónde se avisa el muro. La API vive en el sitio (`/api/**`); contra el
+   * emulador o contra otro proyecto no hay a quién avisarle, y el token de uno
+   * no se manda al otro. `FIREMD_PROXY_URL` lo fija a mano.
+   */
+  metricsUrl() {
+    if (process.env.FIREMD_PROXY_URL) return `${process.env.FIREMD_PROXY_URL.replace(/\/+$/, '')}/v1/metrics/event`
+    if (process.env.FIRESTORE_EMULATOR_HOST || this.projectId !== DEFAULT_PROJECT) return null
+    return `${siteUrl()}/api/v1/metrics/event`
+  }
+
+  /**
+   * Avisa que el agente cayó en su tope diario. Con el proxy activo el muro lo
+   * cuenta el servidor en su propio 402; esto es para el modo sin proxy, donde la
+   * CLI y el MCP hablan directo con Firestore y se frenan solos. Solo viajan el contador y el origen, una vez por día y
+   * por proceso, y un fallo no cambia lo que ve el agente.
+   */
+  async reportQuotaWall({ source, opsUsed }) {
+    const url = this.metricsUrl()
+    const day = new Date().toISOString().slice(0, 10)
+    if (!url || this.wallReportedDay === day) return
+    this.wallReportedDay = day
+    try {
+      await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          'Content-Type': 'application/json',
+          'X-Firemd-Source': source,
+        },
+        body: JSON.stringify({ name: 'quota_wall_hit', props: { kind: 'agent', opsUsed } }),
+        signal: AbortSignal.timeout(2000),
+      })
+    } catch {
+      // Analítica best-effort: sin red, el mensaje del tope sale igual.
     }
   }
 

@@ -77,6 +77,7 @@ describe('LanguagePanel', () => {
     expect(cards().map((button) => button.querySelector('.sort-title')?.textContent)).toEqual([
       'English',
       'Español',
+      'Deutsch',
       'Français',
       'Italiano',
       'Português (Brasil)',
@@ -101,6 +102,17 @@ describe('LanguagePanel', () => {
     )
     expect(document.documentElement.lang).toBe('es-ES')
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('es')
+  })
+
+  it('switches to German without a reload', async () => {
+    mount()
+    await clickAndSettle('Deutsch', () => currentLocale() === 'de')
+
+    expect(card('Deutsch').getAttribute('aria-pressed')).toBe('true')
+    expect(card('Deutsch').getAttribute('lang')).toBe('de')
+    expect(document.body.textContent).toContain('In diesem Browser gespeichert.')
+    expect(document.documentElement.lang).toBe('de-DE')
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('de')
   })
 
   it('switches to French without a reload', async () => {

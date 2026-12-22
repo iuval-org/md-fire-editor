@@ -45,7 +45,7 @@ export function ColorField({ label, value, onChange, hint, onReset, suggestions 
       <span className="color-field-value">{value}</span>
       {onReset && (
         <button type="button" className="icon-btn icon-btn--sm" onClick={onReset} aria-label={t('themeDialog.resetToken', { label })} title={t('themeDialog.resetTokenShort')}>
-          <RotateCcw size={13} />
+          <RotateCcw size={14} />
         </button>
       )}
       {suggestions && (
