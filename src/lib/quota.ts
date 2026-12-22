@@ -1,5 +1,5 @@
 import { chargeBreakdown, costBreakdown, nextDayStart, type UsageTotals } from './usage'
-import { localeTag } from '../i18n/index.ts'
+import { localeTag, t } from '../i18n/index.ts'
 
 /**
  * Cuota gratuita diaria (D6 de `docs/prepaid-usage-model.md`).
@@ -125,13 +125,75 @@ export function renewalLabel(
   renewsAt: string | null | undefined,
   now = new Date()
 ): { utc: string; local: string } {
-  const parsed = typeof renewsAt === 'string' ? Date.parse(renewsAt) : Number.NaN
-  const when = new Date(Number.isNaN(parsed) ? nextDayStart(now).getTime() : parsed)
+  const when = renewalInstant(renewsAt, now)
   const pad = (value: number) => String(value).padStart(2, '0')
   return {
     utc: `${pad(when.getUTCHours())}:${pad(when.getUTCMinutes())} UTC`,
     local: when.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' }),
   }
+}
+
+/**
+ * When the wall lifts: the instant the proxy sent while it is still ahead, and
+ * the UTC rule (`nextDayStart`) when it is missing or already behind us.
+ *
+ * A `renewsAt` in the past is a cached snapshot or a clock that jumped; using
+ * it would print "resets in -3 h". The rule takes over instead, so the label is
+ * never negative and never zero-but-stale.
+ */
+function renewalInstant(renewsAt: string | null | undefined, now: Date): Date {
+  const parsed = typeof renewsAt === 'string' ? Date.parse(renewsAt) : Number.NaN
+  if (Number.isNaN(parsed) || parsed < now.getTime()) return nextDayStart(now)
+  return new Date(parsed)
+}
+
+/** Under a minute: "momentarily", the state right before the wall lifts. */
+const MOMENTARILY_MS = 60_000
+
+export type RenewalState = 'now' | 'momentarily' | 'in'
+
+export interface RenewalCountdown {
+  state: RenewalState
+  /** Milliseconds until the wall lifts; exactly 0 for `now`, never negative. */
+  ms: number
+  /** The instant it lifts, from `renewsAt` or from the UTC rule. */
+  at: Date
+}
+
+/**
+ * The reset as a state machine, not a timestamp (T3's usage panel does the
+ * same): `now`, `momentarily`, `in {duration}`. A countdown that can print
+ * "in 0s", or a negative one, is worse than no countdown.
+ */
+export function renewalCountdown(
+  renewsAt: string | null | undefined,
+  now = new Date()
+): RenewalCountdown {
+  const at = renewalInstant(renewsAt, now)
+  const ms = Math.max(0, at.getTime() - now.getTime())
+  const state: RenewalState = ms === 0 ? 'now' : ms < MOMENTARILY_MS ? 'momentarily' : 'in'
+  return { state, ms, at }
+}
+
+/** "3 h 12 min", "12 min", "40 s" — the units are catalogue strings. */
+export function durationLabel(ms: number): string {
+  const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000))
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  if (hours > 0) {
+    return minutes > 0
+      ? t('usage.duration.hours', { hours, minutes })
+      : t('usage.duration.hoursOnly', { hours })
+  }
+  if (minutes > 0) return t('usage.duration.minutes', { minutes })
+  return t('usage.duration.seconds', { seconds: total % 60 })
+}
+
+/** "Resets in 3 h 12 min" / "Resets momentarily" / "Resets now". */
+export function renewalCountdownLabel(countdown: RenewalCountdown): string {
+  if (countdown.state === 'now') return t('usage.renewal.now')
+  if (countdown.state === 'momentarily') return t('usage.renewal.momentarily')
+  return t('usage.renewal.in', { duration: durationLabel(countdown.ms) })
 }
 
 /**

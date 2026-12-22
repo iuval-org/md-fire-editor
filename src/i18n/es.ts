@@ -605,6 +605,40 @@ export const es: Messages = {
       over: 'Sobre la cuota',
       near: 'Cerca del límite',
       used: '{percent}% usado',
+      left: '{percent}% libre',
+    },
+    meter: {
+      direction: 'Qué muestran las barras',
+      used: 'Usado',
+      left: 'Libre',
+    },
+    scope: {
+      storage: 'Tus notas y adjuntos',
+      human: 'Bloques y cuerpos que guardás en el editor',
+      agent: 'Comandos de la CLI y llamadas de herramientas del MCP',
+    },
+    remaining: {
+      label: 'acciones de escritura que quedan hoy',
+      noCap: 'Tu plan cubre tu escritura, sin tope diario.',
+      admin: 'Esta cuenta no tiene tope de cuota.',
+      agents: '{left} operaciones de agente disponibles hoy',
+    },
+    renewal: {
+      now: 'Se renueva ahora',
+      momentarily: 'Se renueva en un momento',
+      in: 'Se renueva en {duration}',
+      at: '{utc} ({local} en tu hora)',
+    },
+    duration: {
+      hours: '{hours} h {minutes} min',
+      hoursOnly: '{hours} h',
+      minutes: '{minutes} min',
+      seconds: '{seconds} s',
+    },
+    wall: {
+      soft: 'Estás al {percent}% de la cuota de escritura de hoy: quedan {left}. Se renueva a las {utc} ({local} en tu hora).',
+      heaviest: 'Las notas más pesadas:',
+      balance: 'Tu saldo: {amount}',
     },
     cost: {
       title: 'Cargo de hoy: {amount}',
@@ -626,12 +660,19 @@ export const es: Messages = {
     quotaAdminHint:
       'Cuenta admin: sin tope de cuota y sin cargos. Leer tus datos siempre está permitido.',
     quotaHint:
-      'La cuota se renueva todos los días. Cubre {storage} de almacenamiento, {human} acciones de escritura y {agent} operaciones de agentes por día, contadas aparte para que un agente no se coma tu cuota de escritura. El tiempo real se paga; el modo gratuito edita en modo liviano.',
+      'La cuota se renueva todos los días: {storage} de almacenamiento, {human} acciones de escritura y {agent} operaciones de agentes.',
+    rules: {
+      reads: 'Leer tus propias notas nunca se cobra, ni con la cuota agotada.',
+      agents:
+        'Tus agentes usan la misma cuota diaria: {agent} operaciones por día, y nunca tocan tus {human} acciones de escritura.',
+      realtime:
+        'La colaboración en tiempo real es el modo pago: el plan gratuito edita en modo liviano, sin presencia.',
+    },
     chargeTitle: 'Detalle del cargo de hoy',
     chargeServerHint:
       'El servidor contó {used} de {quota} operaciones hoy; el cargo de arriba es lo que sale del saldo.',
     chargeHint: 'Pagás el uso que pasa la cuota diaria. El uso dentro de la cuota es gratis.',
-    group: { content: 'Contenido', sync: 'Sincronización', server: 'Servidor' },
+    group: { content: 'Contenido', sync: 'Sincronización', server: 'Servidor', origin: 'Hoy, por origen' },
     stat: {
       notes: 'Notas',
       folders: 'Carpetas',
@@ -642,6 +683,8 @@ export const es: Messages = {
       sent: 'Enviado',
       received: 'Recibido',
       countedOps: 'Operaciones contadas',
+      ownEdits: 'Ediciones propias',
+      agentRuns: 'Ejecuciones de agente',
     },
     tabs: {
       usage: 'Uso',

@@ -608,6 +608,42 @@ export const en = {
       over: 'Over quota',
       near: 'Near the limit',
       used: '{percent}% used',
+      left: '{percent}% left',
+    },
+    meter: {
+      direction: 'What the bars show',
+      used: 'Used',
+      left: 'Left',
+    },
+    /** Each allowance row names what it counts, so a bar is never a mystery. */
+    scope: {
+      storage: 'Your notes and attachments',
+      human: 'Blocks and bodies you save in the editor',
+      agent: 'CLI commands and MCP tool calls',
+    },
+    remaining: {
+      label: 'writing actions left today',
+      noCap: 'Your plan covers your writing, with no daily cap.',
+      admin: 'No quota cap on this account.',
+      agents: '{left} agent operations left today',
+    },
+    /** The reset as a state machine: never a stale zero, never a negative. */
+    renewal: {
+      now: 'Resets now',
+      momentarily: 'Resets momentarily',
+      in: 'Resets in {duration}',
+      at: '{utc} ({local} your time)',
+    },
+    duration: {
+      hours: '{hours} h {minutes} min',
+      hoursOnly: '{hours} h',
+      minutes: '{minutes} min',
+      seconds: '{seconds} s',
+    },
+    wall: {
+      soft: 'You are at {percent}% of today’s writing quota: {left} left. It renews at {utc} ({local} your time).',
+      heaviest: 'The heaviest notes:',
+      balance: 'Your balance: {amount}',
     },
     cost: {
       title: 'Today’s charge: {amount}',
@@ -629,12 +665,19 @@ export const en = {
     quotaAdminHint:
       'Admin account: no quota cap and no charges. Reading your data is always allowed.',
     quotaHint:
-      'The quota renews every day. It covers {storage} of storage, {human} writing actions and {agent} agent operations a day, counted apart so an agent cannot eat your writing quota. Real-time is paid; the free mode edits in lightweight mode.',
+      'The quota renews every day: {storage} of storage, {human} writing actions and {agent} agent operations.',
+    rules: {
+      reads: 'Reading your own notes is never charged, even with the quota spent.',
+      agents:
+        'Your agents draw on the same daily allowance: {agent} operations a day, and they never touch your {human} writing ones.',
+      realtime:
+        'Real-time collaboration is the paid mode: the free plan edits in lightweight mode, without presence.',
+    },
     chargeTitle: 'Today’s charge detail',
     chargeServerHint:
       'The server counted {used} of {quota} operations today; the charge above is what comes out of the balance.',
     chargeHint: 'You pay for the usage above the daily quota. Usage inside the quota is free.',
-    group: { content: 'Content', sync: 'Sync', server: 'Server' },
+    group: { content: 'Content', sync: 'Sync', server: 'Server', origin: 'Today, by origin' },
     stat: {
       notes: 'Notes',
       folders: 'Folders',
@@ -645,6 +688,8 @@ export const en = {
       sent: 'Sent',
       received: 'Received',
       countedOps: 'Counted operations',
+      ownEdits: 'Own edits',
+      agentRuns: 'Agent runs',
     },
     tabs: {
       usage: 'Usage',

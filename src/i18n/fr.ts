@@ -628,6 +628,40 @@ export const fr: Messages = {
       over: 'Quota dépassé',
       near: 'Proche de la limite',
       used: 'Utilisé : {percent} %',
+      left: '{percent} % restant',
+    },
+    meter: {
+      direction: 'Ce que montrent les barres',
+      used: 'Utilisé',
+      left: 'Restant',
+    },
+    scope: {
+      storage: 'Vos notes et pièces jointes',
+      human: 'Blocs et contenus que vous enregistrez dans l’éditeur',
+      agent: 'Commandes CLI et appels d’outils MCP',
+    },
+    remaining: {
+      label: 'actions d’écriture restantes aujourd’hui',
+      noCap: 'Votre forfait couvre votre écriture, sans plafond quotidien.',
+      admin: 'Aucun plafond de quota sur ce compte.',
+      agents: '{left} opérations d’agent restantes aujourd’hui',
+    },
+    renewal: {
+      now: 'Renouvellement maintenant',
+      momentarily: 'Renouvellement imminent',
+      in: 'Renouvellement dans {duration}',
+      at: '{utc} ({local} chez vous)',
+    },
+    duration: {
+      hours: '{hours} h {minutes} min',
+      hoursOnly: '{hours} h',
+      minutes: '{minutes} min',
+      seconds: '{seconds} s',
+    },
+    wall: {
+      soft: 'Vous êtes à {percent} % du quota d’écriture du jour : il reste {left}. Renouvellement à {utc} ({local} chez vous).',
+      heaviest: 'Les notes les plus lourdes :',
+      balance: 'Votre solde : {amount}',
     },
     cost: {
       title: 'Coût du jour : {amount}',
@@ -649,13 +683,25 @@ export const fr: Messages = {
     quotaAdminHint:
       'Compte admin : aucun plafond de quota et aucun coût. La lecture de vos données est toujours autorisée.',
     quotaHint:
-      'Le quota se renouvelle chaque jour. Il couvre {storage} de stockage, {human} actions d’écriture et {agent} opérations d’agents par jour, comptées séparément pour qu’un agent ne consomme pas votre quota d’écriture. Le temps réel est payant ; le mode gratuit utilise l’édition légère.',
+      'Le quota se renouvelle chaque jour : {storage} de stockage, {human} actions d’écriture et {agent} opérations d’agents.',
+    rules: {
+      reads: 'La lecture de vos propres notes n’est jamais facturée, même quota épuisé.',
+      agents:
+        'Vos agents utilisent la même allocation quotidienne : {agent} opérations par jour, sans jamais toucher à vos {human} actions d’écriture.',
+      realtime:
+        'La collaboration en temps réel est le mode payant : le forfait gratuit édite en mode léger, sans présence.',
+    },
     chargeTitle: 'Détail du coût du jour',
     chargeServerHint:
       'Le serveur a compté {used} opérations sur {quota} aujourd’hui ; le coût ci-dessus est prélevé sur le solde.',
     chargeHint:
       'Vous payez l’utilisation au-delà du quota quotidien. L’utilisation comprise dans le quota est gratuite.',
-    group: { content: 'Contenu', sync: 'Synchronisation', server: 'Serveur' },
+    group: {
+      content: 'Contenu',
+      sync: 'Synchronisation',
+      server: 'Serveur',
+      origin: 'Aujourd’hui, par origine',
+    },
     stat: {
       notes: 'Notes',
       folders: 'Dossiers',
@@ -666,6 +712,8 @@ export const fr: Messages = {
       sent: 'Envoyé',
       received: 'Reçu',
       countedOps: 'Opérations comptées',
+      ownEdits: 'Vos modifications',
+      agentRuns: 'Exécutions d’agent',
     },
     tabs: {
       usage: 'Utilisation',
