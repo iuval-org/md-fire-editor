@@ -77,10 +77,30 @@ describe('the explanation page at /info/', () => {
   it('names the app and says what it is', () => {
     expect(landing).toContain('<html lang="en">')
     expect(landing).toContain('FireMD')
-    expect(landing).toMatch(/FireMD is a notes app for Markdown/)
+    expect(landing).toMatch(/shared Markdown workspace for people and AI agents/)
     expect(landing).toContain('<h1>')
     expect(landing).toMatch(/What FireMD is for/)
     expect(landing).toMatch(/Who it is for/)
+  })
+
+  it('names the human and agent segments, the real prices, and the privacy stance', () => {
+    for (const segment of [/Technical teams of 2 to 5/, /Claude or Cursor/, /Freelancers/]) {
+      expect(landing).toMatch(segment)
+    }
+    expect(landing).toMatch(/Free daily quota/)
+    expect(landing).toMatch(/packs of 5 or 20\s+US dollars/)
+    expect(landing).toMatch(/5 US dollars a month/)
+    expect(landing).toMatch(/12 US dollars a month/)
+    // Subscriptions are planned (#7, #8), not on sale: the page must say so.
+    expect(landing).toMatch(/not on sale yet/)
+    expect(landing).toMatch(/not end-to-end encrypted/)
+  })
+
+  it('never claims end-to-end encryption', () => {
+    for (const file of [landing, readFileSync(resolve(ROOT, 'README.md'), 'utf8')]) {
+      const claims = file.match(/[^.\n]*(end-to-end encrypt|E2EE)[^.\n]*/gi) ?? []
+      for (const claim of claims) expect(claim).toMatch(/\b(not|sin|no)\b/i)
+    }
   })
 
   it('sends the reader into the editor', () => {
