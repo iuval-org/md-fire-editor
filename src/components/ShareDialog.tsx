@@ -141,7 +141,7 @@ export function ShareDialog({
             })}
           </h2>
           <button className="icon-btn" onClick={onClose} aria-label={t('share.close')}>
-            <X size={15} />
+            <X size={16} />
           </button>
         </div>
 
@@ -152,7 +152,7 @@ export function ShareDialog({
             </p>
             {onOpenFolder && (
               <button className="btn ghost" onClick={() => onOpenFolder(target.inheritedFrom!.id)}>
-                <Link2 size={13} /> {t('share.shareFolder')}
+                <Link2 size={14} /> {t('share.shareFolder')}
               </button>
             )}
           </>
@@ -195,7 +195,7 @@ export function ShareDialog({
                   aria-label={t('share.linkLabel')}
                 />
                 <button className="btn" onClick={() => void copy()}>
-                  {copied ? <Check size={13} /> : <Copy size={13} />}
+                  {copied ? <Check size={14} /> : <Copy size={14} />}
                   {copied ? t('share.copied') : t('share.copy')}
                 </button>
               </div>
@@ -246,7 +246,7 @@ export function ShareDialog({
                             disabled={busy}
                             onClick={() => void run(() => onRemoveMember(uid))}
                           >
-                            <Trash2 size={12} />
+                            <Trash2 size={14} />
                           </button>
                         </>
                       )}

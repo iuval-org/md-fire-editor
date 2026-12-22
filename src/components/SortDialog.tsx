@@ -20,7 +20,7 @@ export function SortDialog({ target, current, onChoose, onClose }: SortDialogPro
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <h2 id="sort-heading">{t('sortDialog.heading', { name: target })}</h2>
           <button className="icon-btn" onClick={onClose} aria-label={t('common.close')}>
-            <X size={15} />
+            <X size={16} />
           </button>
         </div>
 
