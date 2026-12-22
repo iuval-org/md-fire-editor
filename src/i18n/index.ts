@@ -35,13 +35,14 @@ type Paths<T, Prefix extends string = ''> = {
 /** Every valid dot path, e.g. `'auth.signIn'`. */
 export type MessageKey = Paths<Messages>
 
-export type Locale = 'en' | 'es' | 'fr'
+export type Locale = 'en' | 'es' | 'fr' | 'it'
 
 /** BCP 47 tags for `Intl` (dates, numbers, relative times). */
 export const LOCALE_TAGS: Record<Locale, string> = {
   en: 'en-US',
   es: 'es-ES',
   fr: 'fr-FR',
+  it: 'it-IT',
 }
 
 /**
@@ -53,6 +54,7 @@ export const LOCALE_NAMES: Record<Locale, string> = {
   en: 'English',
   es: 'Español',
   fr: 'Français',
+  it: 'Italiano',
 }
 
 /**
@@ -65,6 +67,7 @@ const LOADERS: Record<Locale, () => Promise<Messages>> = {
   en: async () => en,
   es: async () => (await import('./es.ts')).es,
   fr: async () => (await import('./fr.ts')).fr,
+  it: async () => (await import('./it.ts')).it,
 }
 
 /** Lookup helper, so the call site never narrows `LOADERS[next]` to `never`. */
@@ -206,7 +209,7 @@ export function t(key: MessageKey, params?: Params): string {
  * Plural form for the current locale; `{count}` is the number written the way
  * the language writes it ("1 000 000").
  *
- * `many` is the third CLDR category of French and Spanish, used for exact
+ * `many` is the third CLDR category of French, Italian and Spanish, used for exact
  * millions ("1 000 000 de notes"). A language without it never selects it, and
  * a caller that leaves it out gets `other`.
  */
