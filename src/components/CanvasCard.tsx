@@ -7,6 +7,7 @@ import type { Rect } from '../lib/canvas/geometry'
 import { canvasColor } from '../lib/canvas/colors'
 import { useT } from '../i18n/index.ts'
 import { applyTextEdit, indentEdit } from '../lib/textIndent'
+import { isProxyAttachmentUrl, resolveAttachmentObjectUrl } from '../lib/attachments'
 
 /**
  * One card. Presentation only: the surface owns selection, dragging, resizing
@@ -36,6 +37,32 @@ export interface CanvasCardProps {
 function colorStyle(color: string | undefined): React.CSSProperties | undefined {
   const value = canvasColor(color)
   return value ? { ['--canvas-color' as string]: value } : undefined
+}
+
+function CanvasImage({ src, alt }: { src: string; alt: string }) {
+  const [resolved, setResolved] = useState<string | null>(() => (isProxyAttachmentUrl(src) ? null : src))
+  useEffect(() => {
+    if (!isProxyAttachmentUrl(src)) {
+      setResolved(src)
+      return
+    }
+    let alive = true
+    void resolveAttachmentObjectUrl(src).then((url) => {
+      if (alive && url) setResolved(url)
+    })
+    return () => {
+      alive = false
+    }
+  }, [src])
+  if (!resolved) return <span className="canvas-wikilink">{alt || src}</span>
+  return (
+    <img
+      src={resolved}
+      alt={alt}
+      className="canvas-image"
+      style={{ maxWidth: '100%', height: 'auto', display: 'block', borderRadius: 4 }}
+    />
+  )
 }
 
 function InlineRun({ nodes }: { nodes: Inline[] }) {
@@ -79,6 +106,8 @@ function InlineRun({ nodes }: { nodes: Inline[] }) {
                 {inline.label}
               </span>
             )
+          case 'image':
+            return <CanvasImage key={index} src={inline.src} alt={inline.alt} />
           case 'link':
             return (
               <a

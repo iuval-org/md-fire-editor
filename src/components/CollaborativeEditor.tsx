@@ -12,6 +12,12 @@ import { colorForUid } from '../lib/collab/presenceColors'
 import { buildEditorExtensions } from '../lib/editor/extensions'
 import { setContentOutsideHistory } from '../lib/editor/content'
 import { MarkdownEmitter } from '../lib/editor/markdownEmitter'
+import {
+  isImageFile,
+  isSupportedAttachmentFile,
+  uploadAttachment,
+} from '../lib/attachments'
+import { proxyEnabled } from '../lib/proxy'
 import { EditorToolbar } from './EditorToolbar'
 
 /** The editor's own markdown serialiser (tiptap-markdown). */
@@ -155,6 +161,46 @@ export function CollaborativeEditor({
     [session, userInfo, placeholder]
   )
 
+  const editableRef = useRef(editable)
+  const localRef = useRef(local)
+  const noteIdRef = useRef(note.id)
+  useEffect(() => {
+    editableRef.current = editable
+    localRef.current = local
+    noteIdRef.current = note.id
+  }, [editable, local, note.id])
+
+  const uploadAndInsertFiles = useMemo(
+    () => (instance: Editor, files: File[]) => {
+      if (!editableRef.current || localRef.current || !proxyEnabled) return false
+      const supported = files.filter(isSupportedAttachmentFile)
+      if (supported.length === 0) return false
+      for (const file of supported) {
+        void uploadAttachment(noteIdRef.current, file)
+          .then((att) => {
+            if (instance.isDestroyed) return
+            if (isImageFile(file)) {
+              instance.chain().focus().insertContent({
+                type: 'image',
+                attrs: { src: att.url, alt: att.name },
+              }).run()
+            } else {
+              instance.chain().focus().insertContent({
+                type: 'text',
+                text: att.name,
+                marks: [{ type: 'link', attrs: { href: att.url } }],
+              }).run()
+            }
+          })
+          .catch(() => {
+            /* Upload errors (e.g. quota wall) leave the note untouched. */
+          })
+      }
+      return true
+    },
+    []
+  )
+
   const editor = useEditor(
     {
       extensions,
@@ -165,6 +211,21 @@ export function CollaborativeEditor({
           class: 'md-editor-content',
           spellcheck: 'true',
           'aria-label': t('note.bodyLabel'),
+        },
+        handlePaste: (view, event) => {
+          const files = Array.from(event.clipboardData?.files ?? [])
+          if (files.length === 0) return false
+          const instance = (view as unknown as { editor?: Editor }).editor
+          if (!instance) return false
+          return uploadAndInsertFiles(instance, files)
+        },
+        handleDrop: (view, event, _slice, moved) => {
+          if (moved) return false
+          const files = Array.from(event.dataTransfer?.files ?? [])
+          if (files.length === 0) return false
+          const instance = (view as unknown as { editor?: Editor }).editor
+          if (!instance) return false
+          return uploadAndInsertFiles(instance, files)
         },
       },
       onCreate: ({ editor: instance }) => {
@@ -250,6 +311,17 @@ export function CollaborativeEditor({
           spellcheck: 'true',
           'aria-readonly': editable ? 'false' : 'true',
           'aria-label': t('note.bodyLabel'),
+        },
+        handlePaste: (_view, event) => {
+          const files = Array.from(event.clipboardData?.files ?? [])
+          if (files.length === 0) return false
+          return uploadAndInsertFiles(editor, files)
+        },
+        handleDrop: (_view, event, _slice, moved) => {
+          if (moved) return false
+          const files = Array.from(event.dataTransfer?.files ?? [])
+          if (files.length === 0) return false
+          return uploadAndInsertFiles(editor, files)
         },
       },
     })
