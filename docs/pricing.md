@@ -5,7 +5,8 @@
 [`prepaid-usage-model.md`](prepaid-usage-model.md) (uso prepago + cuota gratuita mensual
 renovable). Este documento sigue siendo la fuente de los costos (§1-§3), de la medición
 (§6) y de las salvaguardas (§5).
-**Fecha**: 22-nov-2026. **Fuente de los números**: `scripts/pricing-model.mjs`
+**Fecha**: 22-nov-2026. **Actualizado**: 21-dic-2026 (throttle del CRDT medido y decidido
+en 600 ms, §5.1). **Fuente de los números**: `scripts/pricing-model.mjs`
 (reproducible con `node scripts/pricing-model.mjs`; no depende de Firebase).
 
 Este documento fija dos cosas: (1) cuánto cuesta operar la arquitectura actual en
@@ -21,7 +22,7 @@ operaciones cuestan ~50–60 % más: la base queda en US, como está hoy.
 
 | Concepto | Cuota gratis (proyecto) | Precio excedente | Nota para FireMD |
 |---|---|---|---|
-| Escrituras | 20.000 / día | **$0,09 / 100k** ($0,90 / 1M) | Cada bloque del CRDT (throttle 350 ms), cada guardado de nota y cada heartbeat de presencia es 1 escritura. Es el costo dominante. |
+| Escrituras | 20.000 / día | **$0,09 / 100k** ($0,90 / 1M) | Cada bloque del CRDT (throttle 600 ms, §5.1), cada guardado de nota y cada heartbeat de presencia es 1 escritura. Es el costo dominante. |
 | Lecturas | 50.000 / día | **$0,03 / 100k** ($0,30 / 1M) | Listeners `onSnapshot`, apertura de notas, `get()` de reglas y los `ls`/`find` de agentes. |
 | Borrados | 20.000 / día | **$0,01 / 100k** ($0,10 / 1M) | Compactación de la subcolección `updates` y borrado de notas. |
 | Almacenamiento | 1 GiB total | **$0,15 / GiB-mes** | ~4.000 notas markdown al límite de 250 KB, o ~1.700 lienzos de 600 KB, por GiB. |
@@ -45,8 +46,10 @@ notas + historial.
 El script corre dos juegos de supuestos sobre el mismo modelo:
 
 - **base** — las premisas del documento original (2 escrituras/s, heartbeat 20 s).
-- **code** — las constantes reales del código (throttle 350 ms → 2,86 escrituras/s,
-  heartbeat 10 s, borrados de compactación, guardados de nota y escrituras del medidor).
+- **code** — las constantes reales del código cuando se hizo este diagnóstico (throttle
+  350 ms → 2,86 escrituras/s, heartbeat 10 s, borrados de compactación, guardados de nota y
+  escrituras del medidor). El throttle vigente es 600 ms: su costo está en §5.1 y en la
+  tabla de sensibilidad de `scripts/pricing-model.mjs`.
 
 | | base | code (real) |
 |---|---|---|
@@ -78,8 +81,8 @@ Storage: costo $0.33/GiB-mes, precio $0.50 -> margen 34%
 **Por qué el modelo original subestima ~40 %** (detalle en §3):
 
 1. El comentario dice "throttle 350 ms (~2,8 writes/s)" pero después calcula con
-   **2 writes/s**. El código usa 350 ms (`provider.ts:25`): 1.800 s / 0,35 = 5.143
-   bloques, no 3.600.
+   **2 writes/s**. El código usaba 350 ms cuando se hizo este diagnóstico (`FLUSH_MS`, hoy
+   600: §5.1): 1.800 s / 0,35 = 5.143 bloques, no 3.600.
 2. El modelo asume heartbeat de presencia cada **20 s**; el código usa **10 s**
    (`awareness.ts:30`): 720 escrituras/día en 2 h, no 360.
 3. No cuenta los **guardados de nota** (debounce 1,2 s en `NotePane.tsx:147-154`): cada uno
@@ -99,7 +102,7 @@ humano: está en el agente en bucle y en el free tier sin medidor.
 
 | # | Modelo dice | El código hace | Efecto |
 |---|---|---|---|
-| 1 | 2 escrituras/s | 2,86/s (`FLUSH_MS = 350`) | +43 % de bloques |
+| 1 | 2 escrituras/s | 2,86/s (`FLUSH_MS = 350` en el diagnóstico; hoy 600, §5.1) | +43 % de bloques |
 | 2 | Heartbeat 20 s | 10 s (`HEARTBEAT_MS = 10_000`) | +100 % de presencia |
 | 3 | 3.600 borrados/día | Borra todos los bloques aplicados al compactar | Borrados ≈ escrituras de bloque |
 | 4 | Compacta cada 40 bloques o 160 KB | Además compacta por inactividad a los 5 min (`COMPACT_IDLE_MS`) | Manifiestos extra al cerrar sesión |
@@ -175,9 +178,8 @@ aceptar $2 como mínimo configurable.
 
 ## 5. Salvaguardas financieras
 
-1. **Throttle del CRDT según actividad**: subir de 350 ms a 500–600 ms sigue siendo
-   instantáneo al ojo y recorta escrituras y borrados de compactación ~35–40 %.
-   Cambia una constante (`provider.ts:25`) y los tests de collab miden la latencia.
+1. **Throttle del CRDT**: **600 ms**, decidido con medición (§5.1). Es la única palanca
+   que no cuesta ni UX ni infraestructura.
 2. **Rate limit por minuto en CLI/MCP**: hoy no existe. Un agente en bucle haciendo
    `find`/`patch` puede quemar el saldo en minutos. Default 60 req/min, configurable.
 3. **Cuota cacheada en el cliente/reglas**: no hacer una lectura extra por tecla. El
@@ -185,6 +187,77 @@ aceptar $2 como mínimo configurable.
    se leen en reglas sin lectura extra).
 4. **Tope duro de gasto**: un presupuesto de Firebase avisa pero no corta. Para el free
    tier hace falta un tope real (contador del servidor o límite por reglas).
+
+### 5.1 Throttle del CRDT: 600 ms, medido
+
+`FLUSH_MS` (`src/lib/collab/provider.ts`, constante `DEFAULT_FLUSH_MS`) es el número del
+sync al que es proporcional el costo de una sesión de tipeo: cada flush es un bloque
+escrito y, cuando la compactación lo poda, un borrado. El reporte pedía subirlo a 500–600 ms
+«sin que se note». Se midieron los dos lados.
+
+**Latencia observable.** Suite real de dos clientes contra el emulador
+(`npm run bench:sync`, `tests/sync.bench.test.ts`): 8,4 s de tipeo (200 ráfagas cada 40 ms)
+con la única vía de sync siendo Firestore, y se registra `firstRemoteEditMs`, el primer edit
+visible en el otro cliente — el caso peor, porque es el primer golpe después de una pausa.
+Tres corridas por valor; la mediana es la que se cita.
+
+| `FLUSH_MS` | primer edit remoto | corridas | Δ vs 350 | bloques en 8,4 s | ritmo que ve el otro |
+|---|---|---|---|---|---|
+| 350 | **468 ms** | 466 / 468 / 474 | — | 23 | 2,7 bloques/s |
+| 500 | **624 ms** | 598 / 624 / 631 | +156 ms | 16 | 1,9 bloques/s |
+| 600 | **719 ms** | 712 / 719 / 724 | +251 ms | 14 | 1,7 bloques/s |
+
+El emulador aporta ~118 ms de transporte (468 − 350): escribir, que el listener lo entregue y
+que el editor lo pinte. La corrida con la constante ya en 600 ms y sin override dio 685 ms y
+14 bloques, con `converged: true`; entrar a la nota en frío bajó de 24 a 15 lecturas, porque
+la bitácora tiene menos bloques.
+
+Comandos:
+
+```bash
+VITE_SYNC_FLUSH_MS=350 BENCH_OUT=/tmp/350.json npm run bench:sync
+VITE_SYNC_FLUSH_MS=500 BENCH_OUT=/tmp/500.json npm run bench:sync
+VITE_SYNC_FLUSH_MS=600 BENCH_OUT=/tmp/600.json npm run bench:sync
+node scripts/pricing-model.mjs
+```
+
+`VITE_SYNC_FLUSH_MS` lo lee solo el bench (el provider lo valida y cae al default si no es un
+número positivo); ningún build lo define. El bench falla si el valor pedido no llegó al
+transporte, así que las tres filas son de la constante que dicen ser.
+
+**Costo.** `node scripts/pricing-model.mjs`, usuario intensivo (§2), con el throttle como
+único parámetro:
+
+| `FLUSH_MS` | bloques/día | writes/día | deletes/día | $/usuario-mes | 100 DAU/mes | Δ factura |
+|---|---|---|---|---|---|---|
+| 350 | 5.143 | 6.332 | 5.144 | $0,1799 | $23,22 | — |
+| 500 | 3.600 | 4.750 | 3.601 | $0,1350 | $17,10 | −25,0 % |
+| 600 | 3.000 | 4.135 | 3.001 | $0,1175 | $14,72 | −34,7 % |
+
+**Criterio y decisión.** *El valor más alto que deja el primer edit remoto por debajo del
+segundo en el que se corta el flujo de trabajo, y entre los que cumplen el más barato.*
+
+- 600 ms cumple con margen: 719 ms medidos más la red real que el emulador no tiene. Aun con
+  ~300 ms de un enlace móvil, el primer edit se ve en ~1 s; con 350 ms ya eran 468 ms, así que
+  la diferencia es de 251 ms sobre la vista del colaborador, no sobre la de quien escribe.
+- El eco local es inmediato en los tres valores (el `Y.Doc` y el editor son locales): lo
+  único que cambia es cada cuánto ve el cambio el otro cliente. Con la presencia en 10 s, un
+  bloque cada 600 ms sigue siendo la señal más rápida del documento.
+- 600 ms entrega lo que el reporte prometía: **−41,7 % de bloques** (5.143 → 3.000) y
+  **−41,7 % de borrados** de compactación (5.144 → 3.001). La factura baja menos (−34,7 %)
+  porque presencia, guardados y medidor no dependen del throttle.
+- El ahorro en dólares es chico ($0,06/usuario-mes) y no es el punto: lo que compra es
+  **capacidad del free tier**, que es del proyecto y por día. Las 20.000 escrituras diarias
+  cubren ~3,2 tipeadores intensos con 350 ms y ~4,8 con 600 ms.
+
+**Por qué no un throttle adaptativo.** El ticket lo dejaba como «si el resultado lo
+justifica». No lo justifica: 600 ms ya está por debajo del umbral de flujo, así que con
+350 ms no se rescata nada perceptible para quien paga, y a cambio el adaptativo pide una
+señal de cuota/saldo *antes* del primer flush, que hoy no existe — el provider se entera de
+la cuota cuando el proxy rechaza un write (`quotaState`), y para entonces el timer ya está
+armado. D1 dice que el modo gratuito no tiene realtime; ese corte se diseña junto con la
+degradación durable de D10, con su propio ticket, no como una constante condicional
+escondida en el transporte.
 
 ---
 
@@ -201,6 +274,7 @@ aceptar $2 como mínimo configurable.
 | Storage recalculado | `src/AppTree.tsx:478-486` | Suma de `markdownBytes` de las notas, debounce 5 s. |
 | Costo completo | `src/lib/usage.ts:228-243` | `costBreakdown()`: escrituras, lecturas, borrados, storage, PITR, backup y egress. `estimateCost()` sigue devolviendo el total. |
 | Diálogo de uso | `src/components/UsageDialog.tsx` | Desglose del cargo del día, operaciones (incluye borrados), storage, créditos y diagnóstico de memoria. |
+| Throttle del CRDT | `src/lib/collab/provider.ts` (`DEFAULT_FLUSH_MS`) + `tests/sync.bench.test.ts` | 600 ms, decidido con la tabla de §5.1 (latencia real de dos clientes y costo por valor). El bench mide cualquier valor con `VITE_SYNC_FLUSH_MS` y falla si el override no llegó al transporte. |
 | Rate limit y presupuesto del agente | `agent/rate-limit.mjs` + `agent/firestore-rest.mjs` + `agent/mcp.mjs` | Ventana fija por minuto (`FIREMD_AGENT_RATE_LIMIT`, default 60) y techo de requests por corrida (`FIREMD_REQUEST_BUDGET`, default 2000); el MCP resetea el presupuesto por tool call. |
 | Metering de agentes | `agent/firestore-rest.mjs` + `agent/cli.mjs` + `agent/mcp.mjs` | El store REST cuenta reads/writes/deletes por request; `flushUsage()` los vuelca con incrementos al bucket `usage/{uid}/days/{YYYY-MM-DD}`. La CLI vuelca al terminar cada comando y el MCP cada 30 s y al recibir SIGINT/SIGTERM. Best-effort: si el volcado falla, se descarta (subcontar antes que duplicar). |
 | Cuota gratuita | `src/lib/quota.ts` + `src/components/UsageDialog.tsx` | `FREE_TIER` con 100 MB y 700 operaciones/día; `quotaLine()` calcula uso, tope y aviso (80% suave, 100% duro); `dailyCharge()` cobra solo lo que pasa la cuota; el diálogo muestra barras de storage y operaciones. Las cuentas admin no tienen tope. |
@@ -224,7 +298,8 @@ se agregó después y el gating flat se retiró. Queda:
 | 2 | **Tope duro de storage** | La cuota de 100 MB se muestra y se avisa, pero no se bloquea: el storage lo calcula el cliente y las reglas no lo verifican. | M — reglas + contador server-side. |
 | 3 | **Consumo de créditos** | `credits` y `topups` existen, pero nada debita el saldo ni acredita una recarga; el ledger es inmutable desde el cliente. | M — backend. |
 | 4 | **Checkout / proveedor** | La solicitud de recarga queda pendiente; no hay pasarela. Stripe no opera en UY. | L — MoR o MercadoPago/dLocal. |
-| 5 | **Throttle 500–600 ms** | Sigue en 350 ms (`provider.ts:25`). Es una decisión de UX, no un bug: medir la latencia antes de cambiarlo. | S — una constante + medir. |
+
+> El throttle de 500–600 ms ya no falta: se midió y quedó en 600 ms (§5.1).
 
 ### Deriva de documentación (corregida)
 
