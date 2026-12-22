@@ -6,7 +6,7 @@
     <title>FireMD plans, free tier and prepaid usage</title>
     <meta
       name="description"
-      content="FireMD pricing: a free daily quota with no card required, then a prepaid balance charged per unit of usage. Cost-plus prices, no subscription, unused credit refundable within 14 days."
+      content="FireMD pricing: a free daily quota with no card required, a $5 monthly plan for everyday writing, and a prepaid balance charged per unit of usage. Cost-plus prices, unused credit refundable within 14 days."
     />
     <link rel="canonical" href="https://firemd.app/pricing/" />
     <script type="application/ld+json">
@@ -21,6 +21,20 @@
         "publisher": { "@type": "Organization", "name": "FireMD", "url": "https://firemd.app/" },
         "offers": [
       { "@type": "Offer", "name": "Free daily quota", "price": "0", "priceCurrency": "USD" },
+      {
+        "@type": "Offer",
+        "name": "Monthly plan",
+        "price": "5.00",
+        "priceCurrency": "USD",
+        "priceSpecification": {
+          "@type": "UnitPriceSpecification",
+          "price": "5.00",
+          "priceCurrency": "USD",
+          "billingDuration": "P1M",
+          "billingIncrement": 1,
+          "unitCode": "MON"
+        }
+      },
       {
         "@type": "AggregateOffer",
         "name": "Prepaid credits",
@@ -40,7 +54,7 @@
     <meta property="og:title" content="FireMD plans, free tier and prepaid usage" />
     <meta
       property="og:description"
-      content="Free daily quota with no card required. Beyond it, a prepaid balance charged per unit of usage at published cost-plus prices."
+      content="Free daily quota with no card required, a $5 monthly plan for everyday writing, and a prepaid balance for agents and volume."
     />
     <meta property="og:image" content="https://firemd.app/og-image.png" />
     <meta property="og:image:alt" content="FireMD Markdown notes" />
@@ -296,8 +310,8 @@
         <h1>Write in Markdown. Share without friction.</h1>
         <p class="lede">
           A collaborative Markdown editor with folders, per-folder permissions and direct access for
-          AI agents through a CLI and an MCP server. No subscription: a free daily quota, and a
-          prepaid balance only when you need more.
+          AI agents through a CLI and an MCP server. No subscription required: a free daily quota, an
+          optional plan of $5 a month, and a prepaid balance only when you need more.
         </p>
         <div class="actions">
           <a class="button" href="/">Start writing</a>
@@ -343,10 +357,12 @@
         </section>
 
         <section id="pricing">
-          <h2>Free every day, prepaid when you need more</h2>
+          <h2>Free every day, $5 a month, or prepaid when you need more</h2>
           <p class="section-lede">
             Nothing expires as a trial and no card is required to start. The free quota renews every
-            day at 00:00 UTC; the prepaid balance is only used for the usage above it.
+            day at 00:00 UTC. For everyday writing, a $5 monthly plan lifts the daily cap; the
+            prepaid balance is for agents and for usage above the free quota, and it is only used
+            when you cross it.
           </p>
           <div class="plans">
             <div class="plan featured">
@@ -360,6 +376,19 @@
                 <li>Folders and per-note, per-folder permissions</li>
                 <li>CLI and MCP server</li>
                 <li>Export your vault whenever you want</li>
+              </ul>
+            </div>
+            <div class="plan">
+              <p class="label">Monthly plan</p>
+              <p class="price">$5.00<span class="pricesmall"> / month</span></p>
+              <ul class="planul">
+                <li>Unlimited writing: no daily cap and no metering while it is active</li>
+                <li>Real-time collaboration, presence and desktop sync included</li>
+                <li>Billed monthly through Polar, cancellable any time</li>
+                <li>Access lasts to the end of the paid period, even after cancelling</li>
+                <li>If a payment fails the plan stays active while Polar retries</li>
+                <li>Nothing is deleted when it ends: you drop to the free daily quota</li>
+                <li>Agents stay prepaid and are charged per operation, as always</li>
               </ul>
             </div>
             <div class="plan">
@@ -377,8 +406,9 @@
             </div>
           </div>
           <p class="note">
-            There is no monthly fee and no plan to cancel. A day with no usage above the free quota
-            costs $0.
+            The two ways to pay do not overlap: the plan covers what a person writes, and the
+            prepaid balance covers agents and anything above the free quota. A day with no usage
+            above the free quota costs $0.
           </p>
         </section>
 
@@ -448,8 +478,15 @@
               VAT at checkout.
             </li>
             <li>
-              <strong>Prepaid only.</strong> You add credit, and usage is deducted from it. There is
-              no recurring subscription and no charges you did not make.
+              <strong>Two ways to pay, never automatic on the prepaid side.</strong> Either you add
+              credit and usage is deducted from it, or you subscribe to the $5 monthly plan, which
+              renews through Polar until you cancel it. Nothing else is charged, and cancelling the
+              plan keeps access to the end of the period you already paid.
+            </li>
+            <li>
+              <strong>Cancelling the plan never cuts you off.</strong> When the period ends, writing
+              falls back to the free daily quota: reading, export and everything you wrote stay
+              exactly where they are.
             </li>
             <li>
               <strong>Unused credit is refundable</strong> within 14 days of purchase. After that it
@@ -503,10 +540,21 @@
           </details>
 
           <details class="faqdetails">
+            <summary class="faqsummary">What does the $5 monthly plan include?</summary>
+            <p class="faqp">
+              Everyday writing: no daily cap, no metering and no topping up, with real-time
+              collaboration and desktop sync included. Agents are not part of the plan: they stay
+              on the prepaid balance, charged per operation. Storage stays at 100 MB, which is the
+              same for everyone.
+            </p>
+          </details>
+
+          <details class="faqdetails">
             <summary class="faqsummary">How do I control my spending?</summary>
             <p class="faqp">
-              The free quota renews every day. You choose each pack manually and the app warns you
-              when the balance drops under $1.00. Nothing is charged without a purchase you made.
+              The free quota renews every day, the plan is a flat $5 you can cancel any time, and the
+              prepaid balance only moves when you buy a pack: the app warns you when it drops under
+              $1.00. Nothing is charged without a purchase you made.
             </p>
           </details>
 

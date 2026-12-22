@@ -22,6 +22,20 @@
         "offers": [
       { "@type": "Offer", "name": "Free daily quota", "price": "0", "priceCurrency": "USD" },
       {
+        "@type": "Offer",
+        "name": "Monthly plan",
+        "price": "5.00",
+        "priceCurrency": "USD",
+        "priceSpecification": {
+          "@type": "UnitPriceSpecification",
+          "price": "5.00",
+          "priceCurrency": "USD",
+          "billingDuration": "P1M",
+          "billingIncrement": 1,
+          "unitCode": "MON"
+        }
+      },
+      {
         "@type": "AggregateOffer",
         "name": "Prepaid credits",
         "lowPrice": "5",
@@ -355,7 +369,8 @@
           <p>
             There is a free daily quota: 100 MB of storage, 6,000 writing actions and 700 agent
             operations per day, no card required. Beyond that, usage is paid from a prepaid balance bought in packs of 5 or 20
-            US dollars, charged per unit at published prices. No subscription.
+            US dollars, charged per unit at published prices. No subscription required: there is also
+            an optional $5 a month plan that covers unlimited human writing, collaboration and sync.
           </p>
           <p>
             The details, including the per-unit tariff, are on the

@@ -26,8 +26,14 @@ export async function publishOwnDirectoryEntry(
   if (!db) return
   const displayName = (name || email?.split('@')[0] || t('app.unnamedPerson')).slice(0, 120)
 
-  // Public display name, used by the share panel to label members.
-  await setDoc(doc(db, 'profiles', uid), { name: displayName, updatedAt: serverTimestamp() })
+  // Public display name, used by the share panel to label members. Merge, not
+  // overwrite: the same document carries the subscription entitlement (D15),
+  // which only the server writes and a name change must never wipe.
+  await setDoc(
+    doc(db, 'profiles', uid),
+    { name: displayName, updatedAt: serverTimestamp() },
+    { merge: true }
+  )
 
   if (!email) return
   const id = await emailHash(email)

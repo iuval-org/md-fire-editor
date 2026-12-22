@@ -1,11 +1,12 @@
 // Punto de entrada de Cloud Run: cablea el store real, la verificación de ID
 // tokens y el MoR. Todo lo demás (core, http) es inyectable y testeable.
 import http from 'node:http'
-import { verifyFirebaseIdToken } from './auth.mjs'
+import { setSubscriptionClaim, verifyFirebaseIdToken } from './auth.mjs'
 import { createFirestoreStore } from './firestore.mjs'
 import { CREDIT_PACKS } from './core.mjs'
 import { createProxyHandler } from './http.mjs'
 import { createPolar } from './providers/polar.mjs'
+import { createSubscriptionLimiter } from './subscription.mjs'
 
 const port = Number(process.env.PORT ?? 8080)
 
@@ -18,15 +19,18 @@ function buildCheckout() {
     POLAR_ACCESS_TOKEN,
     POLAR_PRODUCT_ID,
     POLAR_CUSTOM_PRODUCT_ID,
+    POLAR_SUBSCRIPTION_PRODUCT,
     POLAR_WEBHOOK_SECRET,
     POLAR_SERVER,
   } = process.env
   if (!POLAR_ACCESS_TOKEN) return null
   // Un producto por pack: así el dashboard de Polar muestra uno por cada pack.
+  // La suscripción es su propio producto recurrente (D15).
   return createPolar({
     accessToken: POLAR_ACCESS_TOKEN,
     productId: POLAR_PRODUCT_ID,
     customProductId: POLAR_CUSTOM_PRODUCT_ID,
+    subscriptionProductId: POLAR_SUBSCRIPTION_PRODUCT,
     products: Object.fromEntries(
       CREDIT_PACKS.map((pack) => [pack, process.env[`POLAR_PRODUCT_${pack}`]])
         .filter(([, id]) => Boolean(id))
@@ -44,10 +48,18 @@ try {
 }
 
 const store = await createFirestoreStore()
+
+// Techo antiabuso por minuto de las operaciones cubiertas por el plan: en
+// memoria del proceso (no cuesta lecturas) y se limpia solo.
+const subscriptionLimiter = createSubscriptionLimiter()
+setInterval(() => subscriptionLimiter.prune(), 60_000).unref()
+
 const handler = createProxyHandler({
   store,
   verifyIdToken: verifyFirebaseIdToken,
   checkout,
+  setClaim: setSubscriptionClaim,
+  subscriptionLimiter,
   allowedOrigins: (process.env.ALLOWED_ORIGINS ?? '')
     .split(',')
     .map((origin) => origin.trim())

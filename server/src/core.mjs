@@ -9,9 +9,16 @@
 //   1. ACL      ¿puede este uid escribir esta nota?
 //   2. Pagador  dueño del documento (D7), no el remitente
 //   3. Idempotencia  ¿opId ya aplicado? → responder ok sin cobrar
-//   4. Cuota    humanOps + costo ≤ cuota gratuita → aplicar y no debitar
-//   5. Saldo    balanceUsd ≥ costo → aplicar, debitar y escribir el libro
-//   6. Ninguno  rechazar con un estado explícito, sin escribir nada
+//   4. Suscripción  plan activo del pagador → aplicar sin cuota ni débito (D15)
+//   5. Cuota    humanOps + costo ≤ cuota gratuita → aplicar y no debitar
+//   6. Saldo    balanceUsd ≥ costo → aplicar, debitar y escribir el libro
+//   7. Ninguno  rechazar con un estado explícito, sin escribir nada
+import {
+  describeSubscription,
+  subscriptionActiveAt,
+  subscribedFromClaim,
+} from './subscription.mjs'
+
 
 /**
  * Cuota gratuita diaria de escritura humana (D6). El proxy solo ve escritura
@@ -86,6 +93,9 @@ export const docPath = {
   topup: (uid, id) => `credits/${uid}/topups/${id}`,
   proxyOp: (uid, opId) => `proxyOps/${uid}_${opId}`,
   payment: (provider, eventId) => `payments/${provider}_${eventId}`,
+  /** Entitlement de la suscripción individual (D15). */
+  profile: (uid) => `profiles/${uid}`,
+  subscriptionEvent: (provider, eventId) => `subscriptionEvents/${provider}_${eventId}`,
 }
 
 // ---------- tiempo y dinero ----------
@@ -169,8 +179,10 @@ export function accountState({
   balanceUsd = 0,
   totalToppedUpUsd = 0,
   admin = false,
+  subscribed = false,
 } = {}) {
   if (admin) return 'admin'
+  if (subscribed) return 'subscribed'
   if (humanOps <= quota) return 'free'
   if (balanceUsd <= 0) return totalToppedUpUsd > 0 ? 'pay-exhausted' : 'free-exhausted'
   if (balanceUsd < LOW_BALANCE_USD) return 'low'
@@ -321,6 +333,29 @@ async function isAdminUid(tx, uid) {
   return (await tx.get(docPath.admin(uid))) != null
 }
 
+/**
+ * ¿La suscripción del pagador cubre estas operaciones humanas? (D15)
+ *
+ * Camino rápido: el remitente es el pagador (escribe en su propia nota) y el
+ * claim del token ya verificado dice hasta cuándo llega el período — cero
+ * lecturas extra, que es justo lo que el hot path no puede pagar. Invitado
+ * escribiendo en nota ajena: paga el dueño (D7), así que se lee su entitlement
+ * una vez; eso pasa en colaboración, no en el camino propio.
+ *
+ * El techo antiabuso no rechaza: por encima del límite la operación deja de
+ * estar cubierta y se cobra con la cuota y el saldo como cualquier otra.
+ */
+async function subscriptionCovers(tx, { senderUid, payerUid, claims, now, limiter }) {
+  if (!payerUid) return false
+  const covered =
+    senderUid === payerUid
+      ? subscribedFromClaim(claims, now)
+      : subscriptionActiveAt((await tx.get(docPath.profile(payerUid)))?.subscription, now)
+  if (!covered) return false
+  if (limiter && !limiter.allow(payerUid)) return false
+  return true
+}
+
 // ---------- la operación ----------
 
 /**
@@ -336,6 +371,10 @@ export async function executeNoteOperation(store, input) {
     payload = {},
     now = new Date(),
     quota = FREE_HUMAN_OPS,
+    /** Claims del ID token ya verificado (trae el entitlement de la suscripción). */
+    claims = null,
+    /** Techo antiabuso de las operaciones cubiertas por el plan (D15). */
+    subscriptionLimiter = null,
   } = input ?? {}
 
   if (!senderUid) return failure(401, 'unauthenticated')
@@ -377,6 +416,10 @@ export async function executeNoteOperation(store, input) {
       const allowanceDay = await tx.get(docPath.allowanceDay(payerUid, day))
       const credits = (await tx.get(docPath.credits(payerUid))) ?? {}
       const admin = await isAdminUid(tx, senderUid)
+      // Un reintento del mismo opId no gasta cupo del techo antiabuso.
+      const subscribed =
+        !admin &&
+        (await subscriptionCovers(tx, { senderUid, payerUid, claims, now, limiter: null }))
       const humanOps = humanOpsOf(allowanceDay)
       return {
         ok: true,
@@ -385,12 +428,14 @@ export async function executeNoteOperation(store, input) {
         idempotent: true,
         chargeUsd: 0,
         balanceUsd: roundUsd(credits.balanceUsd ?? 0),
+        subscribed,
         state: accountState({
           humanOps,
           quota,
           balanceUsd: credits.balanceUsd ?? 0,
           totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
           admin,
+          subscribed,
         }),
         allowance: allowanceOf(day, { humanOps, quota, now }),
       }
@@ -398,6 +443,10 @@ export async function executeNoteOperation(store, input) {
 
     const admin =
       (await isAdminUid(tx, senderUid)) || (await isAdminUid(tx, payerUid))
+    // D15: el plan cubre la escritura humana (sin cuota ni saldo).
+    const subscribed =
+      !admin &&
+      (await subscriptionCovers(tx, { senderUid, payerUid, claims, now, limiter: subscriptionLimiter }))
 
     // Muro de almacenamiento: se rechaza la escritura que cruza, nunca se borra.
     let storageNow = 0
@@ -425,7 +474,7 @@ export async function executeNoteOperation(store, input) {
     const humanOpsBefore = humanOpsOf(allowanceDay)
     const credits = (await tx.get(docPath.credits(payerUid))) ?? {}
     const balanceBefore = Math.max(0, Number(credits.balanceUsd ?? 0))
-    const charge = admin
+    const charge = admin || subscribed
       ? { chargeableWrites: 0, chargeableDeletes: 0, costUsd: 0 }
       : chargeFor({ humanOps: humanOpsBefore, writes, deletes, quota })
 
@@ -487,7 +536,10 @@ export async function executeNoteOperation(store, input) {
       tx.set(docPath.allowance(payerUid), { storageBytes: storageNow + storageDelta }, { merge: true })
     }
 
-    const humanOps = humanOpsBefore + writes + deletes
+    // Con plan, la operación no consume cuota (D15): el día en que vence, la
+    // cuenta arranca con la cuota gratuita entera, no con el muro ya encima.
+    // `writes`/`deletes` sí se siguen sumando: son el uso real para mostrar.
+    const humanOps = subscribed ? humanOpsBefore : humanOpsBefore + writes + deletes
     const writesTotal = Math.max(0, Number(allowanceDay?.writes ?? humanOpsBefore)) + writes
     const deletesTotal = Math.max(0, Number(allowanceDay?.deletes ?? 0)) + deletes
     tx.set(
@@ -543,12 +595,14 @@ export async function executeNoteOperation(store, input) {
       idempotent: false,
       chargeUsd: charge.costUsd,
       balanceUsd,
+      subscribed,
       state: accountState({
         humanOps,
         quota,
         balanceUsd,
         totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
         admin,
+        subscribed,
       }),
       allowance: allowanceOf(day, {
         humanOps,
@@ -642,14 +696,17 @@ export async function deleteNoteOperation(store, input) {
 /** Lo que se muestra en la UI: cuota del día, saldo y estado, sin escribir nada. */
 export async function describeAccount(store, uid, { now = new Date(), quota = FREE_HUMAN_OPS } = {}) {
   const day = dayKey(now)
-  const [dayDoc, credits, allowance, adminDoc] = await Promise.all([
+  const [dayDoc, credits, allowance, adminDoc, profile] = await Promise.all([
     store.readDoc(docPath.allowanceDay(uid, day)),
     store.readDoc(docPath.credits(uid)),
     store.readDoc(docPath.allowance(uid)),
     store.readDoc(docPath.admin(uid)),
+    store.readDoc(docPath.profile(uid)),
   ])
   const humanOps = humanOpsOf(dayDoc)
   const balanceUsd = roundUsd(credits?.balanceUsd ?? 0)
+  const admin = adminDoc != null
+  const subscribed = subscriptionActiveAt(profile?.subscription, now)
   return {
     day,
     humanOps,
@@ -663,13 +720,17 @@ export async function describeAccount(store, uid, { now = new Date(), quota = FR
     storageBytes: Math.max(0, Number(allowance?.storageBytes ?? 0)),
     storageLimit: STORAGE_LIMIT_BYTES,
     balanceUsd,
-    admin: adminDoc != null,
+    admin,
+    /** D15: uso humano por suscripción; lo que se muestra cierra por sí solo. */
+    subscribed,
+    subscription: describeSubscription(profile?.subscription, now),
     state: accountState({
       humanOps,
       quota,
       balanceUsd,
       totalToppedUpUsd: credits?.totalToppedUpUsd ?? 0,
-      admin: adminDoc != null,
+      admin,
+      subscribed,
     }),
   }
 }

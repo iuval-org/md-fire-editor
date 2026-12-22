@@ -4,6 +4,8 @@ import {
   agentOpsAllowed,
   agentOpsUsed,
   dailyCharge,
+  dailyChargeBreakdown,
+  dailyCostBreakdown,
   freeTierStatus,
   humanOpsAllowed,
   humanOpsUsed,
@@ -151,5 +153,34 @@ describe('the agent quota', () => {
     const status = freeTierStatus(humanOnly)
     expect(status.agent.used).toBe(0)
     expect(status.agent.over).toBe(false)
+  })
+})
+
+describe('plan activo (D15)', () => {
+  const heavy = {
+    writes: FREE_TIER.humanOpsPerDay * 2,
+    deletes: 1_000,
+    reads: 0,
+    storageBytes: FREE_TIER.storageBytes / 2,
+    bytesRead: 0,
+    humanOps: FREE_TIER.humanOpsPerDay * 2,
+    agentOps: 0,
+  }
+
+  it('apaga el medidor humano y deja los otros dos como estaban', () => {
+    const status = freeTierStatus(heavy, false, true)
+    expect(status.human.unlimited).toBe(true)
+    expect(status.human.over).toBe(false)
+    // Los agentes siguen en prepago y el storage sigue siendo antabuso.
+    expect(status.agent.unlimited).toBeUndefined()
+    expect(status.storage.unlimited).toBeUndefined()
+    expect(status.storage.percent).toBeCloseTo(0.5)
+  })
+
+  it('no muestra un cargo que el proxy no debitó', () => {
+    expect(dailyCharge(heavy, false)).toBeGreaterThan(0)
+    expect(dailyCharge(heavy, false, true)).toBe(0)
+    expect(dailyChargeBreakdown(heavy, false, true).total).toBe(0)
+    expect(dailyCostBreakdown(heavy, false, true).writes).toBe(0)
   })
 })
