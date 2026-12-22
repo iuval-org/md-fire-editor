@@ -101,11 +101,16 @@ afterEach(async () => {
   expect(address).not.toBeNull()
 })
 
+// `post` y `del` hablan como la app web; `unmarked` es un cliente a mano o el
+// escritorio, que no mandan la marca.
+const WEB = { 'X-FireMD-Client': 'web' }
+
 const post = (path: string, body: unknown, token = 'good', headers: Record<string, string> = {}) =>
   fetch(`${base}${path}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      ...WEB,
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...headers,
     },
@@ -115,7 +120,20 @@ const post = (path: string, body: unknown, token = 'good', headers: Record<strin
 const del = (path: string, token = 'good') =>
   fetch(`${base}${path}`, {
     method: 'DELETE',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers: { ...WEB, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  })
+
+const unmarked = (
+  method: 'POST' | 'DELETE',
+  path: string,
+  body?: unknown,
+  token = 'good',
+  headers: Record<string, string> = {}
+) =>
+  fetch(`${base}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...headers },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
 
 describe('proxy HTTP', () => {
@@ -188,7 +206,7 @@ describe('proxy HTTP', () => {
   it('el body con expectedVersion viejo responde 409 sin escribir', async () => {
     // El escritorio manda la versión que leyó: si el remoto ya cambió, no pisa.
     await start({ 'notes/n1': noteDoc({ version: 4 }) })
-    const response = await post('/v1/notes/n1/body', {
+    const response = await unmarked('POST', '/v1/notes/n1/body', {
       opId: 'op_bodyconflict',
       body: { markdown: 'editado', version: 5, expectedVersion: 2 },
     })
@@ -606,11 +624,56 @@ describe('suscripción individual por HTTP (D15)', () => {
 
     const deleteBlocked = await fetch(`${base}/v1/notes/n1`, {
       method: 'DELETE',
-      headers: { Authorization: 'Bearer agent-claim' },
+      // Ni siquiera la marca web le gana al claim verificado.
+      headers: { ...WEB, Authorization: 'Bearer agent-claim' },
     })
     expect(deleteBlocked.status).toBe(402)
     expect(await deleteBlocked.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
     expect(store.docs.has('notes/n1')).toBe(true)
+  })
+
+  it('sin marca web cuenta como agente aunque el token sea de una persona con plan', async () => {
+    await start({ 'credits/owner': { balanceUsd: 0 } })
+    const write = await unmarked('POST', '/v1/notes/n1/blocks', { opId: 'op_unmarked_01', block }, 'sub')
+    expect(write.status).toBe(200)
+    expect(await write.json()).toMatchObject({
+      subscribed: false,
+      state: 'free',
+      allowance: { humanOps: 0, agentOps: 1 },
+    })
+
+    // Un valor desconocido no es la marca, y declararse agente le gana a la marca.
+    const other = await unmarked(
+      'POST', '/v1/notes/n1/blocks', { opId: 'op_unmarked_02', block }, 'sub', { 'X-FireMD-Client': 'cli' }
+    )
+    expect(await other.json()).toMatchObject({ allowance: { humanOps: 0, agentOps: 2 } })
+    const both = await post('/v1/notes/n1/blocks', { opId: 'op_unmarked_03', actor: 'agent', block }, 'sub')
+    expect(await both.json()).toMatchObject({ allowance: { humanOps: 0, agentOps: 3 } })
+
+    const removed = await unmarked('DELETE', '/v1/notes/n1', undefined, 'sub')
+    expect(await removed.json()).toMatchObject({ deleted: true, allowance: { humanOps: 0, agentOps: 4 } })
+  })
+
+  it('sin marca web el tope es el de agente (700), no el humano ni el plan', async () => {
+    await start({
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: 700 },
+      'credits/owner': { balanceUsd: 0 },
+    })
+    const write = await unmarked('POST', '/v1/notes/n1/blocks', { opId: 'op_unmarked_04', block }, 'sub')
+    expect(write.status).toBe(402)
+    expect(await write.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+    expect((await unmarked('DELETE', '/v1/notes/n1', undefined, 'sub')).status).toBe(402)
+    expect(store.docs.has('notes/n1')).toBe(true)
+
+    // La app web de la misma cuenta sigue escribiendo: los pools no se tocan.
+    const web = await post('/v1/notes/n1/blocks', { opId: 'op_unmarked_05', block }, 'sub')
+    expect(await web.json()).toMatchObject({ ok: true, subscribed: true })
+  })
+
+  it('el preflight de CORS admite la marca web', async () => {
+    await start()
+    const response = await fetch(`${base}/v1/notes/n1`, { method: 'OPTIONS' })
+    expect(response.headers.get('access-control-allow-headers')).toContain('X-FireMD-Client')
   })
 
   it('expone mode: free para cuentas gratis y mode: live para pagas y admin (D1)', async () => {

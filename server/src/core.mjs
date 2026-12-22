@@ -25,12 +25,12 @@ import {
 } from './subscription.mjs'
 
 /**
- * Cuota gratuita diaria de escritura humana (D6). El proxy solo ve escritura
- * humana: los agentes CLI/MCP hablan con Firestore por su cuenta y se frenan en
- * `FREE_AGENT_OPS`, que no toca esta cuota.
+ * Cuota gratuita diaria de escritura humana (D6): la app web. La automatización
+ * (CLI/MCP, escritorio y clientes sin marca) se frena en `FREE_AGENT_OPS`, que
+ * no toca esta cuota.
  */
 export const FREE_HUMAN_OPS = 6000
-/** Tope diario de operaciones de agente (CLI/MCP). Espejo de `FREE_TIER.agentOpsPerDay`. */
+/** Tope diario de operaciones de automatización. Espejo de `FREE_TIER.agentOpsPerDay`. */
 export const FREE_AGENT_OPS = 700
 /** Vence a las 00:00 UTC. */
 export const QUOTA_PERIOD = 'UTC-day'
@@ -506,13 +506,13 @@ async function subscriptionCovers(tx, { senderUid, payerUid, claims, now, limite
 /**
  * Identidad de agente verificada por el servidor. Los claims del ID token
  * (`claims.agent === true` o proveedor `anonymous`) mandan sobre cualquier
- * header o campo del payload: un agente no puede hacerse pasar por humano
- * omitiendo `X-FireMD-Actor`. El header/payload solo puede restringir más
- * (clasificar como `'agent'`), nunca relajar.
+ * header o campo del payload. Fuera de eso, solo `actor: 'human'` (la marca de
+ * la app web) es humano: `'agent'` y `'undeclared'` (cliente sin marca, incluido
+ * el push de escritorio, D16) van al pool de agente y no usan el plan.
  */
 export function isAgentIdentity({ actor = 'human', claims = null } = {}) {
   return (
-    actor === 'agent' ||
+    actor !== 'human' ||
     claims?.agent === true ||
     claims?.firebase?.sign_in_provider === 'anonymous'
   )
@@ -528,7 +528,7 @@ export async function executeNoteOperation(store, input) {
     now = new Date(),
     quota = FREE_HUMAN_OPS,
     agentQuota = FREE_AGENT_OPS,
-    /** `'agent'` para escrituras CLI/MCP; cuenta en `agentOps` y no usa el plan humano. */
+    /** `'human'` (app web), `'agent'` (CLI/MCP) o `'undeclared'`; ver `isAgentIdentity`. */
     actor = 'human',
     /** Claims del ID token ya verificado (trae el entitlement de la suscripción). */
     claims = null,
@@ -622,7 +622,9 @@ export async function executeNoteOperation(store, input) {
     if (kind === 'body') {
       const currentVersion = Number(note.version ?? 0)
       if (payload.expectedVersion !== undefined && currentVersion !== payload.expectedVersion) {
-        if (isAgent) {
+        // El nombre del error es contrato con cada cliente, no clasificación: el
+        // CLI/MCP se declara agente; el escritorio no, y lee `version`.
+        if (actor === 'agent') {
           return failure(409, 'precondition-failed', { currentVersion })
         }
         return failure(409, 'version-conflict', { version: currentVersion })

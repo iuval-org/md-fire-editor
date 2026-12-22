@@ -105,6 +105,9 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
     ...init,
     headers: {
       Authorization: `Bearer ${token}`,
+      // Sin esta marca el proxy cobra la escritura como automatización: pool de
+      // agente y sin el plan (docs/proxy.md §2).
+      'X-FireMD-Client': 'web',
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
     },
   })

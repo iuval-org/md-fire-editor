@@ -78,6 +78,8 @@ describe('borrar una nota con el proxy configurado', () => {
     expect(url).toBe('https://proxy.test/v1/notes/n1')
     expect(init.method).toBe('DELETE')
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer token')
+    // La marca que lo cuenta como escritura humana y no de agente.
+    expect((init.headers as Record<string, string>)['X-FireMD-Client']).toBe('web')
   })
 
   it('no toca Firestore: el proxy es el único escritor', async () => {

@@ -69,8 +69,23 @@ Rechazos de la operación (no escriben nada; el muro de cuota es `402`):
 
 Con el plan activo (D15) la escritura humana no se rechaza por cuota ni por saldo: el recibo
 llega con `subscribed: true` y `state: "subscribed"`, y `allowance.humanOps` no se mueve. El
-sync de escritorio (D4/D16) **no** usa el plan: su push paga cuota/saldo del dueño como
-cualquier `body`, y le aplica el mismo muro de storage que al resto.
+sync de escritorio (D4/D16) **no** usa el plan: su push cuenta en el pool de automatización
+(`agentOps`, 700/día) y después paga saldo del dueño, con el mismo muro de storage que al resto.
+
+**Humano o automatización.** Se decide por operación y se niega por defecto:
+
+| Pedido | Pool | Plan D15 |
+|---|---|---|
+| token con claim `agent: true` o proveedor `anonymous` | `agentOps` | no |
+| `X-FireMD-Actor: agent` o `actor: "agent"` (CLI/MCP) | `agentOps` | no |
+| `X-FireMD-Client: web` (la app web) | `humanOps` | sí |
+| sin marca (scripts propios, escritorio) | `agentOps` | no |
+
+La primera fila que coincide manda. `X-FireMD-Client` clasifica, no autentica: un cliente que
+la falsifica con el token de una persona pasa por web. Eso solo lo cierra App Check (§9).
+
+**Orden de despliegue**: primero Hosting, después el proxy. Una pestaña con el bundle anterior
+no manda la marca y consume el pool de agente hasta que se recarga.
 
 **Storage sobre 100 MB.** El muro es de la cuenta **sin saldo**: con `balanceUsd > 0` (no
 vencido) la escritura que cruza pasa y el stock sigue subiendo, porque el storage es un
@@ -457,6 +472,8 @@ Controles activos en el proxy (ticket #20):
 4. **Verificación opcional en el proxy**: si se requiere proteger el proxy además de
    Firestore, validar `X-Firebase-AppCheck` con `getAppCheck().verifyToken(token)` para
    tráfico web, manteniendo autenticación/rate-limit propios para CLI/Desktop.
+   Es también lo que vuelve infalsificable la marca `X-FireMD-Client: web` (§2): sin token
+   válido, el pedido pasa a contar como automatización.
 5. **Confirmar en consola y activar *enforced***: comprobar que el tráfico web sin token en
    modo *monitor* sea ~0% y pasar Firestore (y luego Identity Toolkit si CLI/Desktop ya no
    lo usan directo) a *enforced*.

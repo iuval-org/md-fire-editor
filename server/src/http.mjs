@@ -15,7 +15,7 @@ const MAX_BODY_BYTES = 1024 * 1024
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Op-Id, X-FireMD-Actor',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Op-Id, X-FireMD-Actor, X-FireMD-Client',
   'Access-Control-Max-Age': '600',
 }
 
@@ -43,6 +43,21 @@ export function safeReturnUrl(value, allowedOrigins = []) {
   const local = url.protocol === 'http:' && /^(localhost|127\.0\.0\.1)$/.test(url.hostname)
   const known = APP_ORIGINS.includes(url.origin) || allowedOrigins.includes(url.origin)
   return local || known ? url.href : undefined
+}
+
+/**
+ * Quién dice ser el cliente. Se niega por defecto: solo cuenta como humano el
+ * pedido que trae la marca de la app web (`X-FireMD-Client: web`). Sin marca es
+ * `'undeclared'`, que el core cobra como automatización (pool `agentOps`, sin
+ * plan D15), igual que un agente declarado. Un claim de agente en el token le
+ * gana a la marca (`isAgentIdentity`).
+ *
+ * La marca clasifica, no autentica: un cliente que la falsifica pasa por web.
+ * Cerrar eso requiere App Check (docs/proxy.md §9).
+ */
+function declaredActor(req, payload = null) {
+  if (payload?.actor === 'agent' || req.headers['x-firemd-actor'] === 'agent') return 'agent'
+  return req.headers['x-firemd-client'] === 'web' ? 'human' : 'undeclared'
 }
 
 class HttpError extends Error {
@@ -219,8 +234,7 @@ export function createProxyHandler({
         const opId = payload.opId ?? req.headers['x-op-id']
         const opPayload =
           kind === 'block' ? payload.block : kind === 'body' ? payload.body : payload.compact
-        const actor =
-          payload.actor === 'agent' || req.headers['x-firemd-actor'] === 'agent' ? 'agent' : 'human'
+        const actor = declaredActor(req, payload)
         const result = await executeNoteOperation(store, {
           senderUid: identity.uid,
           noteId,
@@ -337,7 +351,7 @@ export function createProxyHandler({
         if (req.method !== 'DELETE') throw new HttpError(405, 'method-not-allowed')
         if (!enforceRateLimit(res, 'notes', identity, req, cors)) return
         const noteId = decodeURIComponent(deleteRoute[1])
-        const actor = req.headers['x-firemd-actor'] === 'agent' ? 'agent' : 'human'
+        const actor = declaredActor(req)
         const result = await deleteNoteOperation(store, {
           senderUid: identity.uid,
           noteId,
