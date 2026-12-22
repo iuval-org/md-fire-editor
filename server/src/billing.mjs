@@ -281,6 +281,14 @@ export async function applySubscriptionEvent(
           name: 'subscription_payment_failed',
           provider,
         }
+      } else if (nextStatus === 'expired' && (previousStatus === 'active' || previousStatus === 'grace')) {
+        // Vencer sin haber pasado por `cancelled` también es una baja: la base del
+        // churn cuenta a esta cuenta como suscriptora, así que la baja tiene que sumar.
+        metricEvent = {
+          name: 'subscription_cancelled',
+          provider,
+          cancelAtPeriodEnd: false,
+        }
       }
       const isPaid = nextStatus === 'active' || nextStatus === 'grace' || nextStatus === 'cancelled'
       // Sin plan manda el prepago: quien tiene saldo sigue siendo cuenta paga.

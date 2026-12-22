@@ -868,4 +868,13 @@ describe('suscripción y prepago en la misma cuenta', () => {
     const week = await getMetricsSummary(store, { days: 7, now: NOW })
     expect(week.churn).toMatchObject({ subscribers: 1, cancelled: 0, monthlyChurnRate: 0 })
   })
+
+  it('vencer desde activo o en gracia cuenta como baja, igual que cancelar', async () => {
+    const store = createMemoryStore()
+    await sub(store, 'u_lapse', 'active', '2026-12-01T12:00:00.000Z')
+    await sub(store, 'u_lapse', 'grace', '2026-12-20T12:00:00.000Z')
+    await sub(store, 'u_lapse', 'expired', NOW.toISOString())
+    const summary = await getMetricsSummary(store, { days: 30, now: NOW })
+    expect(summary.churn).toMatchObject({ subscribers: 1, cancelled: 1, monthlyChurnRate: 1 })
+  })
 })
