@@ -25,13 +25,14 @@ export const FREE_AGENT_OPS = 700
 export const QUOTA_PERIOD = 'UTC-day'
 /** 100 MB: es un stock, no un flujo. */
 export const STORAGE_LIMIT_BYTES = 100 * 1024 * 1024
-export const MIN_TOP_UP_USD = 1
+/** Piso de compra: con el fee del MoR un pack de $1 deja 45 % neto. */
+export const MIN_TOP_UP_USD = 5
 /** Techo de una recarga suelta: corta el dedazo, no el uso real. */
 export const MAX_TOP_UP_USD = 100
 /** Saldo bajo: la UI avisa y la cuenta queda en estado `low`. */
 export const LOW_BALANCE_USD = 1
 /** Presets de la app; el usuario puede escribir cualquier monto en el rango. */
-export const CREDIT_PACKS = [1, 5, 20]
+export const CREDIT_PACKS = [5, 20]
 export const CREDIT_EXPIRY_MONTHS = 24
 
 /** Precio publicado (docs/prepaid-usage-model.md §2.1), en USD por unidad. */

@@ -32,7 +32,7 @@ CLI's credentials.
 - Free daily quota, renewed at 00:00 UTC: 100 MB of storage, 6,000 writing actions and
   700 agent operations per day. The two counters are separate: an agent never eats the
   writing quota.
-- Prepaid balance, bought in packs of USD 1, 5 and 20, up to USD 100 per purchase. Unused
+- Prepaid balance, bought in packs of USD 5 and 20, up to USD 100 per purchase. Unused
   credit expires 24 months after purchase and has no cash value.
 - Charged per unit only for usage above the free quota: writes $0.50, reads $0.30 and
   deletes $0.10 per 100,000 operations, storage $0.60 per GB-month, transfer $0.20 per GB,

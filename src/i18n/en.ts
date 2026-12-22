@@ -781,7 +781,7 @@ export const en = {
       '**What it costs**\n\n' +
       'The free tier is 100 MB of storage, 6,000 writing actions and 700 agent ' +
       'operations a day, no card required. Past that you pay from a prepaid balance bought in packs of ' +
-      '1, 5 or 20 dollars, at published per-unit prices. No subscription.\n\n' +
+      '5 or 20 dollars, at published per-unit prices. No subscription.\n\n' +
       '**Where to read more**\n\n' +
       '- Plans and the per-unit tariff: `/pricing`\n' +
       '- The agent guide, CLI and MCP server: `/agent.md`\n' +

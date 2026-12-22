@@ -150,7 +150,8 @@ escala por volumen o automatización.
 
 ### B. Saldo prepago (packs que no vencen)
 
-- Packs de **$5, $15 o $50**, sin recarga automática: la app avisa cuando el saldo baja de $1.
+- Packs de **$5 o $20**, sin recarga automática: la app avisa cuando el saldo baja de $1.
+  El piso de compra es **$5** y se puede cargar cualquier monto entre $5 y $100.
 - Tarifas en la página de uso:
   - **Operaciones de agente: $0,50 / 100k** ($5 / 1M). Margen bruto 82 % (si son
     escrituras) a 94 % (si son lecturas).
@@ -158,6 +159,20 @@ escala por volumen o automatización.
     backup: $0,33/GiB-mes → margen 34 %.
   - Historial extendido / snapshots / exportación automática: micro-cargo o
     desbloqueado con saldo cargado.
+
+#### Margen neto por pack
+
+Polar cobra **5 % + $0,50 por transacción**. Neto por pack, antes del costo de servir:
+
+| Pack | Fee del MoR | Neto | Margen |
+|---|---|---|---|
+| $1 (retirado) | $0,55 | $0,45 | 45 % |
+| **$5** | $0,75 | **$4,25** | **85 %** |
+| **$20** | $1,50 | **$18,50** | **92,5 %** |
+
+Un pack de $1 deja menos de la mitad y entrena el hábito de recargar de a $1: es costo de
+adquisición disfrazado de producto. Se retiró (ticket #6); $5 es el punto donde el fee fijo
+deja de comerse el margen y $20 el que lo sostiene.
 
 ### C. Planes flat: decisión pendiente
 
@@ -171,9 +186,9 @@ loop viral y no debería pagarse. Queda pendiente retirarlo (reglas `sharingUnlo
 ### D. Proveedor de pagos
 
 Stripe no opera desde Uruguay. Opciones: Merchant of Record (Paddle / Lemon Squeezy /
-Polar, ~5 % + $0,50, resuelve IVA) o MercadoPago / dLocal local. El mínimo de $2 es
-caro: en $2 el fee se lleva 18 % (Stripe) a 30 % (MoR). Empujar packs de $5/$10 y
-aceptar $2 como mínimo configurable.
+Polar, ~5 % + $0,50, resuelve IVA) o MercadoPago / dLocal local. El fee fijo hace caro
+cualquier pack chico: en $2 se lleva 30 % (MoR), en $5 baja a 15 % y en $20 a 7,5 %. Por
+eso el piso quedó en **$5** y los packs son **$5 / $20** (§B).
 
 ---
 
@@ -279,7 +294,7 @@ escondida en el transporte.
 | Rate limit y presupuesto del agente | `agent/rate-limit.mjs` + `agent/firestore-rest.mjs` + `agent/mcp.mjs` | Ventana fija por minuto (`FIREMD_AGENT_RATE_LIMIT`, default 60) y techo de requests por corrida (`FIREMD_REQUEST_BUDGET`, default 2000); el MCP resetea el presupuesto por tool call. |
 | Metering de agentes | `agent/firestore-rest.mjs` + `agent/cli.mjs` + `agent/mcp.mjs` | El store REST cuenta reads/writes/deletes por request; `flushUsage()` los vuelca con incrementos al bucket `usage/{uid}/days/{YYYY-MM-DD}`. La CLI vuelca al terminar cada comando y el MCP cada 30 s y al recibir SIGINT/SIGTERM. Best-effort: si el volcado falla, se descarta (subcontar antes que duplicar). |
 | Cuota gratuita | `src/lib/quota.ts` + `src/components/UsageDialog.tsx` | `FREE_TIER` con 100 MB, 6.000 operaciones de escritura humana y 700 de agente por día; `quotaLine()` calcula uso, tope y aviso (80% suave, 100% duro); `dailyCharge()` cobra solo lo que pasa la cuota humana; el diálogo muestra barras de storage, escritura humana y agentes. Las cuentas admin no tienen tope. |
-| Saldo prepago | `src/lib/credits.ts` + `src/components/UsageDialog.tsx` | Packs de $5/$15/$50 con vencimiento a 24 meses; `requestTopUp()` crea una solicitud pendiente en `credits/{uid}/topups`; `isLowBalance()` dispara el aviso bajo $1. El saldo sigue siendo del servidor. |
+| Saldo prepago | `src/lib/credits.ts` + `src/components/UsageDialog.tsx` | Packs de $5 y $20 (monto libre de $5 a $100) con vencimiento a 24 meses; `requestTopUp()` crea una solicitud pendiente en `credits/{uid}/topups`; `isLowBalance()` dispara el aviso bajo $1. El saldo sigue siendo del servidor. |
 | Créditos (modelo) | `src/lib/usage.ts:182-208` + `firestore.rules:570-631` | `credits/{uid}` con `balanceUsd`, `totalToppedUpUsd` y `expiresAt`; el dueño solo lee (el saldo lo escribe el servidor); ledger inmutable; solicitudes de recarga en `topups`. |
 | Admin | `src/lib/admin.ts` + `isAdmin()` en `firestore.rules` | `admins/{uid}` marca la cuenta (lo escribe `scripts/set-admin.mjs` con el Admin SDK); los admins no pagan ni tienen tope. |
 | Gating flat | retirado | `sharingUnlocked` y `UpgradeDialog` se eliminaron: compartir y agentes son parte del free tier. El cobro es por uso (cuota + créditos). |
