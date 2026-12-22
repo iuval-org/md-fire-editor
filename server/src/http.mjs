@@ -6,8 +6,10 @@ import {
   MIN_TOP_UP_USD,
   deleteNoteOperation,
   describeAccount,
+  docPath,
   executeNoteOperation,
 } from './core.mjs'
+import { getMetricsSummary, recordClientMetricEvent } from './metrics.mjs'
 
 const MAX_BODY_BYTES = 1024 * 1024
 
@@ -179,6 +181,29 @@ export function createProxyHandler({
         return
       }
 
+      if (path === '/v1/admin/metrics') {
+        if (req.method !== 'GET') throw new HttpError(405, 'method-not-allowed')
+        const isAdmin = (await store.readDoc(docPath.admin(identity.uid))) != null
+        if (!isAdmin) throw new HttpError(403, 'forbidden')
+        const days = Number(url.searchParams.get('days') ?? 30)
+        const summary = await getMetricsSummary(store, { days, now: now() })
+        json(res, 200, summary, cors)
+        return
+      }
+
+      if (path === '/v1/metrics/event') {
+        if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        const payload = parseJson(await readBody(req))
+        const result = await recordClientMetricEvent(store, {
+          uid: identity.uid,
+          name: payload.name,
+          payload: payload.props ?? payload,
+          now: now(),
+        })
+        sendOperation(res, result, cors)
+        return
+      }
+
       const noteRoute = /^\/v1\/notes\/([^/]+)\/(blocks|body|compact)$/.exec(path)
       if (noteRoute) {
         if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
@@ -201,6 +226,7 @@ export function createProxyHandler({
           // no gasta una lectura por operación para saber si el plan está activo.
           claims: identity.claims ?? null,
           subscriptionLimiter,
+          source: req.headers['x-firemd-source'] ?? payload.source ?? 'web',
         })
         sendOperation(res, result, cors)
         return

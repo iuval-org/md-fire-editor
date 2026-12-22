@@ -14,6 +14,18 @@ export function createMemoryStore(seed = {}) {
     async readDoc(path) {
       return docs.has(path) ? structuredClone(docs.get(path)) : null
     },
+    /** Lista los documentos directos de una colección (sin subcolecciones). */
+    async listCollection(path) {
+      const prefix = `${path}/`
+      const out = []
+      for (const [key, data] of docs.entries()) {
+        if (!key.startsWith(prefix)) continue
+        const rest = key.slice(prefix.length)
+        if (!rest || rest.includes('/')) continue
+        out.push({ id: rest, data: structuredClone(data) })
+      }
+      return out
+    },
     /**
      * Vacía una subcolección entera (el log de un borrado). No transaccional a
      * propósito: el número de documentos no está acotado y la transacción tiene

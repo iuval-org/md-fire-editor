@@ -13,6 +13,7 @@ import {
   subscriptionClaim,
   subscriptionState,
 } from './subscription.mjs'
+import { applyMetricsUpdateTx } from './metrics.mjs'
 
 /** El saldo vence a los 24 meses (D3), contados desde la acreditación. */
 export function expiryFrom(now = new Date()) {
@@ -43,6 +44,18 @@ export async function creditTopUp(
     }
     const credits = (await tx.get(docPath.credits(uid))) ?? {}
     const balanceUsd = roundUsd((credits.balanceUsd ?? 0) + amount)
+    await applyMetricsUpdateTx(tx, {
+      uid,
+      state: 'paid',
+      paid: true,
+      revenue: { topupUsd: amount },
+      event: {
+        name: 'topup_paid',
+        provider,
+        amountUsd: amount,
+      },
+      now,
+    })
     tx.set(
       docPath.credits(uid),
       {
@@ -108,7 +121,41 @@ export async function applySubscriptionEvent(
       return { ok: true, idempotent: true, subscription: profile?.subscription ?? null }
     }
     const profile = (await tx.get(profilePath)) ?? {}
+    const previousStatus = profile.subscription?.status ?? null
     const next = nextSubscription(profile.subscription ?? null, event, now)
+    if (!next.stale) {
+      const nextStatus = next.subscription.status
+      let metricEvent = null
+      let subscriptionUsd = 0
+      if (nextStatus === 'active' && previousStatus !== 'active') {
+        metricEvent = {
+          name: 'subscription_started',
+          provider,
+          priceUsd: SUBSCRIPTION_PRICE_USD,
+        }
+        subscriptionUsd = SUBSCRIPTION_PRICE_USD
+      } else if (nextStatus === 'cancelled' && previousStatus !== 'cancelled') {
+        metricEvent = {
+          name: 'subscription_cancelled',
+          provider,
+          cancelAtPeriodEnd: next.subscription.cancelAtPeriodEnd,
+        }
+      } else if (nextStatus === 'grace' && previousStatus !== 'grace') {
+        metricEvent = {
+          name: 'subscription_payment_failed',
+          provider,
+        }
+      }
+      const isPaid = nextStatus === 'active' || nextStatus === 'grace' || nextStatus === 'cancelled'
+      await applyMetricsUpdateTx(tx, {
+        uid,
+        state: isPaid ? 'subscribed' : 'free',
+        paid: isPaid,
+        revenue: subscriptionUsd > 0 ? { subscriptionUsd } : null,
+        event: metricEvent,
+        now,
+      })
+    }
     tx.set(profilePath, { subscription: next.subscription, updatedAt: now }, { merge: true })
     tx.set(markerPath, {
       uid,
