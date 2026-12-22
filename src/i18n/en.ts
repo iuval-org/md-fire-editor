@@ -109,6 +109,9 @@ export const en = {
       'You reached the {limit} storage limit. “{note}” is the heaviest note ({size}). Export your notes to free space; nothing was deleted.',
     storageOverNoNote:
       'You reached the {limit} storage limit. Export your notes to free space; nothing was deleted.',
+    emailUnverified:
+      'Verify your email to use the free daily changes, or add credit. Your text is saved on this device and syncs right after.',
+    checkVerified: 'I verified it',
     openUsage: 'Usage and top-up',
     topUp: 'Add credit',
     export: 'Export vault',
@@ -312,6 +315,8 @@ export const en = {
       'You reached today\'s free limit. It renews at 00:00 UTC, or you can add $1 of credit. Your text stays saved on this device.',
     balanceExhausted:
       'No balance left. Add credit to keep syncing this note; your text stays saved on this device.',
+    emailUnverified:
+      'Verify your email to use the free daily changes, or add credit. Your text stays saved on this device.',
     storageOver:
       'You reached the 100 MB storage limit. Export your notes to free space; nothing was deleted.',
   },

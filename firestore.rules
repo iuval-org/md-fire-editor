@@ -118,6 +118,9 @@ service cloud.firestore {
     // ---------- shared validation ----------
 
     function validAcl(d) {
+      // Structural ceiling only. The product cap (5 people) needs the previous
+      // document to grandfather old ACLs: see `memberCapHolds`. Creates do not
+      // need it, because they are self-owned or mirror a folder's ACL.
       return d.memberIds is list
         && d.memberIds.size() > 0
         && d.memberIds.size() <= 50
@@ -128,6 +131,20 @@ service cloud.firestore {
         && d.access in ['restricted', 'link-view', 'link-edit']
         && isTimestamp(d.createdAt)
         && isTimestamp(d.updatedAt);
+    }
+
+    // Tope de 5 personas por documento, dueño incluido (dueño + 4 invitados): el
+    // mismo número que los seats del plan Equipo (D14/D18,
+    // docs/prepaid-usage-model.md §2.4), para que una cuenta no hospede 50
+    // personas gratis.
+    //
+    // Documents shared before the cap (up to 50 members) stay writable, but
+    // their list may only shrink: nobody new gets in until it is under the cap,
+    // and a removed member cannot be swapped for another one.
+    function memberCapHolds(current, next) {
+      return next.memberIds.size() <= 5
+        || (next.memberIds.size() <= current.memberIds.size()
+          && current.memberIds.hasAll(next.memberIds));
     }
 
     function selfOwnedAcl(d) {
@@ -192,6 +209,7 @@ service cloud.firestore {
 
       allow update: if resource != null
         && validFolder(request.resource.data, folderId)
+        && memberCapHolds(resource.data, request.resource.data)
         && (
           (isRoleOwner(resource.data)
             && aclUpdateValid(resource.data, request.resource.data))
@@ -304,6 +322,12 @@ service cloud.firestore {
       allow update: if resource != null
         && validNote(request.resource.data)
         && ownershipUnchanged(resource.data, request.resource.data)
+        // An inheriting note copies its folder's list, and the cap was already
+        // applied there: a note may still move into a grandfathered folder.
+        && (memberCapHolds(resource.data, request.resource.data)
+          || (request.resource.data.keys().hasAny(['aclSource'])
+            && request.resource.data.aclSource == 'folder'
+            && mirrorsFolder(request.resource.data.folderId, request.resource.data)))
         && (
           // Owner: sharing, moving between folders, or content. Sharing is part
           // of the free tier; the paid part is usage, not access.

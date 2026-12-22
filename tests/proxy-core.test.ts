@@ -68,6 +68,7 @@ const op = (store: ReturnType<typeof seed>, input: Record<string, unknown> = {})
     kind: 'block',
     opId: 'op_aaaaaaaaaaaa',
     payload: block(),
+    emailVerified: true,
     now,
     ...input,
   })
@@ -198,6 +199,7 @@ describe('operación dentro de la cuota', () => {
       kind: 'body',
       opId: 'op_bodyaaaaaaaa',
       payload: { markdown: 'hola mundo', title: 'T', version: 2 },
+      emailVerified: true,
       now,
     })
 
@@ -217,6 +219,7 @@ describe('precondición de versión del push de escritorio', () => {
       kind: 'body',
       opId,
       payload: { markdown: 'editado', version: 1, ...payload },
+      emailVerified: true,
       now,
     })
 
@@ -290,6 +293,7 @@ describe('idempotencia', () => {
       kind: 'body',
       opId: 'op_bodybbbbbbbb',
       payload: { markdown: 'texto' },
+      emailVerified: true,
       now,
     }
     const first = await executeNoteOperation(store, input)
@@ -437,6 +441,7 @@ describe('validación y muro de storage', () => {
       kind: 'body',
       opId: 'op_bodycccccccc',
       payload: { markdown: 'x'.repeat(10) },
+      emailVerified: true,
       now,
     })
     expect(result).toMatchObject({ ok: false, status: 402, error: 'storage-over', state: 'storage-over' })
@@ -455,6 +460,7 @@ describe('validación y muro de storage', () => {
       kind: 'body',
       opId: 'op_bodystoraggg',
       payload: { markdown: 'x'.repeat(10) },
+      emailVerified: true,
       now,
     })
 
@@ -474,6 +480,7 @@ describe('validación y muro de storage', () => {
       kind: 'body',
       opId: 'op_bodyvencidx',
       payload: { markdown: 'x'.repeat(10) },
+      emailVerified: true,
       now,
     })
 
@@ -489,6 +496,7 @@ describe('validación y muro de storage', () => {
       kind: 'body',
       opId: 'op_bodydddddddd',
       payload: { markdown: 'x'.repeat(10) },
+      emailVerified: true,
       now,
     })
     expect(result.ok).toBe(true)
@@ -504,6 +512,7 @@ describe('validación del body (P0: topes alineados con firestore.rules)', () =>
       kind: 'body',
       opId: 'op_bodyeeeeeeee',
       payload,
+      emailVerified: true,
       now,
     })
 
@@ -578,6 +587,7 @@ describe('TTL de proxyOps (P1 #16)', () => {
       kind: 'body',
       opId: 'op_bodytttttttt',
       payload: { markdown: 'hola' },
+      emailVerified: true,
       now,
     })
 
@@ -600,6 +610,7 @@ describe('TTL de proxyOps (P1 #16)', () => {
         blockIds: ['b1'],
         manifest: { epoch: 1, snapshot: 'AAAA', stateVector: 'BBBB', jid: 1, bytes: 1, clientId: 1 },
       },
+      emailVerified: true,
       now,
     })
 
@@ -728,6 +739,7 @@ describe('compactación por el proxy (E5)', () => {
       kind: 'compact',
       opId: 'op_compactaaaaa',
       payload: { blockIds: ['b1', 'b2'], manifest },
+      emailVerified: true,
       now,
       ...input,
     })
@@ -849,6 +861,7 @@ describe('borrar una nota (P0 #15)', () => {
       kind: 'body',
       opId,
       payload: { markdown },
+      emailVerified: true,
       now,
     })
 
@@ -1001,5 +1014,59 @@ describe('borrar una nota (P0 #15)', () => {
         { ownerId: 'c', bytes: -3 },
       ])
     ).toEqual({ a: 15, b: 4, c: 0 })
+  })
+})
+
+describe('emailVerified para cuota gratuita (#20)', () => {
+  it('una cuenta sin email verificado no reclama cuota gratis y no escribe', async () => {
+    const store = seed()
+    const result = await op(store, { emailVerified: false })
+
+    expect(result).toMatchObject({
+      ok: false,
+      status: 403,
+      error: 'email-not-verified',
+      state: 'email-unverified',
+      allowance: { quota: 0, remaining: 0 },
+    })
+    expect(store.docs.has('notes/n1/updates/op_aaaaaaaaaaaa')).toBe(false)
+    expect(store.docs.has(`allowance/owner/days/${DAY}`)).toBe(false)
+  })
+
+  it('una cuenta sin email verificado puede escribir en un doc ajeno pagado por el dueño (D7)', async () => {
+    const store = seed({
+      'notes/n1': noteDoc({
+        ownerId: 'owner',
+        memberIds: ['owner', 'guest'],
+        roles: { owner: 'owner', guest: 'editor' },
+      }),
+    })
+    const result = await op(store, { senderUid: 'guest', emailVerified: false })
+
+    expect(result.ok).toBe(true)
+    expect(result.state).toBe('free')
+    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ humanOps: 1 })
+  })
+
+  it('una cuenta sin email verificado con saldo pago paga su propia operación', async () => {
+    const store = seed({ 'credits/owner': { balanceUsd: 1 } })
+    const result = await op(store, { emailVerified: false })
+
+    expect(result.ok).toBe(true)
+    expect(result.chargeUsd).toBe(PRICES.write)
+    expect(store.docs.get('credits/owner')).toMatchObject({
+      balanceUsd: roundUsd(1 - PRICES.write),
+    })
+  })
+
+  it('describeAccount informa emailVerified=false y cuota 0', async () => {
+    const store = seed()
+    const account = await describeAccount(store, 'owner', { now, emailVerified: false })
+    expect(account).toMatchObject({
+      emailVerified: false,
+      quota: 0,
+      remaining: 0,
+      state: 'email-unverified',
+    })
   })
 })

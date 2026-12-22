@@ -22,7 +22,12 @@ export async function verifyFirebaseIdToken(token) {
     const decoded = await service.verifyIdToken(token, true)
     // Los claims viajan al proxy: `subscriptionUntil` es el entitlement de la
     // suscripción (D15) y así el hot path no gasta una lectura por operación.
-    return { uid: decoded.uid, email: decoded.email ?? null, claims: decoded }
+    return {
+      uid: decoded.uid,
+      email: decoded.email ?? null,
+      emailVerified: decoded.email_verified === true,
+      claims: decoded,
+    }
   } catch {
     return null
   }

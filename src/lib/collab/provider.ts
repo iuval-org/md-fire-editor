@@ -15,7 +15,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore'
 import { db as defaultDb } from '../../firebase'
-import { newOpId, postBlock, postCompact, proxyEnabled } from '../proxy'
+import { newOpId, postBlock, postCompact, proxyEnabled, type CollabMode } from '../proxy'
 import type { QuotaState } from '../quotaWall'
 import { base64ToBytes, bytesToBase64, sha256Hex } from './encoding'
 import { openLocalChannel, type LocalChannel, type LocalChannelFactory } from './localChannel'
@@ -56,6 +56,14 @@ export function flushMsFrom(raw: unknown): number {
  * production always runs `DEFAULT_FLUSH_MS`.
  */
 export const FLUSH_MS = flushMsFrom(import.meta.env.VITE_SYNC_FLUSH_MS)
+/**
+ * Slower flush cadence for lightweight free mode (Decision D1).
+ */
+export const LIGHTWEIGHT_FLUSH_MS = 1_500
+
+export function flushMsForMode(mode: CollabMode): number {
+  return mode === 'free' ? LIGHTWEIGHT_FLUSH_MS : FLUSH_MS
+}
 const MAX_INFLIGHT = 2 // backpressure, like Google Docs' wait-for-ack
 const MAX_BLOCK_CHARS = 600_000 // base64 chars; keeps the doc far below 1 MiB
 const COMPACT_MIN_BLOCKS = 40
@@ -201,6 +209,7 @@ export class FirestoreYjsProvider {
   private compacting = false
   private hydrated = false
   private destroyed = false
+  private mode: CollabMode
   private channel: LocalChannel | null = null
   /** The durable copy of the queue, or `null` where the browser has none. */
   private readonly pending: PendingQueue | null
@@ -232,19 +241,42 @@ export class FirestoreYjsProvider {
     doc: Y.Doc = new Y.Doc(),
     firestore: Firestore | null = defaultDb,
     channelFactory?: LocalChannelFactory,
-    pending: PendingQueue | null = openPendingQueue()
+    pending: PendingQueue | null = openPendingQueue(),
+    // Fail-closed (D1): live is what the account has to earn.
+    mode: CollabMode = 'free'
   ) {
     this.noteId = noteId
     this.doc = doc
     this.fs = firestore
     this.channelFactory = channelFactory
     this.pending = pending
+    this.mode = mode
     this.pendingOnDisk = pending?.has(noteId) ?? false
     this.whenLocalStateReady = new Promise<void>((resolve) => {
       this.resolveLocalState = resolve
     })
     if (this.pendingOnDisk) void this.rehydrate()
     else this.resolveLocalState()
+  }
+
+  getMode(): CollabMode {
+    return this.mode
+  }
+
+  /**
+   * Switches between lightweight free mode (slower flush, no client compaction)
+   * and live mode (fast flush, client compaction).
+   */
+  setMode(mode: CollabMode): void {
+    if (this.mode === mode) return
+    this.mode = mode
+    if (mode === 'live' && this.hydrated && !this.destroyed) {
+      void this.maybeCompact()
+    }
+  }
+
+  private flushMs(): number {
+    return flushMsForMode(this.mode)
   }
 
   onStatus(listener: (status: ProviderStatus) => void): () => void {
@@ -431,7 +463,7 @@ export class FirestoreYjsProvider {
         this.queued.push(record.queue)
         this.queuedBytes += record.queue.byteLength
         this.syncPendingWrites()
-        this.scheduleFlush(FLUSH_MS)
+        this.scheduleFlush(this.flushMs())
       }
     }
     this.resolveLocalState()
@@ -513,7 +545,7 @@ export class FirestoreYjsProvider {
     this.schedulePersist()
     // Trailing throttle: the first edit arms the timer, later edits join it.
     // While a rejection holds the queue, arming it would only burn timers.
-    this.scheduleFlush(FLUSH_MS)
+    this.scheduleFlush(this.flushMs())
   }
 
   /** Sent and queued together: what the server has not acknowledged yet. */
@@ -547,7 +579,7 @@ export class FirestoreYjsProvider {
     if (!this.fs || this.halted) return
     if (this.inflight >= MAX_INFLIGHT) {
       // Backpressure: retry shortly instead of piling writes up.
-      this.scheduleFlush(FLUSH_MS)
+      this.scheduleFlush(this.flushMs())
       return
     }
 
@@ -590,7 +622,7 @@ export class FirestoreYjsProvider {
 
     if (this.halted) return
     if (this.pendingBatches.length > 0) this.scheduleFlush(backoffDelay(this.attempt))
-    else if (this.queued.length > 0) this.scheduleFlush(FLUSH_MS)
+    else if (this.queued.length > 0) this.scheduleFlush(this.flushMs())
     void this.maybeCompact()
   }
 
@@ -771,6 +803,7 @@ export class FirestoreYjsProvider {
 
   private async maybeCompact(): Promise<void> {
     if (!this.fs || this.compacting || this.destroyed) return
+    if (this.mode === 'free') return
     if (!this.hydrated) return
 
     const tooManyBlocks = this.appliedIds.size >= COMPACT_MIN_BLOCKS

@@ -14,10 +14,11 @@ import type { ProviderStatus } from '../src/lib/collab/provider'
 const RENEWS = '2026-11-24T00:00:00.000Z'
 
 describe('recognizing a plan wall', () => {
-  it('accepts only the three states the proxy refuses on', () => {
+  it('accepts only the four states the proxy refuses on', () => {
     expect(isQuotaState('free-exhausted')).toBe(true)
     expect(isQuotaState('pay-exhausted')).toBe(true)
     expect(isQuotaState('storage-over')).toBe(true)
+    expect(isQuotaState('email-unverified')).toBe(true)
     expect(isQuotaState('paid')).toBe(false)
     expect(isQuotaState(undefined)).toBe(false)
   })
@@ -64,7 +65,7 @@ describe('classifying a rejection', () => {
   })
 
   it('classifies every state the proxy can refuse with', () => {
-    for (const state of ['free-exhausted', 'pay-exhausted', 'storage-over'] as const) {
+    for (const state of ['free-exhausted', 'pay-exhausted', 'storage-over', 'email-unverified'] as const) {
       expect(classifyTransportError(new ProxyRejection(state, state))).toMatchObject({
         quotaState: state,
       })

@@ -27,6 +27,7 @@ const base = ((import.meta.env.VITE_PROXY_URL as string | undefined) ?? '').repl
 export const proxyEnabled = base !== ''
 
 export type AccountState = 'free' | 'paid' | 'low' | 'subscribed' | QuotaState | 'admin'
+export type CollabMode = 'free' | 'live'
 
 export interface Allowance {
   day: string
@@ -42,6 +43,8 @@ export interface Receipt {
   idempotent: boolean
   chargeUsd: number
   balanceUsd: number
+  /** D1: `free` (liviano: sin presencia, flush lento, sin compactación del cliente) o `live`. */
+  mode?: CollabMode
   state: AccountState
   /** D15: la operación la cubrió el plan mensual, no la cuota ni el saldo. */
   subscribed?: boolean
@@ -72,6 +75,8 @@ export interface Account {
   /** D15: plan mensual activo (uso humano sin tope diario). */
   subscribed?: boolean
   subscription?: SubscriptionInfo | null
+  /** D1: `free` (liviano: sin presencia, flush lento, sin compactación del cliente) o `live`. */
+  mode?: CollabMode
   state: AccountState
   /** Equipo del que esta cuenta es dueña y pagadora, si tiene plan (D14). */
   teamId?: string | null
@@ -80,6 +85,7 @@ export interface Account {
 function rejectionMessage(state: AccountState): string {
   if (state === 'storage-over') return t('error.storageOver')
   if (state === 'pay-exhausted') return t('error.balanceExhausted')
+  if (state === 'email-unverified') return t('error.emailUnverified')
   return t('error.quotaExhausted')
 }
 
@@ -107,6 +113,12 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
       renewsAt?: string
       allowance?: { renewsAt?: string }
     }
+    // The free quota's email gate is a `403` about the account, not the note's
+    // ACL. It has no renewal instant: only verifying (or credit) lifts it.
+    const unverified = body.state === 'email-unverified' || body.error === 'email-not-verified'
+    if (unverified && (response.status === 402 || response.status === 403)) {
+      throw new ProxyRejection(rejectionMessage('email-unverified'), 'email-unverified')
+    }
     if (response.status === 402) {
       const state = isQuotaState(body.state) ? body.state : 'free-exhausted'
       // The daily quota's renewal travels on the rejection's allowance; the
@@ -114,7 +126,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
       const renewsAt = body.renewsAt ?? body.allowance?.renewsAt ?? null
       throw new ProxyRejection(rejectionMessage(state), state, renewsAt)
     }
-    // `403` es el ACL de la nota (docs/proxy.md §2), no un fallo de red: el
+    // Cualquier otro `403` es el ACL de la nota (docs/proxy.md §2), no un fallo de red: el
     // mensaje tiene que decirlo, no mostrar `forbidden`.
     if (response.status === 403) throw new ProxyError(t('error.noPermissionEdit'), 403)
     throw new ProxyError(body.error ?? `proxy ${response.status}`, response.status)

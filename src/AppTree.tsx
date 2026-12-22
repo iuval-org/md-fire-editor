@@ -115,6 +115,7 @@ import { FREE_TIER } from './lib/quota'
 import { requestTopUp } from './lib/credits'
 import { subscribeAllowance, type ServerAllowance } from './lib/allowance'
 import {
+  fetchAccount,
   proxyEnabled,
   startCheckout,
   startPortal,
@@ -130,7 +131,8 @@ import {
 } from './lib/subscription'
 import { auth } from './firebase'
 import { heaviestNote } from './lib/quotaWall'
-import { retryAllSessions } from './lib/collab/noteSession'
+import { retryAllSessions, setAllSessionsMode } from './lib/collab/noteSession'
+import { createModeSync } from './lib/collab/modeSync'
 import { GuestDraftDialog } from './components/GuestDraftDialog'
 import { SignInRequiredDialog } from './components/SignInRequiredDialog'
 import { clearGuestDraft, readGuestDraft, isMigratable, guestDraftTitle, type GuestDraft } from './lib/guestDraft'
@@ -640,6 +642,37 @@ function AppTree() {
   // opens instead of using two of the startup listeners.
   /** The settings section on screen, or null when the dialog is closed. */
   const settingsTab = dialog.kind === 'settings' ? dialog.tab : null
+  const [modeSync] = useState(() => createModeSync(fetchAccount, setAllSessionsMode))
+  const syncCollabMode = useCallback(async () => {
+    if (proxyEnabled) await modeSync.sync()
+  }, [modeSync])
+
+  // Decide collab mode from `/v1/account` (D1): start in lightweight free mode
+  // so free sessions make zero presence writes before the server responds. A
+  // failed request is retried with backoff and, after that, whenever the person
+  // comes back to the tab, so a paid session never stays in free mode.
+  useEffect(() => {
+    if (!proxyEnabled) {
+      setAllSessionsMode('live')
+      return
+    }
+    setAllSessionsMode('free')
+    if (!user) return
+    void modeSync.sync()
+    const resume = () => {
+      if (document.visibilityState === 'visible') modeSync.resume()
+    }
+    window.addEventListener('focus', resume)
+    window.addEventListener('online', resume)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      window.removeEventListener('focus', resume)
+      window.removeEventListener('online', resume)
+      document.removeEventListener('visibilitychange', resume)
+      modeSync.stop()
+    }
+  }, [user, modeSync])
+
   const usageOpen = settingsTab === 'usage'
   useEffect(() => {
     if (!user) {
@@ -2194,8 +2227,9 @@ function AppTree() {
       `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`
     )
     retryAllSessions()
+    void syncCollabMode()
     setNotice(t('notice.topUpDone'))
-  }, [t])
+  }, [t, syncCollabMode])
 
   /**
    * El MoR de la suscripción devuelve al comprador con `?sub=ok` (D15). El claim
@@ -2213,10 +2247,20 @@ function AppTree() {
       '',
       `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`
     )
-    void auth?.currentUser?.getIdToken(true).catch(() => undefined)
+    void auth?.currentUser?.getIdToken(true).then(() => syncCollabMode()).catch(() => undefined)
     retryAllSessions()
     setNotice(t('notice.subscribed'))
-  }, [t])
+  }, [t, syncCollabMode])
+
+  /**
+   * The proxy reads `email_verified` from the ID token, which Firebase rotates
+   * hourly: without a fresh one, someone who just verified would keep hitting
+   * the same wall. The retry has to wait for it.
+   */
+  const checkEmailVerified = useCallback(async () => {
+    await auth?.currentUser?.getIdToken(true).catch(() => undefined)
+    retryAllSessions()
+  }, [])
 
   /**
    * A top-up made on another device lands in `credits`, which is only watched
@@ -2641,6 +2685,7 @@ function AppTree() {
             heaviest={heaviest}
             onTopUp={() => openSettings('usage')}
             onExport={() => void handleExportAll()}
+            onCheckVerified={() => void checkEmailVerified()}
           />
         )}
         {/* Same split as the sync dot: the bell in the sidebar footer is the

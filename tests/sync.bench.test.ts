@@ -87,8 +87,8 @@ describe('sync cost', () => {
 
     const aliceDoc = new Y.Doc()
     const bobDoc = new Y.Doc()
-    const alice = new FirestoreYjsProvider(NOTE_ID, aliceDoc, aliceFs, NO_LOCAL_LANE)
-    const bob = new FirestoreYjsProvider(NOTE_ID, bobDoc, bobFs, NO_LOCAL_LANE)
+    const alice = new FirestoreYjsProvider(NOTE_ID, aliceDoc, aliceFs, NO_LOCAL_LANE, undefined, 'live')
+    const bob = new FirestoreYjsProvider(NOTE_ID, bobDoc, bobFs, NO_LOCAL_LANE, undefined, 'live')
     alice.connect()
     bob.connect()
     await sleep(800)
@@ -119,7 +119,7 @@ describe('sync cost', () => {
 
     // Cold join: a third client that has nothing.
     const coldDoc = new Y.Doc()
-    const cold = new FirestoreYjsProvider(NOTE_ID, coldDoc, aliceFs, NO_LOCAL_LANE)
+    const cold = new FirestoreYjsProvider(NOTE_ID, coldDoc, aliceFs, NO_LOCAL_LANE, undefined, 'live')
     const coldStart = Date.now()
     cold.connect()
     for (let i = 0; i < 100 && coldDoc.getText('content').length === 0; i++) await sleep(50)

@@ -92,7 +92,7 @@ const forbidden = () => ({ ok: false, status: 403, json: async () => ({ error: '
 function makeProvider() {
   const doc = new Y.Doc()
   // El proxy es el único escritor en este modo: el `Firestore` real no se toca.
-  const provider = new FirestoreYjsProvider('n1', doc, {} as Firestore, () => null)
+  const provider = new FirestoreYjsProvider('n1', doc, {} as Firestore, () => null, undefined, 'live')
   live.push(provider)
   const statuses: ProviderStatus[] = []
   provider.onStatus((status) => statuses.push(status))
@@ -136,6 +136,40 @@ afterEach(() => {
 })
 
 describe('a rejection that a retry cannot fix', () => {
+  // The proxy's answer to an unverified account without credit (#20): a `403`
+  // that is about the account, so it must not read as a missing permission.
+  it.each([403, 402])('maps email-unverified on a %i to its own wall and waits', async (status) => {
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status,
+      json: async () => ({
+        error: 'email-not-verified',
+        state: 'email-unverified',
+        allowance: { renewsAt: '2026-11-24T00:00:00.000Z' },
+      }),
+    })
+    const { provider, last, type } = makeProvider()
+    await tick()
+    type('hola')
+    await advance(FLUSH_MS)
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(last().quotaState).toBe('email-unverified')
+    expect(last().error).toBe(t('error.emailUnverified'))
+    expect(last().renewsAt).toBeNull()
+    expect(last().pendingWrites).toBeGreaterThan(0)
+
+    // No rollover timer: the next UTC day does not verify anybody's email.
+    await advance(24 * 60 * 60 * 1000)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    fetchMock.mockResolvedValue(receipt('op'))
+    provider.retry()
+    await advance(FLUSH_MS)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(last().quotaState).toBeUndefined()
+  })
+
   it('stops after the first 402 instead of hammering the proxy', async () => {
     fetchMock.mockResolvedValue(quotaRejection())
     const { type, last } = makeProvider()
