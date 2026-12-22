@@ -6,16 +6,23 @@ import {
   MIN_TOP_UP_USD,
   deleteNoteOperation,
   describeAccount,
+  docPath,
   executeNoteOperation,
 } from './core.mjs'
 import { clientIp, createProxyRateLimiters } from './rateLimit.mjs'
 import { TEAM_MAX_SEATS, TEAM_PRICE_USD } from './teams.mjs'
+import { createSubscriptionLimiter, subscribedFromClaim } from './subscription.mjs'
+import { getMetricsSummary, recordClientMetricEvent } from './metrics.mjs'
 
 const MAX_BODY_BYTES = 1024 * 1024
+/** Un evento de analítica son unos pocos campos cortos. */
+const MAX_METRIC_BODY_BYTES = 4096
+/** Un cliente sano manda uno o dos por sesión; más que esto es un bucle. */
+export const METRIC_EVENTS_PER_MINUTE = 10
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Op-Id',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Op-Id, X-Firemd-Source',
   'Access-Control-Max-Age': '600',
 }
 
@@ -113,6 +120,8 @@ export function createProxyHandler({
   setClaim = null,
   /** Techo antiabuso de las operaciones cubiertas por el plan. */
   subscriptionLimiter = null,
+  /** Techo por cuenta y por minuto de `POST /v1/metrics/event`. */
+  metricsLimiter = createSubscriptionLimiter({ limit: METRIC_EVENTS_PER_MINUTE }),
   /** Per-UID / per-IP rate limiters (anti-abuse §6). Pass `false` to disable. */
   rateLimiters = createProxyRateLimiters({ now: () => now().getTime() }),
 } = {}) {
@@ -208,6 +217,33 @@ export function createProxyHandler({
         return
       }
 
+      if (path === '/v1/admin/metrics') {
+        if (req.method !== 'GET') throw new HttpError(405, 'method-not-allowed')
+        const isAdmin = (await store.readDoc(docPath.admin(identity.uid))) != null
+        if (!isAdmin) throw new HttpError(403, 'forbidden')
+        const days = Number(url.searchParams.get('days') ?? 30)
+        const summary = await getMetricsSummary(store, { days, now: now() })
+        json(res, 200, summary, cors)
+        return
+      }
+
+      if (path === '/v1/metrics/event') {
+        if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        if (!metricsLimiter.allow(identity.uid)) throw new HttpError(429, 'rate-limited')
+        const payload = parseJson(await readBody(req, MAX_METRIC_BODY_BYTES)) ?? {}
+        const props = payload.props ?? payload
+        const at = now()
+        const result = await recordClientMetricEvent(store, {
+          uid: identity.uid,
+          name: payload.name,
+          payload: { ...props, source: req.headers['x-firemd-source'] ?? props.source },
+          subscribed: subscribedFromClaim(identity.claims, at),
+          now: at,
+        })
+        sendOperation(res, result, cors)
+        return
+      }
+
       const noteRoute = /^\/v1\/notes\/([^/]+)\/(blocks|body|compact)$/.exec(path)
       if (noteRoute) {
         if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
@@ -232,6 +268,7 @@ export function createProxyHandler({
           claims: identity.claims ?? null,
           emailVerified: identity.emailVerified === true,
           subscriptionLimiter,
+          source: req.headers['x-firemd-source'] ?? payload.source ?? 'web',
         })
         sendOperation(res, result, cors)
         return

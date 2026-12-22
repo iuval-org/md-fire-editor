@@ -24,9 +24,33 @@ export const EVENTS = [
   'guest_draft_started',
   'guest_signin_clicked',
   'guest_draft_saved',
+  // New dual-model funnel events (no PII, no content).
+  'quota_wall_hit',
+  'plan_state_rendered',
 ] as const
 
 export type EventName = (typeof EVENTS)[number]
+
+/** Canonical plan state label emitted by `plan_state_rendered`. */
+export type PlanRenderState = 'free' | 'subscribed' | 'exhausted'
+
+export function planStateForAnalytics({
+  subscribed = false,
+  quotaState = null,
+}: {
+  subscribed?: boolean
+  quotaState?: string | null
+}): PlanRenderState {
+  if (subscribed) return 'subscribed'
+  if (
+    quotaState === 'free-exhausted' ||
+    quotaState === 'pay-exhausted' ||
+    quotaState === 'storage-over'
+  ) {
+    return 'exhausted'
+  }
+  return 'free'
+}
 
 const sent = new Set<EventName>()
 

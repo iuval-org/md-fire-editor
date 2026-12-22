@@ -4,18 +4,24 @@
 // operación) o lee.
 import {
   CREDIT_EXPIRY_MONTHS,
+  LOW_BALANCE_USD,
   MIN_TOP_UP_USD,
   creditsExpired,
+  dayKey,
   docPath,
   roundUsd,
+  spendableUsd,
 } from './core.mjs'
 import { TEAM_MAX_SEATS, TEAM_PLAN, TEAM_PRICE_USD, validTeam } from './teams.mjs'
 import {
   SUBSCRIPTION_PRICE_USD,
+  billablePeriod,
   nextSubscription,
+  subscriptionActiveAt,
   subscriptionClaim,
   subscriptionState,
 } from './subscription.mjs'
+import { applyMetricsUpdateTx } from './metrics.mjs'
 
 /** El saldo vence a los 24 meses (D3), contados desde la acreditación. */
 export function expiryFrom(now = new Date()) {
@@ -51,6 +57,19 @@ export async function creditTopUp(
       ? 0
       : Math.max(0, Number(credits.balanceUsd ?? 0))
     const balanceUsd = roundUsd(previousBalance + amount)
+    await applyMetricsUpdateTx(tx, {
+      uid,
+      state: 'paid',
+      paid: true,
+      activity: false,
+      revenue: { topupUsd: amount },
+      event: {
+        name: 'topup_paid',
+        provider,
+        amountUsd: amount,
+      },
+      now,
+    })
     tx.set(
       docPath.credits(uid),
       {
@@ -173,6 +192,23 @@ export async function activateTeamSubscription(
   })
 }
 
+/**
+ * Último día en que la cuenta integra la base del churn (suscripciones que
+ * todavía se pueden dar de baja). Vigente: hasta el fin del período. Al darse de
+ * baja o vencer: hoy, aunque conserve el acceso ya pagado. `null` = no cambia:
+ * una baja ya contada no vuelve a entrar en la base de los meses siguientes.
+ */
+function subscriberThroughDay(previousStatus, subscription, now) {
+  const today = dayKey(now)
+  const live = (status) => status === 'active' || status === 'grace'
+  if (live(subscription.status)) {
+    const endDay = dayKey(new Date(subscription.currentPeriodEnd))
+    return endDay > today ? endDay : today
+  }
+  const cancelledNow = subscription.status === 'cancelled' && previousStatus !== 'cancelled'
+  return cancelledNow || live(previousStatus) ? today : null
+}
+
 const EVENT_ID = /^[A-Za-z0-9_-]{1,128}$/
 
 /**
@@ -209,7 +245,66 @@ export async function applySubscriptionEvent(
       return { ok: true, idempotent: true, subscription: profile?.subscription ?? null }
     }
     const profile = (await tx.get(profilePath)) ?? {}
-    const next = nextSubscription(profile.subscription ?? null, event, now)
+    const previous = profile.subscription ?? null
+    const previousStatus = previous?.status ?? null
+    const next = nextSubscription(previous, event, now)
+    if (!next.stale) {
+      const nextStatus = next.subscription.status
+      // El ingreso va por período pago, no por transición: cada renovación
+      // corre `currentPeriodEnd` y suma una vez; un `updated` del mismo período,
+      // o el cobro recuperado de un período ya contado, no suma.
+      const period = billablePeriod(previous, next.subscription)
+      next.subscription.billedThrough = period.billedThrough
+      const subscriptionUsd = period.billable ? SUBSCRIPTION_PRICE_USD : 0
+      let metricEvent = null
+      // Alta = no había plan, o el anterior ya había terminado. Recuperarse de un
+      // pago fallido o deshacer una baja sigue siendo la misma suscripción.
+      if (
+        nextStatus === 'active' &&
+        (previousStatus === null ||
+          previousStatus === 'expired' ||
+          (previousStatus === 'cancelled' && !subscriptionActiveAt(previous, now)))
+      ) {
+        metricEvent = {
+          name: 'subscription_started',
+          provider,
+          priceUsd: SUBSCRIPTION_PRICE_USD,
+        }
+      } else if (nextStatus === 'cancelled' && previousStatus !== 'cancelled') {
+        metricEvent = {
+          name: 'subscription_cancelled',
+          provider,
+          cancelAtPeriodEnd: next.subscription.cancelAtPeriodEnd,
+        }
+      } else if (nextStatus === 'grace' && previousStatus !== 'grace') {
+        metricEvent = {
+          name: 'subscription_payment_failed',
+          provider,
+        }
+      } else if (nextStatus === 'expired' && (previousStatus === 'active' || previousStatus === 'grace')) {
+        // Vencer sin haber pasado por `cancelled` también es una baja: la base del
+        // churn cuenta a esta cuenta como suscriptora, así que la baja tiene que sumar.
+        metricEvent = {
+          name: 'subscription_cancelled',
+          provider,
+          cancelAtPeriodEnd: false,
+        }
+      }
+      const isPaid = nextStatus === 'active' || nextStatus === 'grace' || nextStatus === 'cancelled'
+      // Sin plan manda el prepago: quien tiene saldo sigue siendo cuenta paga.
+      const balanceUsd = isPaid ? 0 : spendableUsd(await tx.get(docPath.credits(uid)), now)
+      const lapsedState = balanceUsd <= 0 ? 'free' : balanceUsd < LOW_BALANCE_USD ? 'low' : 'paid'
+      await applyMetricsUpdateTx(tx, {
+        uid,
+        state: isPaid ? 'subscribed' : lapsedState,
+        paid: isPaid || balanceUsd > 0,
+        subscriberThrough: subscriberThroughDay(previousStatus, next.subscription, now),
+        activity: false,
+        revenue: subscriptionUsd > 0 ? { subscriptionUsd } : null,
+        event: metricEvent,
+        now,
+      })
+    }
     tx.set(profilePath, { subscription: next.subscription, updatedAt: now }, { merge: true })
     tx.set(markerPath, {
       uid,

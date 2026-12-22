@@ -46,7 +46,8 @@ import {
   looksLikeCanvas,
 } from './lib/canvas/model'
 import type { CanvasFileRef } from './lib/canvas/files'
-import { track } from './lib/analytics'
+import { planStateForAnalytics, track } from './lib/analytics'
+import { reportPlanState } from './lib/planMetrics'
 import { currentBrowser, embeddedBrowserHint } from './lib/browser'
 import {
   memoryReport,
@@ -745,6 +746,15 @@ function AppTree() {
     if (!user || presence.length === 0) return
     track('collab_session', user.uid, { peers: presence.length })
   }, [user, presence.length])
+
+  useEffect(() => {
+    if (!user) return
+    const state = planStateForAnalytics({
+      subscribed: subscription?.status === 'active' || subscription?.status === 'grace' || subscription?.status === 'cancelled',
+      quotaState: status.quotaState ?? null,
+    })
+    reportPlanState(user.uid, state)
+  }, [user, subscription?.status, status.quotaState])
 
   // A visitor who signs in brings the workspace with them: the local notes and
   // folders are copied into Firestore once, and the local copy is cleared only

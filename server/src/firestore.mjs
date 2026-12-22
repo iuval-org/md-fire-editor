@@ -30,6 +30,15 @@ function toFirestore(value, FieldValue) {
   return value
 }
 
+function toIncrements(deltas, FieldValue) {
+  return Object.fromEntries(
+    Object.entries(deltas).map(([key, value]) => [
+      key,
+      typeof value === 'number' ? FieldValue.increment(value) : toIncrements(value, FieldValue),
+    ])
+  )
+}
+
 export async function createFirestoreStore() {
   if (cached) return cached
   const { db, FieldValue } = await adminSdk()
@@ -38,6 +47,12 @@ export async function createFirestoreStore() {
     async readDoc(path) {
       const snap = await db.doc(path).get()
       return snap.exists ? snap.data() : null
+    },
+
+    /** Cuántos documentos tienen `field >= value`, sin leerlos (agregación). */
+    async countSince(path, field, value) {
+      const snap = await db.collection(path).where(field, '>=', value).count().get()
+      return snap.data().count
     },
 
     /**
@@ -66,6 +81,17 @@ export async function createFirestoreStore() {
             const payload = toFirestore(data, FieldValue)
             // `DELETE_FIELD` solo aparece en writes con merge (migrar el body).
             t.set(db.doc(path), payload, opts?.merge ? { merge: true } : {})
+          },
+          /**
+           * Suma `deltas` (números, con mapas anidados) sin leer el documento:
+           * no toma lock de lectura, así que dos cuentas no se abortan entre sí.
+           */
+          increment(path, deltas, fields = {}) {
+            t.set(
+              db.doc(path),
+              { ...toFirestore(fields, FieldValue), ...toIncrements(deltas, FieldValue) },
+              { merge: true }
+            )
           },
           delete(path) {
             t.delete(db.doc(path))
