@@ -116,7 +116,8 @@ suscripción, no hay tiers, no hay "incluye".
 - **El procesamiento del MoR se cubre desde el pack de $5.** No queda ningún pack por debajo
   que se acepte como pérdida: el fee fijo deja de comerse el margen en $5.
 - **El saldo vence a los 24 meses.** "No vence" es un pasivo contable infinito y una promesa
-  que no conviene hacer.
+  que no conviene hacer. Vencido se lee como 0: no se gasta, `/v1/account` lo reporta como
+  `balanceUsd: 0, expired: true` y una recarga nueva no revive lo vencido.
 
 ### 2.3 La cuota gratuita (D6)
 
@@ -259,9 +260,11 @@ la operación **no se rechaza**: deja de estar cubierta y se cobra con la cuota 
 como cualquier otra. El conteo es en memoria del proceso (no cuesta escrituras) y por eso es
 aproximado entre instancias de Cloud Run: corta un bucle, no factura.
 
-**Qué no cambia.** El muro de storage sigue igual (100 MB, es antabuso), las lecturas de los
-datos propios nunca se cobran (D9), y **nada se borra** al vencer. Los agentes CLI/MCP no
-miran la suscripción: su tarifario y su tope de 700/día son los mismos.
+**Qué no cambia.** El muro de storage sigue en 100 MB para la cuenta **sin saldo** (es
+antabuso); con saldo positivo la escritura pasa y el excedente se factura con la tarifa de
+§2.1 (el cargo todavía no se debita). Las lecturas de los datos propios nunca se cobran
+(D9), y **nada se borra** al vencer. Los agentes CLI/MCP no miran la suscripción: su
+tarifario y su tope de 700/día son los mismos.
 
 ---
 
@@ -331,7 +334,8 @@ remitente.
 |---|---|---|
 | `allowance/{uid}/days/{YYYY-MM-DD}` | solo proxy | `humanOps` (alias `opsUsed`), `writes`, `deletes`, `quota`, `renewsAt` |
 | `credits/{uid}` | solo servidor | `balanceUsd`, `totalToppedUpUsd`, `expiresAt` |
-| `credits/{uid}/ledger/{id}` | solo servidor | entrada inmutable: cargo/recarga, motivo, `opId` |
+| `credits/{uid}/ledger/{id}` | solo servidor | entrada inmutable: cargo/recarga, motivo, `opId`, `writes`, `deletes`, `ops` |
+| `proxyOps/{uid}_{opId}` | solo proxy | recibo de idempotencia: `writes`, `deletes`, `ops`, `expireAt` (+7 días, TTL de Firestore) |
 | `credits/{uid}/topups/{id}` | el usuario (solicitud) | `amountUsd`, `status: pending` |
 | `usage/{uid}/days/{YYYY-MM-DD}` | el cliente y el medidor de agentes | `humanOps`, `agentOps`, `writes`, `reads`, `deletes`, `storageBytes`: transparencia, nunca cobro |
 | `profiles/{uid}` | el cliente (nombre) y **solo el proxy** (`subscription`) | `name` y el entitlement del plan (D15) |
@@ -348,7 +352,7 @@ con el Admin SDK). El débito ya lo hace el proxy.
 3. Idempotencia: ¿opId ya aplicado? → responder ok sin cobrar
 4. Suscripción: ¿el pagador tiene plan activo y está bajo el techo por minuto? → aplicar, NO debitar (D15)
 5. Cuota: ¿humanOps + costo ≤ cuota gratuita? → aplicar, sumar, NO debitar
-6. Saldo: ¿balanceUsd ≥ costo? → aplicar, debitar, escribir ledger
+6. Saldo: ¿balanceUsd ≥ costo? (vencido cuenta como 0) → aplicar, debitar, escribir ledger
 7. Ninguno: rechazar con estado explícito (free-exhausted | pay-exhausted)
             + reservar el cobro de la última operación en vuelo (nunca negativo)
 ```
@@ -367,7 +371,7 @@ vuelo y se corta en la siguiente.
 | `free-exhausted` | `humanOps` al tope, día en curso | lectura cloud + escritura local | «Llegaste al tope de hoy. Se renueva a las 00:00 UTC **o** cargá $1.» |
 | `low` | saldo < $1 | todo | aviso de saldo bajo + botón de recarga |
 | `pay-exhausted` | saldo 0 | lectura cloud + escritura local | «Sin saldo» + export + cargar |
-| `storage-over` | storage > 100 MB | lectura + export; se rechaza la escritura que cruza | nombra la nota más pesada, no borra |
+| `storage-over` | storage > 100 MB **y sin saldo** | lectura + export; se rechaza la escritura que cruza | nombra la nota más pesada, no borra |
 
 **Invariantes, sin excepciones:**
 

@@ -21,7 +21,7 @@ Código: `server/` (JS ESM, sin framework). Tests: `tests/proxy-core.test.ts`,
 | **E6** checkout MoR | **hecho (Polar)** | Checkout con precio ad-hoc por pack, webhook `order.paid` con Standard Webhooks, packs $5/$20 y vencimiento a 24 meses. |
 | **D15** suscripción $5/mes | **hecho** | Producto recurrente, webhook `subscription.*`, entitlement en `profiles/{uid}.subscription` + Custom Claim, y escritura humana sin cuota ni débito (con techo antiabuso). Los agentes siguen en prepago. |
 | E4 agents/MCP por el proxy | pendiente | Hoy los agentes escriben por REST con su propio token. |
-| **E5** storage exacto + compactación server-side | **parcial** | El stock se mueve en cada `body` y en cada `DELETE` de nota; la compactación (manifest + borrados) ya la escribe el proxy, cobrando los borrados. Falta el cargo mensual por MB extra. |
+| **E5** storage exacto + compactación server-side | **parcial** | El stock se mueve en cada `body` y en cada `DELETE` de nota; la compactación (manifest + borrados) ya la escribe el proxy, cobrando los borrados. Una cuenta con saldo puede pasar los 100 MB; falta el cargo diario/mensual por el excedente. |
 | E7 retirar `usage`/copy | pendiente | `usage` sigue siendo el contador de transparencia del cliente. |
 
 ## 2. API
@@ -64,12 +64,22 @@ Rechazos (no escriben nada, `402`):
 | `error` | `state` | Significado |
 |---|---|---|
 | `no-funds` | `free-exhausted` | tope diario y nunca hubo saldo |
-| `no-funds` | `pay-exhausted` | tope diario y el saldo se terminó |
-| `storage-over` | `storage-over` | la escritura cruza los 100 MB |
+| `no-funds` | `pay-exhausted` | tope diario y el saldo se terminó (o venció) |
+| `storage-over` | `storage-over` | la escritura cruza los 100 MB y la cuenta no tiene saldo |
 
 Con el plan activo (D15) la escritura humana no se rechaza por cuota ni por saldo: el recibo
-llega con `subscribed: true` y `state: "subscribed"`, y `allowance.humanOps` no se mueve. El
-muro de storage sí sigue aplicando (es antabuso, no facturación).
+llega con `subscribed: true` y `state: "subscribed"`, y `allowance.humanOps` no se mueve.
+
+**Storage sobre 100 MB.** El muro es de la cuenta **sin saldo**: con `balanceUsd > 0` (no
+vencido) la escritura que cruza pasa y el stock sigue subiendo, porque el storage es un
+stock y no un flujo. `storage-over` queda para la cuenta gratis o con el saldo vencido. El
+cobro del excedente (E5, $0,60/GiB-mes) todavía no se debita: hoy se permite y se documenta.
+
+**Saldo vencido (D3).** `credits/{uid}.expiresAt` se escribe a 24 meses en cada recarga.
+Vencido, el saldo se lee como **0** en cada operación y `/v1/account` responde
+`balanceUsd: 0, expired: true` junto con su `expiresAt`; el documento no se borra (el libro
+sigue explicando de dónde vino) y una recarga nueva **no revive** lo vencido: acredita el
+pack nuevo con su propia vigencia.
 
 `403 forbidden` = el ACL de la nota (o de su carpeta) no le da escritura al
 remitente; `404 note-not-found`; `400` = payload inválido (no se cobra).
@@ -142,8 +152,8 @@ llega el webhook `order.paid`, con el mismo `creditTopUp` idempotente por
 | `allowance/{uid}` | `storageBytes` (stock: sube con cada `body`, baja con cada `DELETE` de nota, nunca bajo 0) |
 | `allowance/{uid}/days/{YYYY-MM-DD}` | `opsUsed`, `writes`, `deletes`, `quota`, `renewsAt` |
 | `credits/{uid}` | `balanceUsd`, `totalToppedUpUsd`, `expiresAt` (24 meses) |
-| `credits/{uid}/ledger/{id}` | asiento inmutable: `usage` (−) o `topup` (+) |
-| `proxyOps/{uid}_{opId}` | recibo de idempotencia de `body` |
+| `credits/{uid}/ledger/{id}` | asiento inmutable: `usage` (−) o `topup` (+); el de uso lleva `writes`, `deletes` y `ops = writes + deletes` |
+| `proxyOps/{uid}_{opId}` | recibo de idempotencia de `body`/`compact`: `writes`, `deletes`, `ops`, `expireAt` (+7 días) |
 | `payments/{provider}_{eventId}` | idempotencia del webhook de `order.paid` |
 | `profiles/{uid}` | `subscription` (D15): lo escribe solo el webhook; el cliente puede cambiar `name` y nunca ese campo (rules) |
 | `subscriptionEvents/{provider}_{eventId}` | idempotencia del webhook de suscripción |
@@ -151,6 +161,11 @@ llega el webhook `order.paid`, con el mismo `creditTopUp` idempotente por
 Desvío documentado respecto de §3.5: el stock de storage vive en
 `allowance/{uid}`, no repetido por día — un stock por día no significa nada y se
 desincroniza. La cuota sí es por día.
+
+**TTL.** `firestore.indexes.json` declara las políticas de vencimiento que corren en
+producción: `events/expireAt`, `presence/updatedAt` y `proxyOps/expireAt`. Firestore borra
+solo esos documentos; sin la de `proxyOps`, los recibos de idempotencia se acumulan para
+siempre.
 
 ### 4.1 Reconciliar el stock de storage
 
@@ -346,7 +361,7 @@ restringida por referrer) y un `config/proxy.enforced` apagado, o un custom
 token firmado con IAM `signBlob` (el camino que se usó acá).
 
 Tests automáticos que cubren 1-5 sin emulador: `tests/proxy-core.test.ts`
-(24 casos) y `tests/proxy-http.test.ts` (13 casos). El 6 lo cubre
+(56 casos) y `tests/proxy-http.test.ts` (29 casos). El 6 lo cubre
 `tests/firestore.rules.test.ts` ("allowance y corte del proxy").
 
 El adaptador real (`server/src/firestore.mjs`: transacción, `DELETE_FIELD`,
