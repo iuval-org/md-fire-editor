@@ -98,6 +98,7 @@ const op = (store: ReturnType<typeof chargedStore>, input: Record<string, unknow
     kind: 'block',
     opId: 'op_aaaaaaaaaaaa',
     payload: block(),
+    emailVerified: true,
     now,
     ...input,
   })
@@ -458,7 +459,7 @@ async function start(seed: Record<string, unknown> = {}, options: Record<string,
   const handler = createProxyHandler({
     store,
     verifyIdToken: async (token: string) =>
-      token === 'good' ? { uid: 'owner', email: 'o@x.test' } : null,
+      token === 'good' ? { uid: 'owner', email: 'o@x.test', emailVerified: true } : null,
     checkout,
     now: () => now,
     allowedOrigins: ['https://app.test'],

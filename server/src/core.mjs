@@ -217,9 +217,11 @@ export function accountState({
   totalToppedUpUsd = 0,
   admin = false,
   subscribed = false,
+  emailVerified = true,
 } = {}) {
   if (admin) return 'admin'
   if (subscribed) return 'subscribed'
+  if (!emailVerified && balanceUsd <= 0) return 'email-unverified'
   if (humanOps <= quota) return 'free'
   if (balanceUsd <= 0) return totalToppedUpUsd > 0 ? 'pay-exhausted' : 'free-exhausted'
   if (balanceUsd < LOW_BALANCE_USD) return 'low'
@@ -412,6 +414,8 @@ export async function executeNoteOperation(store, input) {
     claims = null,
     /** Techo antiabuso de las operaciones cubiertas por el plan (D15). */
     subscriptionLimiter = null,
+    /** Anti-abuse gate (§6): unverified accounts cannot claim free daily quota. */
+    emailVerified = false,
   } = input ?? {}
 
   if (!senderUid) return failure(401, 'unauthenticated')
@@ -516,15 +520,29 @@ export async function executeNoteOperation(store, input) {
       }
     }
 
+    // Anti-abuse (§6): unverified/anonymous accounts cannot claim free daily
+    // quota for their own documents. Writing to an owner-paid shared doc (D7,
+    // senderUid !== payerUid) still uses the owner's quota/balance.
+    const unverifiedSelf = senderUid === payerUid && !emailVerified
+    const effectiveQuota = unverifiedSelf ? 0 : quota
     const writes = OP_WRITES[kind]
     const deletes = kind === 'compact' ? payload.blockIds.length : 0
     const allowanceDay = await tx.get(docPath.allowanceDay(payerUid, day))
     const humanOpsBefore = humanOpsOf(allowanceDay)
     const charge = admin || subscribed
       ? { chargeableWrites: 0, chargeableDeletes: 0, costUsd: 0 }
-      : chargeFor({ humanOps: humanOpsBefore, writes, deletes, quota })
+      : chargeFor({ humanOps: humanOpsBefore, writes, deletes, quota: effectiveQuota })
 
     if (charge.costUsd > 0 && balanceBefore < charge.costUsd) {
+      if (unverifiedSelf) {
+        return failure(403, 'email-not-verified', {
+          state: 'email-unverified',
+          balanceUsd: roundUsd(balanceBefore),
+          neededUsd: charge.costUsd,
+          expired,
+          allowance: allowanceOf(day, { humanOps: humanOpsBefore, quota: 0, now }),
+        })
+      }
       const state = balanceBefore <= 0
         ? (Number(credits.totalToppedUpUsd ?? 0) > 0 ? 'pay-exhausted' : 'free-exhausted')
         : 'pay-exhausted'
@@ -533,7 +551,7 @@ export async function executeNoteOperation(store, input) {
         balanceUsd: roundUsd(balanceBefore),
         neededUsd: charge.costUsd,
         expired,
-        allowance: allowanceOf(day, { humanOps: humanOpsBefore, quota, now }),
+        allowance: allowanceOf(day, { humanOps: humanOpsBefore, quota: effectiveQuota, now }),
       })
     }
 
@@ -659,17 +677,18 @@ export async function executeNoteOperation(store, input) {
       subscribed,
       state: accountState({
         humanOps,
-        quota,
+        quota: effectiveQuota,
         balanceUsd,
         totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
         admin,
         subscribed,
+        emailVerified: !unverifiedSelf,
       }),
       allowance: allowanceOf(day, {
         humanOps,
         writes: writesTotal,
         deletes: deletesTotal,
-        quota,
+        quota: effectiveQuota,
         now,
       }),
     }
@@ -755,7 +774,11 @@ export async function deleteNoteOperation(store, input) {
 }
 
 /** Lo que se muestra en la UI: cuota del día, saldo y estado, sin escribir nada. */
-export async function describeAccount(store, uid, { now = new Date(), quota = FREE_HUMAN_OPS } = {}) {
+export async function describeAccount(
+  store,
+  uid,
+  { now = new Date(), quota = FREE_HUMAN_OPS, emailVerified = true } = {}
+) {
   const day = dayKey(now)
   const [dayDoc, credits, allowance, adminDoc, profile] = await Promise.all([
     store.readDoc(docPath.allowanceDay(uid, day)),
@@ -770,6 +793,7 @@ export async function describeAccount(store, uid, { now = new Date(), quota = FR
   const balanceUsd = roundUsd(spendableUsd(credits, now))
   const admin = adminDoc != null
   const subscribed = subscriptionActiveAt(profile?.subscription, now)
+  const effectiveQuota = !admin && !subscribed && !emailVerified ? 0 : quota
   return {
     day,
     teamId: attributedTeamId({ payerUid: uid, credits }),
@@ -778,8 +802,8 @@ export async function describeAccount(store, uid, { now = new Date(), quota = FR
     opsUsed: humanOps,
     writes: Math.max(0, Number(dayDoc?.writes ?? humanOps)),
     deletes: Math.max(0, Number(dayDoc?.deletes ?? 0)),
-    quota,
-    remaining: Math.max(0, quota - humanOps),
+    quota: effectiveQuota,
+    remaining: Math.max(0, effectiveQuota - humanOps),
     renewsAt: renewalAt(now).toISOString(),
     storageBytes: Math.max(0, Number(allowance?.storageBytes ?? 0)),
     storageLimit: STORAGE_LIMIT_BYTES,
@@ -787,17 +811,19 @@ export async function describeAccount(store, uid, { now = new Date(), quota = FR
     /** "2028-11-23T00:00:00.000Z" o null: la UI puede decir cuándo vence. */
     expiresAt: typeof credits?.expiresAt === 'string' ? credits.expiresAt : null,
     expired,
+    emailVerified: Boolean(emailVerified),
     admin,
     /** D15: uso humano por suscripción; lo que se muestra cierra por sí solo. */
     subscribed,
     subscription: describeSubscription(profile?.subscription, now),
     state: accountState({
       humanOps,
-      quota,
+      quota: effectiveQuota,
       balanceUsd,
       totalToppedUpUsd: credits?.totalToppedUpUsd ?? 0,
       admin,
       subscribed,
+      emailVerified,
     }),
   }
 }
