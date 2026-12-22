@@ -198,7 +198,7 @@ suite('store real de Firestore', () => {
     const results = await Promise.all(
       accounts.map((owner, i) =>
         executeNoteOperation(counting, {
-          senderUid: owner, noteId: owner, kind: 'block', opId: `op_metric_${i}`, payload: block, now,
+          senderUid: owner, noteId: owner, kind: 'block', opId: `op_metric_${i}`, payload: block, now, emailVerified: true,
         })
       )
     )

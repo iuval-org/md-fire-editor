@@ -402,13 +402,15 @@ describe('consulta única de KPIs (MAU, conversión, ARPU, churn)', () => {
         totalUsd: 20,
       },
       churn: {
+        subscribers: 2,
         started: 2,
         cancelled: 1,
         paymentFailed: 1,
       },
     })
     expect(okRes.json.arpu).toBeCloseTo(6.666667, 5)
-    expect(okRes.json.churn.monthlyChurnRate).toBeCloseTo(0.3333, 4)
+    // 1 baja sobre 2 suscriptores: la cuenta que solo recargó no entra en la base.
+    expect(okRes.json.churn.monthlyChurnRate).toBe(0.5)
 
     // También verifica POST /v1/metrics/event para reportar estado renderizado.
     const eventRes = mockResponse()
@@ -571,7 +573,7 @@ describe('costo de medir', () => {
     const summary = await getMetricsSummary(store, { days: 30, now: NOW })
     expect(summary).toMatchObject({ mau: 300, paidAccounts: 30, conversionRate: 0.1 })
     expect(readDoc).toHaveBeenCalledTimes(30)
-    expect(countSince).toHaveBeenCalledTimes(3)
+    expect(countSince).toHaveBeenCalledTimes(4)
   })
 
   it('quien recarga y sigue dentro de la cuota gratuita no deja de ser cuenta paga', async () => {
@@ -808,5 +810,62 @@ describe('actividad vs webhooks y normalización mensual', () => {
     const m90 = await getMetricsSummary(store, { days: 90, now: NOW })
     expect(m30.churn.monthlyChurnRate).toBeCloseTo(0.5, 4)
     expect(m90.churn.monthlyChurnRate).toBeCloseTo(0.5 / 3, 4)
+  })
+})
+
+describe('suscripción y prepago en la misma cuenta', () => {
+  const sub = (
+    store: ReturnType<typeof createMemoryStore>,
+    uid: string,
+    status: string,
+    when: string,
+    currentPeriodEnd = PERIOD_END
+  ) =>
+    applySubscriptionEvent(
+      store,
+      { uid, provider: 'polar', eventId: `${uid}_${status}_${when.slice(0, 10)}`, status, currentPeriodEnd, eventAt: when },
+      { now: at(when) }
+    )
+  const topUp = (store: ReturnType<typeof createMemoryStore>, uid: string, when: string) =>
+    creditTopUp(store, { uid, amountUsd: 10, eventId: `ord_${uid}`, provider: 'polar', now: at(when) })
+
+  it.each([
+    [10, undefined, 'paid', true],
+    [0.5, undefined, 'low', true],
+    [0, undefined, 'free', false],
+    [10, '2026-12-20T00:00:00.000Z', 'free', false],
+  ])('al vencer el plan con saldo %s (vence %s) queda %s', async (balanceUsd, expiresAt, state, paid) => {
+    const store = createMemoryStore()
+    await topUp(store, 'u1', '2026-11-20T12:00:00.000Z')
+    await sub(store, 'u1', 'active', '2026-11-21T12:00:00.000Z', NOW.toISOString())
+    const credits = store.docs.get('credits/u1')
+    store.docs.set('credits/u1', { ...credits, balanceUsd, ...(expiresAt ? { expiresAt } : {}) })
+    await sub(store, 'u1', 'expired', NOW.toISOString(), NOW.toISOString())
+
+    expect(await store.readDoc('metricsAccounts/u1')).toMatchObject({ state, paid })
+    const daily = await store.readDoc(docPath.metricsDaily(DAY))
+    expect(daily.accountsByState[state]).toBe(1)
+    expect(daily.paidAccounts).toBe(paid ? 1 : 0)
+  })
+
+  it('el churn se mide sobre suscriptores, no sobre quienes solo recargaron', async () => {
+    const store = createMemoryStore()
+    await topUp(store, 'u_topup', NOW.toISOString())
+    await sub(store, 'u_sub', 'active', '2026-12-10T12:00:00.000Z')
+    await sub(store, 'u_sub', 'cancelled', NOW.toISOString())
+    const summary = await getMetricsSummary(store, { days: 30, now: NOW })
+    expect(summary.paidAccounts).toBe(2)
+    expect(summary.churn).toMatchObject({ subscribers: 1, cancelled: 1, monthlyChurnRate: 1 })
+  })
+
+  it('la base incluye planes vigentes sin eventos en la ventana y excluye bajas anteriores', async () => {
+    const store = createMemoryStore()
+    // Los dos pagaron hasta el 21 de enero; `u_gone` ya se había dado de baja antes.
+    await sub(store, 'u_quiet', 'active', '2026-12-01T12:00:00.000Z')
+    await sub(store, 'u_gone', 'active', '2026-12-01T12:00:00.000Z')
+    await sub(store, 'u_gone', 'cancelled', '2026-12-02T12:00:00.000Z')
+    await sub(store, 'u_gone', 'cancelled', '2026-12-20T12:00:00.000Z')
+    const week = await getMetricsSummary(store, { days: 7, now: NOW })
+    expect(week.churn).toMatchObject({ subscribers: 1, cancelled: 0, monthlyChurnRate: 0 })
   })
 })

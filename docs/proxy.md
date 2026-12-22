@@ -172,7 +172,7 @@ llega el webhook `order.paid`, con el mismo `creditTopUp` idempotente por
 | `profiles/{uid}` | `subscription` (D15): lo escribe solo el webhook; el cliente puede cambiar `name` y nunca ese campo (rules) |
 | `subscriptionEvents/{provider}_{eventId}` | idempotencia del webhook de suscripción |
 | `metricsDaily/{YYYY-MM-DD}` | contadores globales del día; solo recibe incrementos, nunca se lee en una transacción |
-| `metricsAccounts/{uid}` | estado del día, `lastActiveDay`, `lastPaidDay` y eventos ya contados hoy |
+| `metricsAccounts/{uid}` | estado del día, `lastActiveDay`, `lastPaidDay`, `subscriberThrough` y eventos ya contados hoy |
 | `metricsEvents/{id}` | evento saneado (sin títulos, cuerpos ni emails) |
 
 Desvío documentado respecto de §3.5: el stock de storage vive en
@@ -186,6 +186,9 @@ desincroniza. La cuota sí es por día.
   período contado, así que un reintento, un `updated` o un pago recuperado no duplican.
 - **MAU y cuentas pagas**: `count()` sobre `metricsAccounts` con `lastActiveDay` /
   `lastPaidDay` dentro de la ventana. El costo no depende de cuántas cuentas haya.
+- **Churn mensual**: bajas / suscriptores de la ventana (`churn.subscribers`), llevado
+  a 30 días. La base cuenta `subscriberThrough` dentro de la ventana: el fin del período
+  mientras el plan sigue vigente, o el día de la baja. Las recargas no entran.
 - **Escritura del usuario**: no toca métricas. La primera operación del día de cada
   cuenta y los cambios de estado se anotan en otra transacción, después del commit.
 - **Muros**: cuentas frenadas por día, no intentos. `kind` es `agent` si el origen es

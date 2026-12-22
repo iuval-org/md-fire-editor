@@ -4,10 +4,13 @@
 // operación) o lee.
 import {
   CREDIT_EXPIRY_MONTHS,
+  LOW_BALANCE_USD,
   MIN_TOP_UP_USD,
   creditsExpired,
+  dayKey,
   docPath,
   roundUsd,
+  spendableUsd,
 } from './core.mjs'
 import { TEAM_MAX_SEATS, TEAM_PLAN, TEAM_PRICE_USD, validTeam } from './teams.mjs'
 import {
@@ -189,6 +192,23 @@ export async function activateTeamSubscription(
   })
 }
 
+/**
+ * Último día en que la cuenta integra la base del churn (suscripciones que
+ * todavía se pueden dar de baja). Vigente: hasta el fin del período. Al darse de
+ * baja o vencer: hoy, aunque conserve el acceso ya pagado. `null` = no cambia:
+ * una baja ya contada no vuelve a entrar en la base de los meses siguientes.
+ */
+function subscriberThroughDay(previousStatus, subscription, now) {
+  const today = dayKey(now)
+  const live = (status) => status === 'active' || status === 'grace'
+  if (live(subscription.status)) {
+    const endDay = dayKey(new Date(subscription.currentPeriodEnd))
+    return endDay > today ? endDay : today
+  }
+  const cancelledNow = subscription.status === 'cancelled' && previousStatus !== 'cancelled'
+  return cancelledNow || live(previousStatus) ? today : null
+}
+
 const EVENT_ID = /^[A-Za-z0-9_-]{1,128}$/
 
 /**
@@ -263,10 +283,14 @@ export async function applySubscriptionEvent(
         }
       }
       const isPaid = nextStatus === 'active' || nextStatus === 'grace' || nextStatus === 'cancelled'
+      // Sin plan manda el prepago: quien tiene saldo sigue siendo cuenta paga.
+      const balanceUsd = isPaid ? 0 : spendableUsd(await tx.get(docPath.credits(uid)), now)
+      const lapsedState = balanceUsd <= 0 ? 'free' : balanceUsd < LOW_BALANCE_USD ? 'low' : 'paid'
       await applyMetricsUpdateTx(tx, {
         uid,
-        state: isPaid ? 'subscribed' : 'free',
-        paid: isPaid,
+        state: isPaid ? 'subscribed' : lapsedState,
+        paid: isPaid || balanceUsd > 0,
+        subscriberThrough: subscriberThroughDay(previousStatus, next.subscription, now),
         activity: false,
         revenue: subscriptionUsd > 0 ? { subscriptionUsd } : null,
         event: metricEvent,

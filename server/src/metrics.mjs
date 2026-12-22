@@ -222,6 +222,7 @@ export async function applyMetricsUpdateTx(
     uid = null,
     state = null,
     paid = null,
+    subscriberThrough = null,
     activity = true,
     event = null,
     once = null,
@@ -273,6 +274,11 @@ export async function applyMetricsUpdateTx(
       })
       changed = true
     }
+  }
+
+  if (hasUid && subscriberThrough) {
+    account.subscriberThrough = subscriberThrough
+    changed = true
   }
 
   const seen = prev?.eventsDay === day && Array.isArray(prev.eventsSeen) ? prev.eventsSeen : []
@@ -392,12 +398,13 @@ export function windowDaysList(days = 30, now = new Date()) {
 export async function getMetricsSummary(store, { days = 30, now = new Date() } = {}) {
   const dayList = windowDaysList(days, now)
   // La ventana termina hoy, así que "activa en la ventana" es "último día activo
-  // dentro de la ventana": dos `count()` y un documento por día, sin importar
+  // dentro de la ventana": unos `count()` y un documento por día, sin importar
   // cuántas cuentas haya.
-  const [mau, paidAccounts, activePaidAccounts, ...dailyDocs] = await Promise.all([
+  const [mau, paidAccounts, activePaidAccounts, subscribers, ...dailyDocs] = await Promise.all([
     store.countSince(docPath.metricsAccounts(), 'lastActiveDay', dayList[0]),
     store.countSince(docPath.metricsAccounts(), 'lastPaidDay', dayList[0]),
     store.countSince(docPath.metricsAccounts(), 'lastActivePaidDay', dayList[0]),
+    store.countSince(docPath.metricsAccounts(), 'subscriberThrough', dayList[0]),
     ...dayList.map((day) => store.readDoc(docPath.metricsDaily(day))),
   ])
 
@@ -456,10 +463,12 @@ export async function getMetricsSummary(store, { days = 30, now = new Date() } =
   const totalRevenueUsd = roundUsd(subscriptionRevenueUsd + topupRevenueUsd)
   const conversionRate = mau > 0 ? roundRate(activePaidAccounts / mau) : 0
   const arpu = paidAccounts > 0 ? roundUsd(totalRevenueUsd / paidAccounts) : 0
-  const churnBase = Math.max(paidAccounts, started)
+  // Solo suscriptores: quien nada más recargó no puede darse de baja. Una cuenta
+  // que se da de baja dos veces en la ventana no lleva la tasa por encima de 1.
+  const churned = Math.min(cancelled, subscribers)
   const windowMonths = dayList.length / 30
   const monthlyChurnRate =
-    churnBase > 0 && windowMonths > 0 ? roundRate(cancelled / churnBase / windowMonths) : 0
+    subscribers > 0 ? roundRate(churned / subscribers / windowMonths) : 0
 
   return {
     windowDays: dayList.length,
@@ -475,6 +484,7 @@ export async function getMetricsSummary(store, { days = 30, now = new Date() } =
     },
     arpu,
     churn: {
+      subscribers,
       started,
       cancelled,
       paymentFailed,
