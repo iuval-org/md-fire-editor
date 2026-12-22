@@ -46,6 +46,7 @@ pub fn run() {
             commands::list_folders,
             commands::settings,
             commands::app_info,
+            commands::get_strings,
             commands::open_folder,
         ])
         .setup(|app| {

@@ -380,7 +380,7 @@ pub fn id_token(force: bool) -> Result<(String, Credentials)> {
         if !token.is_empty() {
             let mut creds = load_credentials().unwrap_or_default();
             if creds.uid.is_empty() {
-                creds.uid = "token-externo".to_string();
+                creds.uid = "external-token".to_string();
             }
             return Ok((token, creds));
         }

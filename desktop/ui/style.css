@@ -312,6 +312,11 @@ select {
   font-size: 12px;
 }
 
+/* La ventana no se pinta hasta tener los textos del catálogo (`app.js`). */
+.i18n-pending body {
+  visibility: hidden;
+}
+
 /* El muro de cuota no es un fallo: se avisa en tono de advertencia, no de error. */
 .notice {
   margin: 0;

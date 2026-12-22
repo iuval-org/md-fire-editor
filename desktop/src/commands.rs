@@ -202,6 +202,13 @@ pub fn app_info() -> AppInfo {
     }
 }
 
+/// Textos de la ventana en el idioma activo. El webview no tiene catálogo
+/// propio: `app.js` los pide una vez al cargar y los aplica por `data-i18n`.
+#[tauri::command]
+pub fn get_strings() -> i18n::UiStrings {
+    i18n::ui_strings()
+}
+
 /// Abre la carpeta en el explorador de archivos del sistema.
 #[tauri::command]
 pub fn open_folder(path: String) -> Result<()> {

@@ -1,5 +1,5 @@
 //! Un solo tipo de error para todo el motor: los mensajes se muestran tal cual
-//! en la UI, así que están en español y son accionables.
+//! en la UI, así que salen del catálogo (`i18n.rs`) y son accionables.
 
 use serde::{Deserialize, Serialize};
 use crate::i18n;

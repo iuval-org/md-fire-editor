@@ -10,10 +10,15 @@
 //!   2. Add `("xx", include_str!("../locales/xx.json"))` to `CATALOGUES`.
 //!   3. `cargo test` automatically enforces key and placeholder parity.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
+use serde::Serialize;
+
 pub const DEFAULT_LOCALE: &str = "en";
+
+/// Keys with this prefix belong to the window (`desktop/ui/`).
+const UI_PREFIX: &str = "ui.";
 
 const CATALOGUES: &[(&str, &str)] = &[("en", include_str!("../locales/en.json"))];
 
@@ -50,17 +55,23 @@ fn load_map(raw: &str) -> HashMap<String, String> {
     serde_json::from_str(raw).expect("desktop i18n catalogue must be valid JSON")
 }
 
+/// Every registered catalogue, parsed once.
+fn catalogues() -> &'static HashMap<&'static str, HashMap<String, String>> {
+    static ALL: OnceLock<HashMap<&'static str, HashMap<String, String>>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        CATALOGUES
+            .iter()
+            .map(|&(code, raw)| (code, load_map(raw)))
+            .collect()
+    })
+}
+
 fn en_catalogue() -> &'static HashMap<String, String> {
-    static EN: OnceLock<HashMap<String, String>> = OnceLock::new();
-    EN.get_or_init(|| load_map(CATALOGUES[0].1))
+    &catalogues()[DEFAULT_LOCALE]
 }
 
 fn catalogue_for(locale: &str) -> &'static HashMap<String, String> {
-    if locale == DEFAULT_LOCALE {
-        return en_catalogue();
-    }
-    // Future catalogues can be lazily cached here when added to `CATALOGUES`.
-    en_catalogue()
+    catalogues().get(locale).unwrap_or_else(|| en_catalogue())
 }
 
 pub fn t(key: &str) -> String {
@@ -77,6 +88,25 @@ pub fn tf(key: &str, args: &[(&str, &str)]) -> String {
         out = out.replace(&format!("{{{name}}}"), value);
     }
     out
+}
+
+/// What the window needs to paint itself: the active locale (for `lang`, dates
+/// and plural rules) and every `ui.*` string.
+#[derive(Debug, Clone, Serialize)]
+pub struct UiStrings {
+    pub locale: &'static str,
+    pub strings: BTreeMap<String, String>,
+}
+
+pub fn ui_strings() -> UiStrings {
+    UiStrings {
+        locale: current_locale(),
+        strings: en_catalogue()
+            .keys()
+            .filter(|key| key.starts_with(UI_PREFIX))
+            .map(|key| (key.clone(), t(key)))
+            .collect(),
+    }
 }
 
 #[cfg(test)]
@@ -122,6 +152,16 @@ mod tests {
             tf("tray.tooltipPending", &[("pending", "3")]),
             "FireMD Sync - 3 pending upload"
         );
+    }
+
+    #[test]
+    fn the_window_gets_every_ui_string_and_nothing_else() {
+        let payload = ui_strings();
+        assert_eq!(payload.locale, "en");
+        assert_eq!(payload.strings["ui.sync.now"], "Sync now");
+        assert!(payload.strings.keys().all(|key| key.starts_with(UI_PREFIX)));
+        let expected = en_catalogue().keys().filter(|key| key.starts_with(UI_PREFIX));
+        assert_eq!(payload.strings.len(), expected.count());
     }
 
     #[test]

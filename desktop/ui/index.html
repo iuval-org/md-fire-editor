@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="i18n-pending">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -28,32 +28,37 @@
         </svg>
         <div>
           <h1>FireMD Sync</h1>
-          <p class="sub">Your local folder and FireMD, in both directions</p>
+          <p class="sub" data-i18n="ui.tagline"></p>
         </div>
       </div>
-      <span id="pill" class="pill" aria-live="polite">Starting...</span>
+      <span id="pill" class="pill" aria-live="polite" data-i18n="ui.pill.starting"></span>
     </header>
 
     <main>
       <section class="card" aria-labelledby="account-title">
         <div class="card-head">
-          <h2 id="account-title">Account</h2>
-          <span id="account-state" class="muted">Signed out</span>
+          <h2 id="account-title" data-i18n="ui.account.title"></h2>
+          <span id="account-state" class="muted" data-i18n="ui.account.signedOut"></span>
         </div>
         <div id="account-out" class="stack">
-          <p class="hint">
-            Sign in with your site account. Your browser opens, you authorize with Google, and you
-            return to the app ready to go: your folders appear right away.
-          </p>
-          <button id="login-account" class="btn primary" type="button">Sign in with my account</button>
+          <p class="hint" data-i18n="ui.account.hint"></p>
+          <button
+            id="login-account"
+            class="btn primary"
+            type="button"
+            data-i18n="ui.account.signIn"
+          ></button>
           <details class="agent">
-            <summary>Connect as an agent (separate account)</summary>
-            <p class="hint">
-              An agent has its own account, not yours: it only sees notes in the folder you share
-              with it. Useful for automation or an assistant. Generate the code and paste it in the
-              web app under <strong>AI agents</strong> on that folder.
+            <summary data-i18n="ui.agent.summary"></summary>
+            <p class="hint" data-i18n="ui.agent.hint">
+              <strong data-i18n="ui.agent.menuName" data-i18n-slot="menu"></strong>
             </p>
-            <button id="login" class="btn ghost" type="button">Generate agent code</button>
+            <button
+              id="login"
+              class="btn ghost"
+              type="button"
+              data-i18n="ui.agent.generate"
+            ></button>
           </details>
         </div>
         <div id="account-in" class="stack" hidden>
@@ -61,67 +66,77 @@
           <div id="agent-block" class="stack" hidden>
             <div class="row">
               <code id="uid" class="code"></code>
-              <button id="copy" class="btn ghost" type="button">Copy uid</button>
+              <button id="copy" class="btn ghost" type="button" data-i18n="ui.agent.copy"></button>
             </div>
-            <p class="hint">
-              This uid must be added as a folder member under <strong>AI agents</strong>. If it is
-              not listed, ask the folder owner for access.
+            <p class="hint" data-i18n="ui.agent.uidHint">
+              <strong data-i18n="ui.agent.menuName" data-i18n-slot="menu"></strong>
             </p>
           </div>
-          <button id="logout" class="btn ghost danger" type="button">Sign out</button>
+          <button
+            id="logout"
+            class="btn ghost danger"
+            type="button"
+            data-i18n="ui.account.signOut"
+          ></button>
         </div>
       </section>
 
       <section class="card" aria-labelledby="vault-title">
         <div class="card-head">
-          <h2 id="vault-title">Base folder</h2>
-          <button id="reveal" class="btn ghost" type="button" disabled>Open</button>
+          <h2 id="vault-title" data-i18n="ui.vault.title"></h2>
+          <button
+            id="reveal"
+            class="btn ghost"
+            type="button"
+            data-i18n="ui.vault.open"
+            disabled
+          ></button>
         </div>
-        <p id="vault-path" class="path empty">No folder selected</p>
+        <p id="vault-path" class="path empty" data-i18n="ui.vault.none"></p>
         <div class="row">
-          <button id="pick" class="btn primary" type="button">Choose folder...</button>
+          <button id="pick" class="btn primary" type="button" data-i18n="ui.vault.choose"></button>
         </div>
-        <p class="hint">
-          Notes are written here as <code>.md</code> (and boards as <code>.canvas</code>). You can
-          open it with Obsidian.
+        <p class="hint" data-i18n="ui.vault.hint">
+          <code data-i18n-slot="note">.md</code>
+          <code data-i18n-slot="canvas">.canvas</code>
         </p>
       </section>
 
       <section class="card" aria-labelledby="sync-title">
         <div class="card-head">
-          <h2 id="sync-title">Sync</h2>
-          <span id="sync-state" class="muted">Stopped</span>
+          <h2 id="sync-title" data-i18n="ui.sync.title"></h2>
+          <span id="sync-state" class="muted" data-i18n="ui.sync.stopped"></span>
         </div>
         <div class="row">
           <label class="switch">
             <input id="auto" type="checkbox" />
-            <span>Automatic</span>
+            <span data-i18n="ui.sync.automatic"></span>
           </label>
           <label class="field">
-            <span>every</span>
+            <span data-i18n="ui.sync.every"></span>
             <select id="interval">
-              <option value="5">5 s</option>
-              <option value="15">15 s</option>
-              <option value="30">30 s</option>
-              <option value="60">1 min</option>
-              <option value="300">5 min</option>
+              <option value="5" data-i18n="ui.sync.every5s"></option>
+              <option value="15" data-i18n="ui.sync.every15s"></option>
+              <option value="30" data-i18n="ui.sync.every30s"></option>
+              <option value="60" data-i18n="ui.sync.every1min"></option>
+              <option value="300" data-i18n="ui.sync.every5min"></option>
             </select>
           </label>
-          <button id="sync" class="btn primary" type="button">Sync now</button>
+          <button id="sync" class="btn primary" type="button" data-i18n="ui.sync.now"></button>
         </div>
-        <p id="last-sync" class="muted small">Not synced yet</p>
+        <p id="last-sync" class="muted small" data-i18n="ui.sync.never"></p>
       </section>
 
       <section class="card" aria-labelledby="report-title">
         <div class="card-head">
-          <h2 id="report-title">Last result</h2>
+          <h2 id="report-title" data-i18n="ui.report.title"></h2>
         </div>
         <dl id="counters" class="counters">
-          <div><dt>Pulled</dt><dd id="count-pulled">0</dd></div>
-          <div><dt>Pushed</dt><dd id="count-pushed">0</dd></div>
-          <div><dt>Created</dt><dd id="count-created">0</dd></div>
-          <div><dt>Conflicts</dt><dd id="count-conflicts">0</dd></div>
-          <div><dt>Pending</dt><dd id="count-pending">0</dd></div>
+          <div><dt data-i18n="ui.report.pulled"></dt><dd id="count-pulled">0</dd></div>
+          <div><dt data-i18n="ui.report.pushed"></dt><dd id="count-pushed">0</dd></div>
+          <div><dt data-i18n="ui.report.created"></dt><dd id="count-created">0</dd></div>
+          <div><dt data-i18n="ui.report.conflicts"></dt><dd id="count-conflicts">0</dd></div>
+          <div><dt data-i18n="ui.report.pending"></dt><dd id="count-pending">0</dd></div>
         </dl>
         <ul id="conflicts" class="conflicts" hidden></ul>
         <p id="notice" class="notice" hidden></p>
@@ -131,9 +146,7 @@
 
     <footer>
       <span id="version" class="muted small"></span>
-      <span class="muted small"
-        >Closing the window does not stop sync: it keeps running in the tray.</span
-      >
+      <span class="muted small" data-i18n="ui.footer.tray"></span>
     </footer>
 
     <script src="app.js"></script>

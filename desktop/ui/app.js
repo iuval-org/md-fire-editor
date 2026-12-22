@@ -8,6 +8,43 @@ let actionError = null;
 let status = null;
 let waitingForBrowser = false;
 
+/**
+ * Textos de la ventana. Viven en `desktop/locales/*.json` y llegan por el comando
+ * `get_strings`, ya resueltos al idioma activo: acá no hay ninguna copia.
+ */
+let locale = "en";
+let strings = {};
+
+/** Igual que `i18n::t` en Rust: una key sin texto se muestra tal cual. */
+function t(key, params = {}) {
+  return (strings[key] ?? key).replace(/\{(\w+)\}/g, (match, name) =>
+    name in params ? String(params[name]) : match
+  );
+}
+
+/** Plural según las reglas del idioma: `<key>.one`, `<key>.other`, … */
+function tCount(key, count) {
+  const form = `${key}.${new Intl.PluralRules(locale).select(count)}`;
+  return t(form in strings ? form : `${key}.other`, { count });
+}
+
+/**
+ * Pone el texto de cada `data-i18n`. Un hijo con `data-i18n-slot="x"` ocupa el
+ * lugar de `{x}`: el markup queda en el HTML y cada idioma ordena la frase.
+ */
+function applyStrings() {
+  document.documentElement.lang = locale;
+  for (const node of document.querySelectorAll("[data-i18n]")) {
+    const slots = new Map(
+      [...node.querySelectorAll("[data-i18n-slot]")].map((slot) => [slot.dataset.i18nSlot, slot])
+    );
+    const parts = t(node.dataset.i18n).split(/\{(\w+)\}/);
+    node.replaceChildren(
+      ...parts.map((part, index) => (index % 2 ? (slots.get(part) ?? `{${part}}`) : part))
+    );
+  }
+}
+
 function setText(id, text) {
   const node = el(id);
   if (node && node.textContent !== text) node.textContent = text;
@@ -25,47 +62,47 @@ function setPill(text, state) {
 }
 
 function formatTime(milliseconds) {
-  if (!milliseconds) return "Not synced yet";
+  if (!milliseconds) return t("ui.sync.never");
   const date = new Date(milliseconds);
-  const time = date.toLocaleTimeString("en", {
+  const time = date.toLocaleTimeString(locale, {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
   });
-  return `Last sync: ${time}`;
+  return t("ui.sync.last", { time });
 }
 
 /** Qué muro puso el proxy, en una frase. */
 function wallMessage(wall) {
-  if (wall.state === "storage-over") return "Account reached the 100 MB limit.";
-  if (wall.state === "free-exhausted") return "Daily free quota exhausted.";
-  if (wall.state === "pay-exhausted") return "Out of credits.";
-  return "The cloud is not accepting more writes.";
+  if (wall.state === "storage-over") return t("ui.wall.storageOver");
+  if (wall.state === "free-exhausted") return t("ui.wall.freeExhausted");
+  if (wall.state === "pay-exhausted") return t("ui.wall.payExhausted");
+  return t("ui.wall.default");
 }
 
 function renewText(renewsAt) {
   if (!renewsAt) return "";
   const date = new Date(renewsAt);
   if (Number.isNaN(date.getTime())) return "";
-  const when = date.toLocaleString("en", {
+  const when = date.toLocaleString(locale, {
     day: "2-digit",
     month: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
   });
-  return ` Resets on ${when}.`;
+  return t("ui.wall.renews", { when });
 }
 
 function render(next) {
   status = next;
 
-  if (waitingForBrowser) setPill("Waiting for browser...", "busy");
-  else if (!next.logged_in) setPill("Signed out", "error");
-  else if (next.syncing) setPill("Syncing...", "busy");
-  else if (next.paused) setPill("Out of quota / credits", "error");
-  else if (next.last_error) setPill("Error", "error");
-  else if (!next.vault) setPill("No folder", "error");
-  else setPill("Up to date", "ok");
+  if (waitingForBrowser) setPill(t("ui.pill.waitingBrowser"), "busy");
+  else if (!next.logged_in) setPill(t("ui.pill.signedOut"), "error");
+  else if (next.syncing) setPill(t("ui.pill.syncing"), "busy");
+  else if (next.paused) setPill(t("ui.pill.paused"), "error");
+  else if (next.last_error) setPill(t("ui.pill.error"), "error");
+  else if (!next.vault) setPill(t("ui.pill.noFolder"), "error");
+  else setPill(t("ui.pill.upToDate"), "ok");
 
   const account = Boolean(next.account);
   setHidden("account-out", next.logged_in);
@@ -74,13 +111,19 @@ function render(next) {
   setHidden("account-email", !account);
   setText(
     "account-state",
-    next.logged_in ? (account ? "Account connected" : "Agent connected") : "Signed out"
+    t(
+      !next.logged_in
+        ? "ui.account.signedOut"
+        : account
+          ? "ui.account.accountConnected"
+          : "ui.account.agentConnected"
+    )
   );
-  setText("account-email", account && next.email ? `Signed in as ${next.email}` : "");
+  setText("account-email", account && next.email ? t("ui.account.signedInAs", { email: next.email }) : "");
   setText("uid", next.uid ?? "");
 
   const vaultPath = el("vault-path");
-  vaultPath.textContent = next.vault ?? "No folder selected";
+  vaultPath.textContent = next.vault ?? t("ui.vault.none");
   vaultPath.classList.toggle("empty", !next.vault);
   el("reveal").disabled = !next.vault;
 
@@ -89,7 +132,10 @@ function render(next) {
   const interval = el("interval");
   if (interval.value !== String(next.interval_secs)) interval.value = String(next.interval_secs);
 
-  setText("sync-state", next.syncing ? "Syncing..." : next.auto ? "Automatic" : "Manual");
+  setText(
+    "sync-state",
+    t(next.syncing ? "ui.sync.syncing" : next.auto ? "ui.sync.automatic" : "ui.sync.manual")
+  );
   setText("last-sync", formatTime(next.last_sync));
 
   const report = next.last_report;
@@ -106,10 +152,11 @@ function render(next) {
   setHidden("notice", !wall);
   if (wall) {
     const pending = next.pending ?? 0;
-    const waiting = pending
-      ? ` ${pending} file${pending === 1 ? "" : "s"} pending upload.`
-      : "";
-    setText("notice", `${wallMessage(wall)}${waiting}${renewText(wall.renews_at)}`);
+    const waiting = pending ? tCount("ui.wall.pending", pending) : "";
+    setText(
+      "notice",
+      [wallMessage(wall), waiting, renewText(wall.renews_at)].filter(Boolean).join(" ")
+    );
   }
 
   const conflicts = el("conflicts");
@@ -132,7 +179,7 @@ async function refresh() {
   try {
     render(await invoke("status"));
   } catch (error) {
-    setPill("No connection to engine", "error");
+    setPill(t("ui.pill.noEngine"), "error");
     setText("error", String(error));
     setHidden("error", false);
   }
@@ -148,7 +195,7 @@ async function run(action) {
     actionError = typeof error === "string" ? error : (error?.message ?? String(error));
     setHidden("error", false);
     setText("error", actionError);
-    setPill("Error", "error");
+    setPill(t("ui.pill.error"), "error");
     return null;
   }
 }
@@ -189,7 +236,7 @@ el("login-account").addEventListener("click", async () => {
   if (button.disabled) return;
   button.disabled = true;
   waitingForBrowser = true;
-  setPill("Waiting for browser...", "busy");
+  setPill(t("ui.pill.waitingBrowser"), "busy");
   try {
     await run(() => invoke("login_account"));
   } finally {
@@ -206,9 +253,9 @@ el("copy").addEventListener("click", async () => {
   if (!uid) return;
   const copied = await copyText(uid);
   const button = el("copy");
-  button.textContent = copied ? "Copied" : "Could not copy";
+  button.textContent = t(copied ? "ui.agent.copied" : "ui.agent.copyFailed");
   setTimeout(() => {
-    button.textContent = "Copy uid";
+    button.textContent = t("ui.agent.copy");
   }, 1600);
 });
 
@@ -237,5 +284,15 @@ invoke("app_info")
   .then((info) => setText("version", `v${info.version}`))
   .catch(() => {});
 
-refresh();
-setInterval(refresh, 1000);
+async function start() {
+  try {
+    ({ locale, strings } = await invoke("get_strings"));
+  } finally {
+    applyStrings();
+    document.documentElement.classList.remove("i18n-pending");
+    await refresh();
+    setInterval(refresh, 1000);
+  }
+}
+
+start();
