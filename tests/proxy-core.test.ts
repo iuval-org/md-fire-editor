@@ -10,16 +10,20 @@ import {
   HARD_MAX_MARKDOWN,
   MAX_TITLE_CHARS,
   PRICES,
+  PROXY_OP_TTL_DAYS,
   STORAGE_LIMIT_BYTES,
   accountState,
   aggregateStorage,
   chargeFor,
+  creditsExpired,
   dayKey,
   deleteNoteOperation,
   describeAccount,
   executeNoteOperation,
+  proxyOpExpiry,
   renewalAt,
   roundUsd,
+  spendableUsd,
 } from '../server/src/core.mjs'
 import { creditTopUp, expiryFrom } from '../server/src/billing.mjs'
 import { createMemoryStore } from '../server/src/memory.mjs'
@@ -92,6 +96,20 @@ describe('precio y cuota', () => {
     expect(accountState({ humanOps: FREE_HUMAN_OPS - 1000, admin: true })).toBe('admin')
   })
 
+  it('un saldo vencido vale 0 (D3)', () => {
+    const vencido = { balanceUsd: 5, expiresAt: '2026-11-23T09:00:00.000Z' }
+    expect(creditsExpired(vencido, now)).toBe(true)
+    expect(spendableUsd(vencido, now)).toBe(0)
+    expect(creditsExpired({ balanceUsd: 5 }, now)).toBe(false)
+    expect(spendableUsd({ balanceUsd: 5 }, now)).toBe(5)
+    // Un `expiresAt` que no parsea no vence: congelaría la cuenta sin motivo.
+    expect(creditsExpired({ balanceUsd: 5, expiresAt: 'mañana' }, now)).toBe(false)
+    expect(spendableUsd({ balanceUsd: 5, expiresAt: 'mañana' }, now)).toBe(5)
+    // El vencimiento exacto ya no deja gastar.
+    expect(spendableUsd({ balanceUsd: 5, expiresAt: now.toISOString() }, now)).toBe(0)
+    expect(spendableUsd({ balanceUsd: 5, expiresAt: '2026-11-23T10:00:01.000Z' }, now)).toBe(5)
+  })
+
   it('los packs y el mínimo son los del documento', () => {
     expect([...CREDIT_PACKS]).toEqual([5, 20])
     expect(FREE_HUMAN_OPS).toBe(6000)
@@ -107,6 +125,52 @@ describe('precio y cuota', () => {
     // El muro humano llega recién a las 6.000.
     expect(accountState({ humanOps: FREE_HUMAN_OPS })).toBe('free')
     expect(accountState({ humanOps: FREE_HUMAN_OPS + 1, balanceUsd: 0 })).toBe('free-exhausted')
+  })
+})
+
+// Ticket #16 (P1): `credits/{uid}.expiresAt` se escribía a 24 meses y nadie lo
+// miraba. Un saldo vencido no se gasta y se reporta como 0, sin perder el
+// documento (el libro sigue explicando de dónde vino).
+describe('saldo vencido (P1 #16)', () => {
+  const expiredCredits = { balanceUsd: 9, totalToppedUpUsd: 9, expiresAt: '2026-01-01T00:00:00.000Z' }
+
+  it('no se gasta: rechaza con pay-exhausted y no escribe el bloque', async () => {
+    const store = seed({
+      'credits/owner': expiredCredits,
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: FREE_HUMAN_OPS },
+    })
+    const result = await op(store)
+
+    expect(result).toMatchObject({
+      ok: false,
+      status: 402,
+      error: 'no-funds',
+      state: 'pay-exhausted',
+      balanceUsd: 0,
+      expired: true,
+    })
+    expect(store.docs.has('notes/n1/updates/op_aaaaaaaaaaaa')).toBe(false)
+    // El saldo nominal sigue ahí: no se borra plata del libro al vencer.
+    expect(store.docs.get('credits/owner')).toMatchObject({ balanceUsd: 9 })
+  })
+
+  it('dentro de la cuota escribe igual y no borra el saldo nominal', async () => {
+    const store = seed({ 'credits/owner': expiredCredits })
+    const result = await op(store)
+
+    expect(result.ok).toBe(true)
+    expect(result.balanceUsd).toBe(0)
+    expect(result.expired).toBe(true)
+    expect(store.docs.has('notes/n1/updates/op_aaaaaaaaaaaa')).toBe(true)
+    expect(store.docs.get('credits/owner')).toMatchObject({ balanceUsd: 9 })
+  })
+
+  it('un reintento idempotente tampoco reporta saldo gastable', async () => {
+    const store = seed({ 'credits/owner': expiredCredits })
+    await op(store)
+    const again = await op(store)
+
+    expect(again).toMatchObject({ ok: true, idempotent: true, balanceUsd: 0, expired: true })
   })
 })
 
@@ -328,6 +392,43 @@ describe('validación y muro de storage', () => {
     expect(store.docs.has('notes/n1/body/main')).toBe(false)
   })
 
+  it('una cuenta con saldo escribe por encima de los 100 MB', async () => {
+    const store = seed({
+      'allowance/owner': { storageBytes: STORAGE_LIMIT_BYTES },
+      'credits/owner': { balanceUsd: 1 },
+    })
+    const result = await executeNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      kind: 'body',
+      opId: 'op_bodystoraggg',
+      payload: { markdown: 'x'.repeat(10) },
+      now,
+    })
+
+    // El muro es antabuso de la cuenta gratis, no facturación (P1 #16).
+    expect(result.ok).toBe(true)
+    expect(store.docs.get('allowance/owner')).toMatchObject({ storageBytes: STORAGE_LIMIT_BYTES + 10 })
+  })
+
+  it('un saldo vencido no abre el muro', async () => {
+    const store = seed({
+      'allowance/owner': { storageBytes: STORAGE_LIMIT_BYTES },
+      'credits/owner': { balanceUsd: 5, expiresAt: '2026-01-01T00:00:00.000Z' },
+    })
+    const result = await executeNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      kind: 'body',
+      opId: 'op_bodyvencidx',
+      payload: { markdown: 'x'.repeat(10) },
+      now,
+    })
+
+    expect(result).toMatchObject({ ok: false, status: 402, state: 'storage-over' })
+    expect(store.docs.get('allowance/owner')).toMatchObject({ storageBytes: STORAGE_LIMIT_BYTES })
+  })
+
   it('acepta la escritura que entra justo bajo el muro', async () => {
     const store = seed({ 'allowance/owner': { storageBytes: STORAGE_LIMIT_BYTES - 10 } })
     const result = await executeNoteOperation(store, {
@@ -413,6 +514,48 @@ describe('validación del body (P0: topes alineados con firestore.rules)', () =>
   })
 })
 
+// Ticket #16 (P1): el recibo de idempotencia no tenía vencimiento y se
+// acumulaba para siempre. `expireAt` + la política TTL de `firestore.indexes.json`
+// lo borran a los 7 días.
+describe('TTL de proxyOps (P1 #16)', () => {
+  it('el recibo de un body vence a los 7 días', async () => {
+    const store = seed()
+    const result = await executeNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      kind: 'body',
+      opId: 'op_bodytttttttt',
+      payload: { markdown: 'hola' },
+      now,
+    })
+
+    expect(result.ok).toBe(true)
+    const receipt = store.docs.get('proxyOps/owner_op_bodytttttttt')
+    expect(receipt).toMatchObject({ kind: 'body', writes: 3, deletes: 0, ops: 3, id: 'op_bodytttttttt' })
+    expect(receipt?.expireAt).toBeInstanceOf(Date)
+    expect(receipt?.expireAt.getTime()).toBe(now.getTime() + PROXY_OP_TTL_DAYS * 24 * 60 * 60 * 1000)
+    expect(proxyOpExpiry(now).getTime()).toBe(receipt?.expireAt.getTime())
+  })
+
+  it('el recibo de una compactación cuenta los borrados', async () => {
+    const store = seed({ 'notes/n1/updates/b1': { v: 1, jid: 1 } })
+    const result = await executeNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      kind: 'compact',
+      opId: 'op_compactttttt',
+      payload: {
+        blockIds: ['b1'],
+        manifest: { epoch: 1, snapshot: 'AAAA', stateVector: 'BBBB', jid: 1, bytes: 1, clientId: 1 },
+      },
+      now,
+    })
+
+    expect(result.ok).toBe(true)
+    expect(store.docs.get('proxyOps/owner_op_compactttttt')).toMatchObject({ ops: 2, writes: 1, deletes: 1 })
+  })
+})
+
 describe('recargas (E6)', () => {
   it('acredita saldo, escribe el libro y vence a 24 meses', async () => {
     const store = seed()
@@ -484,8 +627,25 @@ describe('lectura del estado', () => {
       remaining: FREE_HUMAN_OPS - 3,
       storageBytes: 2048,
       balanceUsd: 1.25,
+      expiresAt: null,
+      expired: false,
       state: 'free',
       admin: false,
+    })
+  })
+
+  it('reporta 0 y `expired` cuando el saldo venció (P1 #16)', async () => {
+    const store = seed({
+      'credits/owner': { balanceUsd: 4, expiresAt: '2026-11-01T00:00:00.000Z' },
+    })
+    const account = await describeAccount(store, 'owner', { now })
+
+    // Es el criterio de aceptación: no se puede gastar y `/v1/account` dice 0.
+    expect(account).toMatchObject({
+      balanceUsd: 0,
+      expired: true,
+      expiresAt: '2026-11-01T00:00:00.000Z',
+      state: 'free',
     })
   })
 })
@@ -586,6 +746,22 @@ describe('compactación por el proxy (E5)', () => {
 
     expect(result).toMatchObject({ ok: false, status: 403, error: 'forbidden' })
     expect(store.docs.has('notes/n1/updates/b1')).toBe(true)
+  })
+
+  it('el asiento de una compactación suma escrituras y borrados', async () => {
+    const store = seed({
+      'notes/n1/updates/b1': blockDoc(1),
+      'notes/n1/updates/b2': blockDoc(2),
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: FREE_HUMAN_OPS - 1 },
+      'credits/owner': { balanceUsd: 1 },
+    })
+    const result = await compact(store)
+
+    expect(result.ok).toBe(true)
+    const ledger = [...store.docs.entries()].filter(([path]) => path.startsWith('credits/owner/ledger/'))
+    expect(ledger).toHaveLength(1)
+    // 1 escritura (manifest) + 2 borrados, no solo `writes` (P1 #16).
+    expect(ledger[0][1]).toMatchObject({ kind: 'usage', opKind: 'compact', writes: 1, deletes: 2, ops: 3 })
   })
 
   it('el mismo opId no vuelve a borrar ni a cobrar', async () => {
