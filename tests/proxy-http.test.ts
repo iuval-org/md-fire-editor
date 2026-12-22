@@ -477,9 +477,26 @@ describe('suscripción individual por HTTP (D15)', () => {
     const response = await fetch(`${base}/v1/account`, { headers: { Authorization: 'Bearer good' } })
     expect(await response.json()).toMatchObject({
       subscribed: true,
+      mode: 'live',
       state: 'subscribed',
       subscription: { status: 'grace', active: true, currentPeriodEnd: periodEnd, priceUsd: 5 },
     })
+  })
+
+  it('expone mode: free para cuentas gratis y mode: live para pagas y admin (D1)', async () => {
+    await start()
+    const freeRes = await fetch(`${base}/v1/account`, { headers: { Authorization: 'Bearer good' } })
+    expect(await freeRes.json()).toMatchObject({ mode: 'free', state: 'free' })
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+
+    await start({ 'credits/owner': { balanceUsd: 5, totalToppedUpUsd: 5 } })
+    const paidRes = await fetch(`${base}/v1/account`, { headers: { Authorization: 'Bearer good' } })
+    expect(await paidRes.json()).toMatchObject({ mode: 'live' })
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+
+    await start({ 'admins/owner': { enabled: true } })
+    const adminRes = await fetch(`${base}/v1/account`, { headers: { Authorization: 'Bearer good' } })
+    expect(await adminRes.json()).toMatchObject({ mode: 'live', state: 'admin', admin: true })
   })
 })
 

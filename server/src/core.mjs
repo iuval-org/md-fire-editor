@@ -232,6 +232,14 @@ export function accountState({
 }
 
 /**
+ * Modo de colaboración (D1): tiempo real pago (`live`) para cuentas admin,
+ * suscriptas o con saldo; liviano (`free`) para el resto.
+ */
+export function collabMode({ admin = false, subscribed = false, balanceUsd = 0 } = {}) {
+  return admin || subscribed || balanceUsd > 0 ? 'live' : 'free'
+}
+
+/**
  * Escritura humana contada hoy. `opsUsed` es el nombre viejo del mismo campo
  * (el proxy solo cuenta escritura humana), así que un bucket escrito antes del
  * split de cuotas se sigue leyendo sin migración.
@@ -484,6 +492,7 @@ export async function executeNoteOperation(store, input) {
         balanceUsd,
         expired,
         subscribed,
+        mode: collabMode({ admin, subscribed, balanceUsd: roundUsd(credits.balanceUsd ?? 0) }),
         state: accountState({
           humanOps,
           quota,
@@ -697,6 +706,7 @@ export async function executeNoteOperation(store, input) {
       expired,
       ...(teamId ? { teamId } : {}),
       subscribed,
+      mode: collabMode({ admin, subscribed, balanceUsd }),
       state: accountState({
         humanOps,
         quota: effectiveQuota,
@@ -870,6 +880,7 @@ export async function describeAccount(
     /** D15: uso humano por suscripción; lo que se muestra cierra por sí solo. */
     subscribed,
     subscription: describeSubscription(profile?.subscription, now),
+    mode: collabMode({ admin, subscribed, balanceUsd }),
     state: accountState({
       humanOps,
       quota: effectiveQuota,

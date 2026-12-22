@@ -500,12 +500,12 @@ nota, con su `id` y su `etag`, no un borrador suelto) ni la cola CRDT.
 
 - Modo liviano (gratis): sin presencia, debounce de bloque 1.200-2.000 ms, sin compactación
   del cliente.
-- Modo live (saldo): presencia, 600 ms, cursores, compactación server-side.
+- Modo live (saldo, plan o admin): presencia, 600 ms, cursores, compactación durante la
+  edición.
 
-> **Hoy hay un solo valor**: 600 ms para todos, medido en `pricing.md` §5.1. La división de
-> arriba es el diseño de D1 y no está implementada; el ticket #5 midió 350 / 500 / 600 y
-> concluyó que 600 no cruza el umbral de flujo, así que no hay urgencia en separar los modos
-> (y el adaptativo pediría una señal de cuota antes del primer flush, que hoy no existe).
+> **Cómo se decide el modo.** Lo informa `/v1/account`. La sesión arranca en liviano y, si esa
+> llamada falla, se repite a los 2, 5 y 15 s; después, cada vez que la persona vuelve a la
+> pestaña o recupera la conexión. Un fallo transitorio no deja sin tiempo real a quien paga.
 
 ### 5.2 Sync de escritorio (D4)
 

@@ -94,8 +94,8 @@ describe('real-time collaboration over Firestore', () => {
 
     const aliceDoc = new Y.Doc()
     const bobDoc = new Y.Doc()
-    const aliceProvider = new FirestoreYjsProvider(NOTE_ID, aliceDoc, aliceFs, NO_LOCAL_LANE)
-    const bobProvider = new FirestoreYjsProvider(NOTE_ID, bobDoc, bobFs, NO_LOCAL_LANE)
+    const aliceProvider = new FirestoreYjsProvider(NOTE_ID, aliceDoc, aliceFs, NO_LOCAL_LANE, undefined, 'live')
+    const bobProvider = new FirestoreYjsProvider(NOTE_ID, bobDoc, bobFs, NO_LOCAL_LANE, undefined, 'live')
 
     const statuses: string[] = []
     aliceProvider.onStatus((s) => statuses.push(`alice:${s.connected}`))
@@ -142,7 +142,7 @@ describe('real-time collaboration over Firestore', () => {
   it('a late joiner reconstructs the full document from the log', async () => {
     const carolFs = env.authenticatedContext(ALICE).firestore()
     const lateDoc = new Y.Doc()
-    const lateProvider = new FirestoreYjsProvider(NOTE_ID, lateDoc, carolFs, NO_LOCAL_LANE)
+    const lateProvider = new FirestoreYjsProvider(NOTE_ID, lateDoc, carolFs, NO_LOCAL_LANE, undefined, 'live')
     lateProvider.connect()
 
     await waitFor(() => lateDoc.getText('content').toString().includes('Bruno'), 12_000, 'late joiner hydration')
@@ -157,8 +157,8 @@ describe('real-time collaboration over Firestore', () => {
     const aliceY = new Y.Doc()
     const bobY = new Y.Doc()
 
-    const aliceAwareness = new FirestoreAwareness(NOTE_ID, ALICE, { name: 'Alicia', color: '#c25e00' }, aliceY, aliceFs)
-    const bobAwareness = new FirestoreAwareness(NOTE_ID, BOB, { name: 'Bruno', color: '#2563eb' }, bobY, bobFs)
+    const aliceAwareness = new FirestoreAwareness(NOTE_ID, ALICE, { name: 'Alicia', color: '#c25e00' }, aliceY, aliceFs, 'live')
+    const bobAwareness = new FirestoreAwareness(NOTE_ID, BOB, { name: 'Bruno', color: '#2563eb' }, bobY, bobFs, 'live')
 
     let bobSees: string[] = []
     const off = bobAwareness.onUserChange((users) => {
@@ -200,7 +200,7 @@ describe('real-time collaboration over Firestore', () => {
   it('a viewer hydrates the document but every write is rejected', async () => {
     const viewerFs = env.authenticatedContext(VIEWER).firestore()
     const viewerDoc = new Y.Doc()
-    const viewerProvider = new FirestoreYjsProvider(NOTE_ID, viewerDoc, viewerFs, NO_LOCAL_LANE)
+    const viewerProvider = new FirestoreYjsProvider(NOTE_ID, viewerDoc, viewerFs, NO_LOCAL_LANE, undefined, 'live')
     viewerProvider.connect()
 
     // Read path works: the viewer receives the shared text.
@@ -229,8 +229,8 @@ describe('real-time collaboration over Firestore', () => {
 
     const aliceDoc = new Y.Doc()
     const bobDoc = new Y.Doc()
-    const alice = new FirestoreYjsProvider(NOTE_ID, aliceDoc, aliceFs, NO_LOCAL_LANE)
-    const bob = new FirestoreYjsProvider(NOTE_ID, bobDoc, bobFs, NO_LOCAL_LANE)
+    const alice = new FirestoreYjsProvider(NOTE_ID, aliceDoc, aliceFs, NO_LOCAL_LANE, undefined, 'live')
+    const bob = new FirestoreYjsProvider(NOTE_ID, bobDoc, bobFs, NO_LOCAL_LANE, undefined, 'live')
     alice.connect()
     bob.connect()
     await waitFor(() => bobDoc.getText('content').length > 0, 12_000, 'initial hydration').catch(
@@ -269,7 +269,7 @@ describe('real-time collaboration over Firestore', () => {
     const { getDocs, collection, getDoc, doc: docRef } = await import('firebase/firestore')
 
     const aliceDoc = new Y.Doc()
-    const alice = new FirestoreYjsProvider(NOTE_ID, aliceDoc, aliceFs, NO_LOCAL_LANE)
+    const alice = new FirestoreYjsProvider(NOTE_ID, aliceDoc, aliceFs, NO_LOCAL_LANE, undefined, 'live')
     alice.connect()
     await new Promise((r) => setTimeout(r, 600))
 
@@ -296,7 +296,7 @@ describe('real-time collaboration over Firestore', () => {
 
     // A cold client still gets the whole document from the manifest.
     const coldDoc = new Y.Doc()
-    const cold = new FirestoreYjsProvider(NOTE_ID, coldDoc, aliceFs, NO_LOCAL_LANE)
+    const cold = new FirestoreYjsProvider(NOTE_ID, coldDoc, aliceFs, NO_LOCAL_LANE, undefined, 'live')
     cold.connect()
     await waitFor(
       () => coldDoc.getText('content').toString() === text.toString(),
@@ -315,7 +315,7 @@ describe('real-time collaboration over Firestore', () => {
     const { addDoc, collection, serverTimestamp } = await import('firebase/firestore')
 
     const doc = new Y.Doc()
-    const provider = new FirestoreYjsProvider(NOTE_ID, doc, aliceFs, NO_LOCAL_LANE)
+    const provider = new FirestoreYjsProvider(NOTE_ID, doc, aliceFs, NO_LOCAL_LANE, undefined, 'live')
     let error: string | null = null
     provider.onStatus((s) => {
       if (s.error) error = s.error
