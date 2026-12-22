@@ -2171,6 +2171,16 @@ function AppTree() {
   }, [t])
 
   /**
+   * The proxy reads `email_verified` from the ID token, which Firebase rotates
+   * hourly: without a fresh one, someone who just verified would keep hitting
+   * the same wall. The retry has to wait for it.
+   */
+  const checkEmailVerified = useCallback(async () => {
+    await auth?.currentUser?.getIdToken(true).catch(() => undefined)
+    retryAllSessions()
+  }, [])
+
+  /**
    * A top-up made on another device lands in `credits`, which is only watched
    * while the usage panel is open. When the balance goes up, a wall here is
    * gone: retry the queue instead of waiting for the daily renewal.
@@ -2591,6 +2601,7 @@ function AppTree() {
             heaviest={heaviest}
             onTopUp={() => openSettings('usage')}
             onExport={() => void handleExportAll()}
+            onCheckVerified={() => void checkEmailVerified()}
           />
         )}
         {/* Same split as the sync dot: the bell in the sidebar footer is the

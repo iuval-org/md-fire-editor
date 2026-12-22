@@ -6,6 +6,7 @@ import { createFirestoreStore } from './firestore.mjs'
 import { CREDIT_PACKS } from './core.mjs'
 import { createProxyHandler } from './http.mjs'
 import { createPolar } from './providers/polar.mjs'
+import { createProxyRateLimiters } from './rateLimit.mjs'
 import { createSubscriptionLimiter } from './subscription.mjs'
 
 const port = Number(process.env.PORT ?? 8080)
@@ -55,7 +56,11 @@ const store = await createFirestoreStore()
 // Techo antiabuso por minuto de las operaciones cubiertas por el plan: en
 // memoria del proceso (no cuesta lecturas) y se limpia solo.
 const subscriptionLimiter = createSubscriptionLimiter()
-setInterval(() => subscriptionLimiter.prune(), 60_000).unref()
+const rateLimiters = createProxyRateLimiters()
+setInterval(() => {
+  subscriptionLimiter.prune()
+  rateLimiters.prune()
+}, 60_000).unref()
 
 const handler = createProxyHandler({
   store,
@@ -63,6 +68,7 @@ const handler = createProxyHandler({
   checkout,
   setClaim: setSubscriptionClaim,
   subscriptionLimiter,
+  rateLimiters,
   allowedOrigins: (process.env.ALLOWED_ORIGINS ?? '')
     .split(',')
     .map((origin) => origin.trim())
