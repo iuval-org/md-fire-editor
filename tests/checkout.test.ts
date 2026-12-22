@@ -4,6 +4,9 @@
 import { createHmac } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { createPolar, verifySignature } from '../server/src/providers/polar.mjs'
+import { creditTopUp, expiryFrom } from '../server/src/billing.mjs'
+import { describeAccount } from '../server/src/core.mjs'
+import { createMemoryStore } from '../server/src/memory.mjs'
 
 const SECRET = 'whsec_' + Buffer.from('clave-de-prueba-32-bytes-larga!!').toString('base64')
 const LEGACY_SECRET = 'polar_legacy_secret'
@@ -366,6 +369,72 @@ describe('suscripción mensual (D15)', () => {
       ignored: true,
       eventName: 'order.paid',
       reason: 'subscription-order',
+    })
+  })
+})
+
+// Ticket #16 (P1): el saldo vence a los 24 meses (D3) y una recarga no puede
+// revivir el saldo viejo: lo que se acredita es el pack nuevo con su vigencia.
+describe('vigencia del saldo (D3)', () => {
+  const at = new Date(now())
+
+  it('acredita el pack con vencimiento a 24 meses desde ahora', async () => {
+    const store = createMemoryStore()
+    const result = await creditTopUp(store, {
+      uid: 'owner',
+      amountUsd: 20,
+      eventId: 'order_vig_1',
+      provider: 'polar',
+      now: at,
+    })
+
+    expect(result).toMatchObject({ ok: true, balanceUsd: 20 })
+    expect(store.docs.get('credits/owner')).toMatchObject({
+      balanceUsd: 20,
+      expiresAt: expiryFrom(at).toISOString(),
+    })
+    expect(expiryFrom(at).toISOString()).toBe('2028-11-24T00:00:00.000Z')
+  })
+
+  it('una recarga después del vencimiento no revive el saldo viejo', async () => {
+    const store = createMemoryStore({
+      'credits/owner': {
+        balanceUsd: 7,
+        totalToppedUpUsd: 7,
+        expiresAt: '2026-01-01T00:00:00.000Z',
+      },
+    })
+    const result = await creditTopUp(store, {
+      uid: 'owner',
+      amountUsd: 5,
+      eventId: 'order_vig_2',
+      provider: 'polar',
+      now: at,
+    })
+
+    // Solo el pack nuevo: los $7 vencidos no se gastan ni se suman.
+    expect(result.balanceUsd).toBe(5)
+    expect(store.docs.get('credits/owner')).toMatchObject({
+      balanceUsd: 5,
+      totalToppedUpUsd: 12,
+      expiresAt: expiryFrom(at).toISOString(),
+    })
+    // Y el saldo acreditado ya se puede usar.
+    expect(await describeAccount(store, 'owner', { now: at })).toMatchObject({
+      balanceUsd: 5,
+      expired: false,
+    })
+  })
+
+  it('un saldo vencido se reporta como 0 en /v1/account', async () => {
+    const store = createMemoryStore({
+      'credits/owner': { balanceUsd: 7, totalToppedUpUsd: 7, expiresAt: '2026-01-01T00:00:00.000Z' },
+    })
+
+    expect(await describeAccount(store, 'owner', { now: at })).toMatchObject({
+      balanceUsd: 0,
+      expired: true,
+      expiresAt: '2026-01-01T00:00:00.000Z',
     })
   })
 })
