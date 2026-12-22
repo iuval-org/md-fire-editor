@@ -35,12 +35,13 @@ type Paths<T, Prefix extends string = ''> = {
 /** Every valid dot path, e.g. `'auth.signIn'`. */
 export type MessageKey = Paths<Messages>
 
-export type Locale = 'en' | 'es'
+export type Locale = 'en' | 'es' | 'de'
 
 /** BCP 47 tags for `Intl` (dates, numbers, relative times). */
 export const LOCALE_TAGS: Record<Locale, string> = {
   en: 'en-US',
   es: 'es-ES',
+  de: 'de-DE',
 }
 
 /**
@@ -51,6 +52,7 @@ export const LOCALE_TAGS: Record<Locale, string> = {
 export const LOCALE_NAMES: Record<Locale, string> = {
   en: 'English',
   es: 'Español',
+  de: 'Deutsch',
 }
 
 /**
@@ -62,6 +64,7 @@ export const LOCALE_NAMES: Record<Locale, string> = {
 const LOADERS: Record<Locale, () => Promise<Messages>> = {
   en: async () => en,
   es: async () => (await import('./es.ts')).es,
+  de: async () => (await import('./de.ts')).de,
 }
 
 /** Lookup helper, so the call site never narrows `LOADERS[next]` to `never`. */

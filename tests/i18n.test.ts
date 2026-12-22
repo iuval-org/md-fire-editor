@@ -16,6 +16,7 @@ import {
 } from '../src/i18n/index.ts'
 import { en } from '../src/i18n/en.ts'
 import { es } from '../src/i18n/es.ts'
+import { de } from '../src/i18n/de.ts'
 
 describe('t', () => {
   it('reads a dot path from the catalogue', () => {
@@ -26,6 +27,13 @@ describe('t', () => {
   it('replaces placeholders and tolerates extra params', () => {
     expect(t('sidebar.noteActions', { title: 'Recipes' })).toBe('Actions for Recipes')
     expect(t('note.deleteTitle', { title: 'Recipes', unused: 1 })).toBe('Delete "Recipes"?')
+  })
+
+  it('writes a number the way the language does, and a string as it came', async () => {
+    expect(t('notice.importDone', { count: 1234 })).toBe('Imported 1,234 notes.')
+    expect(t('note.marginLabel', { version: '1234', date: '2026-12-22' })).toContain('version 1234')
+    await setLocale('de')
+    expect(t('notice.importDone', { count: 1234 })).toBe('Importierte Notizen: 1.234.')
   })
 
   it('leaves a placeholder alone when the param is missing, instead of printing undefined', () => {
@@ -45,6 +53,7 @@ describe('plural', () => {
     expect(plural(1, forms)).toBe('1 note')
     expect(plural(0, forms)).toBe('0 notes')
     expect(plural(7, forms)).toBe('7 notes')
+    expect(plural(1000, forms)).toBe('1,000 notes')
   })
 })
 
@@ -90,7 +99,7 @@ describe('Spanish catalogue', () => {
   it('names each language in its own language, outside the catalogue', () => {
     // A selector whose labels come from the catalogue would translate itself:
     // "Spanish" would read "Español" only after switching to it.
-    expect(LOCALE_NAMES).toEqual({ en: 'English', es: 'Español' })
+    expect(LOCALE_NAMES).toEqual({ en: 'English', es: 'Español', de: 'Deutsch' })
   })
 })
 
@@ -116,7 +125,12 @@ describe('locale preference', () => {
   it('maps the browser tags onto the catalogues that exist', () => {
     expect(browserLocale(['es-AR'])).toBe('es')
     expect(browserLocale(['en-GB', 'es'])).toBe('es')
-    expect(browserLocale(['fr-FR'])).toBe('en')
+    expect(browserLocale(['de-AT'])).toBe('de')
+    expect(browserLocale(['de', 'es'])).toBe('de')
+    expect(browserLocale(['es', 'de'])).toBe('es')
+    // Lower Sorbian is not German: the whole language subtag has to match.
+    expect(browserLocale(['dsb', 'den'])).toBe('en')
+    expect(browserLocale(['ja-JP'])).toBe('en')
     expect(browserLocale([])).toBe('en')
   })
 
@@ -129,7 +143,7 @@ describe('locale preference', () => {
     expect(storage.getItem(LOCALE_STORAGE_KEY)).toBe('es')
     expect(storedLocale()).toBe('es')
 
-    storage.setItem(LOCALE_STORAGE_KEY, 'de')
+    storage.setItem(LOCALE_STORAGE_KEY, 'xx')
     expect(storedLocale()).toBeNull()
     delete (globalThis as { localStorage?: Storage }).localStorage
   })
@@ -193,19 +207,23 @@ describe('catalogue shape', () => {
     }
     expect(walk(en, 'en')).toEqual([])
     expect(walk(es, 'es')).toEqual([])
+    expect(walk(de, 'de')).toEqual([])
   })
 
   it('keeps every key of the English catalogue: `tsc` enforces it, this says where', () => {
     const english = Object.keys(flatten(en)).sort()
-    const spanish = Object.keys(flatten(es)).sort()
-    expect(spanish).toEqual(english)
+    expect(Object.keys(flatten(es)).sort()).toEqual(english)
+    expect(Object.keys(flatten(de)).sort()).toEqual(english)
   })
 
-  it('keeps the placeholders of every value, so no sentence loses its param', () => {
+  it.each([
+    ['es', es],
+    ['de', de],
+  ])('keeps the placeholders of every value in %s, so no sentence loses its param', (_, messages) => {
     const english = flatten(en)
-    const spanish = flatten(es)
+    const translated = flatten(messages)
     const mismatched = Object.keys(english).filter(
-      (key) => placeholders(english[key]).join() !== placeholders(spanish[key]).join()
+      (key) => placeholders(english[key]).join() !== placeholders(translated[key]).join()
     )
     expect(mismatched).toEqual([])
   })
