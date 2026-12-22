@@ -43,12 +43,10 @@ vi.mock('../src/lib/collab/encoding', async (importOriginal) => ({
   sha256Hex: async () => 'hash',
 }))
 
-import { FirestoreYjsProvider, type ProviderStatus } from '../src/lib/collab/provider'
+import { FirestoreYjsProvider, FLUSH_MS, type ProviderStatus } from '../src/lib/collab/provider'
 import { t } from '../src/i18n/index.ts'
 import { ProxyError, ProxyRejection } from '../src/lib/proxy'
 import { backoffDelay, isRetryable, msUntilUtcMidnight } from '../src/lib/collab/retry'
-
-const FLUSH_MS = 350
 
 const fetchMock = vi.fn()
 const live: Provider[] = []
