@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Activity, ArrowDown, ArrowDownWideNarrow, ArrowUp, Bot, Download, FileDown, FilePlus, FolderPlus, HardDrive, Hash, Link2, LogIn, LogOut, Move, Palette, Pencil, Trash2, Upload, User, Users } from 'lucide-react'
+import { Activity, ArrowDown, ArrowDownWideNarrow, ArrowUp, Bot, Download, FileDown, FilePlus, FolderPlus, HardDrive, Hash, Languages, Link2, LogIn, LogOut, Move, Palette, Pencil, Trash2, Upload, User, Users } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
 import { SidebarRail } from './components/SidebarRail'
 import { PaneBar } from './components/PaneBar'
@@ -32,6 +32,7 @@ import { InputDialog } from './components/InputDialog'
 import { AgentsPanel } from './components/AgentsPanel'
 import { UsagePanel } from './components/UsagePanel'
 import { ThemePanel } from './components/ThemePanel'
+import { LanguagePanel } from './components/LanguagePanel'
 import { SettingsDialog, type SettingsTab } from './components/SettingsDialog'
 import { PrivateText } from './components/PrivateText'
 import { useAgents, useAuth, useIsAdmin, useTeam, useWorkspace } from './hooks/useFirebase'
@@ -142,7 +143,6 @@ import {
   type Subscription,
 } from './lib/subscription'
 import { auth } from './firebase'
-import { heaviestNote } from './lib/quotaWall'
 import { retryAllSessions, setAllSessionsMode } from './lib/collab/noteSession'
 import { createModeSync } from './lib/collab/modeSync'
 import { GuestDraftDialog } from './components/GuestDraftDialog'
@@ -1605,8 +1605,9 @@ function AppTree() {
       )
       setNotice(
         plural(changed, {
-          one: t('note.renamedTag', { count: changed }),
-          other: t('note.renamedTagOther', { count: changed }),
+          one: t('note.renamedTag'),
+          many: t('note.renamedTagMany'),
+          other: t('note.renamedTagOther'),
         })
       )
       track('note_shared', uid, { kind: 'tag-rename' })
@@ -2159,13 +2160,25 @@ function AppTree() {
   }, [notes, notesById])
 
   /**
-   * The storage wall names the heaviest note, so the message points at
-   * something countable instead of asking the person to guess. Weighed only
-   * when that wall is the one on screen: the list is every note in the vault.
+   * The storage wall names the heaviest notes, so the message points at
+   * something countable instead of asking the person to guess. The panel shows
+   * the top three; `QuotaBand` keeps naming the single heaviest one. Nothing is
+   * ever deleted from this list — the wall offers the export (§4 invariant 2).
    */
+  const heaviestNotes = useMemo(
+    () =>
+      [...notes]
+        .filter((note) => (note.markdownBytes ?? 0) > 0)
+        .sort((a, b) => (b.markdownBytes ?? 0) - (a.markdownBytes ?? 0))
+        .slice(0, 3)
+        .map((note) => ({ id: note.id, title: note.title, bytes: note.markdownBytes ?? 0 })),
+    [notes]
+  )
+
+  /** Weighed only when that wall is the one on screen: the list is every note in the vault. */
   const heaviest = useMemo(
-    () => (status.quotaState === 'storage-over' ? heaviestNote(notes) : null),
-    [status.quotaState, notes]
+    () => (status.quotaState === 'storage-over' ? (heaviestNotes[0] ?? null) : null),
+    [status.quotaState, heaviestNotes]
   )
 
   /**
@@ -2360,7 +2373,7 @@ function AppTree() {
     {
       id: 'account',
       label: t('settings.tabs.account'),
-      icon: <User size={15} />,
+      icon: <User size={16} />,
       hint: guest ? t('account.guestSubtitle') : viewer.email ?? undefined,
       content: (
         <div className="settings-section">
@@ -2452,14 +2465,25 @@ function AppTree() {
     {
       id: 'appearance',
       label: t('settings.tabs.appearance'),
-      icon: <Palette size={15} />,
+      icon: <Palette size={16} />,
       hint: t('settings.hints.appearance'),
       content: <ThemePanel />,
     },
     {
+      id: 'language',
+      label: t('settings.tabs.language'),
+      icon: <Languages size={16} />,
+      hint: t('settings.hints.language'),
+      content: (
+        <div className="settings-section">
+          <LanguagePanel />
+        </div>
+      ),
+    },
+    {
       id: 'order',
       label: t('settings.tabs.order'),
-      icon: <ArrowDownWideNarrow size={15} />,
+      icon: <ArrowDownWideNarrow size={16} />,
       hint: t('settings.hints.order'),
       content: (
         <div className="settings-section">
@@ -2477,7 +2501,7 @@ function AppTree() {
           {
             id: 'usage',
             label: t('settings.tabs.usage'),
-            icon: <Activity size={15} />,
+            icon: <Activity size={16} />,
             hint: t('settings.hints.usage'),
             content: (
               <UsagePanel
@@ -2488,6 +2512,8 @@ function AppTree() {
                 isAdmin={isAdmin}
                 notes={notes.length}
                 folders={folders.length}
+                heaviestNotes={heaviestNotes}
+                onExportNotes={() => void handleExportAll()}
                 diagnostics={{
                   usedHeap: memory?.usedHeap ?? null,
                   heapLimit: memory?.heapLimit ?? null,
@@ -2531,7 +2557,7 @@ function AppTree() {
           {
             id: 'team',
             label: t('settings.tabs.team'),
-            icon: <Users size={15} />,
+            icon: <Users size={16} />,
             hint: t('settings.hints.team'),
             content: (
               <TeamPanel
@@ -2560,7 +2586,7 @@ function AppTree() {
           {
             id: 'agents',
             label: t('settings.tabs.agents'),
-            icon: <Bot size={15} />,
+            icon: <Bot size={16} />,
             hint: t('settings.hints.agents'),
             content: (
               <AgentsPanel
@@ -2579,7 +2605,7 @@ function AppTree() {
     {
       id: 'vault',
       label: t('settings.tabs.vault'),
-      icon: <HardDrive size={15} />,
+      icon: <HardDrive size={16} />,
       hint: t('settings.hints.vault'),
       content: (
         <div className="settings-section">

@@ -372,7 +372,7 @@ export function CanvasCard({
                 window.open(node.url!, '_blank', 'noopener')
               }}
             >
-              <ExternalLink size={13} />
+              <ExternalLink size={14} />
             </button>
           )}
         </div>

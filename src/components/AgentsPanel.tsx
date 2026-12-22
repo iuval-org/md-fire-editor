@@ -136,7 +136,7 @@ export function AgentsPanel({ agents, error: listError, folders, onRename, onLin
         <p className="hint">{t('agents.syncApp')}</p>
         <div className="row">
           <a className="btn ghost" href="/downloads/" target="_blank" rel="noreferrer">
-            <Download size={13} /> {t('agents.syncAppLink')}
+            <Download size={14} /> {t('agents.syncAppLink')}
           </a>
         </div>
       </section>
@@ -156,7 +156,7 @@ export function AgentsPanel({ agents, error: listError, folders, onRename, onLin
           {agents.map((agent) => (
             <li key={agent.id} className="agent-card">
               <span className="agent-avatar" aria-hidden="true">
-                <Bot size={15} />
+                <Bot size={16} />
               </span>
               {editing === agent.id ? (
                 <div className="agent-edit">
@@ -178,10 +178,10 @@ export function AgentsPanel({ agents, error: listError, folders, onRename, onLin
                     disabled={busy}
                     aria-label={t('agents.saveName')}
                   >
-                    <Check size={14} />
+                    <Check size={16} />
                   </button>
                   <button className="icon-btn" onClick={() => setEditing(null)} aria-label={t('common.cancel')}>
-                    <X size={14} />
+                    <X size={16} />
                   </button>
                 </div>
               ) : (
@@ -198,7 +198,7 @@ export function AgentsPanel({ agents, error: listError, folders, onRename, onLin
                     onClick={() => startRename(agent)}
                     aria-label={t('agents.renameOf', { name: agent.name })}
                   >
-                    <Pencil size={13} />
+                    <Pencil size={14} />
                   </button>
                 </>
               )}
@@ -215,7 +215,7 @@ export function AgentsPanel({ agents, error: listError, folders, onRename, onLin
         <pre className="agent-prompt-text">{AGENT_PROMPT}</pre>
         <div className="row">
           <button className="btn" onClick={() => void copyPrompt()}>
-            {copied ? <Check size={13} /> : <Copy size={13} />}
+            {copied ? <Check size={14} /> : <Copy size={14} />}
             {t('agents.copyPrompt')}
           </button>
           <span className="sr-only" role="status" aria-live="polite">
@@ -270,7 +270,7 @@ export function AgentsPanel({ agents, error: listError, folders, onRename, onLin
 
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button className="btn" onClick={() => void submitLink()} disabled={busy || !uid.trim()}>
-            <Bot size={13} /> {t('agents.link')}
+            <Bot size={14} /> {t('agents.link')}
           </button>
         </div>
 

@@ -1,5 +1,5 @@
 import { Coins, Gauge, HardDrive, MailCheck } from 'lucide-react'
-import { useT } from '../i18n/index.ts'
+import { localeTag, useT } from '../i18n/index.ts'
 import { FREE_TIER, renewalLabel } from '../lib/quota'
 import { formatBytes } from '../lib/usage'
 import type { QuotaState, WeighedNote } from '../lib/quotaWall'
@@ -55,7 +55,11 @@ export function QuotaBand({
   let message: string
   if (state === 'free-exhausted') {
     const { utc, local } = renewalLabel(renewsAt, now)
-    message = t('quotaBand.freeExhausted', { quota: FREE_TIER.humanOpsPerDay, utc, local })
+    message = t('quotaBand.freeExhausted', {
+      quota: FREE_TIER.humanOpsPerDay.toLocaleString(localeTag()),
+      utc,
+      local,
+    })
   } else if (state === 'pay-exhausted') {
     message = t('quotaBand.payExhausted')
   } else if (state === 'email-unverified') {
@@ -78,7 +82,7 @@ export function QuotaBand({
 
   return (
     <div className="quota-band" role="region" aria-label={t('quotaBand.label')}>
-      <Icon className="quota-band-icon" size={13} aria-hidden="true" />
+      <Icon className="quota-band-icon" size={12} aria-hidden="true" />
       <p className="quota-band-text">{message}</p>
       <div className="quota-band-actions">
         {state === 'email-unverified' && (

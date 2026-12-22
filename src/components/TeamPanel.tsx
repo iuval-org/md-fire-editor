@@ -134,7 +134,7 @@ export function TeamPanel({
           <p className="hint">{t('team.createHint')}</p>
           <div className="row" style={{ justifyContent: 'flex-end' }}>
             <button className="btn" onClick={() => void run(onCreate)} disabled={busy}>
-              <Users size={13} /> {t('team.create')}
+              <Users size={14} /> {t('team.create')}
             </button>
           </div>
         </>
@@ -152,7 +152,7 @@ export function TeamPanel({
               return (
                 <li key={uid} className="agent-card">
                   <span className="agent-avatar" aria-hidden="true">
-                    {owner ? <Crown size={15} /> : <Users size={15} />}
+                    {owner ? <Crown size={16} /> : <Users size={16} />}
                   </span>
                   <div className="agent-main">
                     <span className="agent-name">
@@ -172,7 +172,7 @@ export function TeamPanel({
                       disabled={busy}
                       onClick={() => void run(() => onRevoke(uid))}
                     >
-                      <X size={13} />
+                      <X size={14} />
                     </button>
                   )}
                 </li>
@@ -207,7 +207,7 @@ export function TeamPanel({
                     onClick={() => void add()}
                     disabled={busy || !email.trim()}
                   >
-                    <UserPlus size={13} /> {t('team.add')}
+                    <UserPlus size={14} /> {t('team.add')}
                   </button>
                 </div>
               )}

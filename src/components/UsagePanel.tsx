@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Activity,
   BookOpen,
   CalendarClock,
+  Clock,
   Coins,
   CreditCard,
   Database,
@@ -39,9 +40,14 @@ import {
   dailyCostBreakdown,
   freeTierStatus,
   quotaWarning,
+  renewalCountdown,
+  renewalCountdownLabel,
+  renewalLabel,
 } from '../lib/quota'
 import { localeTag, t, useT, type MessageKey } from '../i18n/index.ts'
 import type { ServerAllowance } from '../lib/allowance'
+import { wallMessage, type WallState } from '../lib/quotaCopy'
+import type { WeighedNote } from '../lib/quotaWall'
 import { CREDIT_PACKS, isLowBalance } from '../lib/credits'
 import {
   SUBSCRIPTION_PRICE_USD,
@@ -84,6 +90,15 @@ interface UsagePanelProps {
   isAdmin?: boolean
   notes: number
   folders: number
+  /**
+   * The heaviest notes, biggest first. §2.3: when the storage wall is crossed the
+   * panel names what caused it — and offers the export, never a deletion.
+   */
+  heaviestNotes?: WeighedNote[]
+  /** Writes the vault to a file: the way out of the storage wall. */
+  onExportNotes?: () => void
+  /** Injected by tests so the reset countdown is not clock-dependent. */
+  now?: Date
   diagnostics: Diagnostics
   onRefreshDiagnostics: () => void
   onMigrateBodies: () => void
@@ -106,6 +121,9 @@ export function UsagePanel({
   isAdmin = false,
   notes,
   folders,
+  heaviestNotes = [],
+  onExportNotes,
+  now: frozenNow,
   diagnostics,
   onRefreshDiagnostics,
   onMigrateBodies,
@@ -114,6 +132,18 @@ export function UsagePanel({
   onManageSubscription,
 }: UsagePanelProps) {
   const t = useT()
+  /**
+   * Half a minute is enough for a countdown that reads in hours and minutes,
+   * and cheap enough not to re-render the dialog four times a minute. A frozen
+   * `now` (a test) replaces the tick entirely.
+   */
+  const [tick, setTick] = useState(() => new Date())
+  useEffect(() => {
+    if (frozenNow) return
+    const timer = setInterval(() => setTick(new Date()), 30_000)
+    return () => clearInterval(timer)
+  }, [frozenNow])
+  const now = frozenNow ?? tick
   const totals: UsageTotals = usage ?? {
     day: '',
     writes: 0,
@@ -154,6 +184,43 @@ export function UsagePanel({
   /** Three tabs, because the receipt does not belong on the same page as the bill. */
   const [tab, setTab] = useState<UsageTab>('usage')
   const tabRefs = useRef(new Map<UsageTab, HTMLButtonElement | null>())
+  /**
+   * The bars can read as used or as left: same numbers, the side the reader
+   * thinks from. Defaults back to `used`, which is what the meter always was.
+   */
+  const [meterView, setMeterView] = useState<'used' | 'left'>('used')
+
+  // What is included today, what is left of it, and the exact moment it lifts.
+  const humanLeft = quota.human.unlimited
+    ? 0
+    : Math.max(0, quota.human.limit - quota.human.used)
+  const agentLeft = quota.agent.unlimited
+    ? 0
+    : Math.max(0, quota.agent.limit - quota.agent.used)
+  const renewal = renewalCountdown(serverAllowance?.renewsAt ?? null, now)
+  const renewalAt = renewalLabel(serverAllowance?.renewsAt ?? null, now)
+  const countdown = renewalCountdownLabel(renewal)
+
+  /**
+   * The §4 wall the account is behind right now, derived from the same numbers
+   * the proxy bills from. Storage first (space blocks anyway), then the daily
+   * writing quota, then an empty balance — the order the proxy refuses in.
+   * A wall only appears when no credit could cover it: with balance, the write
+   * passes and the day's charge above shows what it cost (§2.7).
+   */
+  const balanceUsd = credits ? Math.max(0, Number(credits.balanceUsd) || 0) : 0
+  const noCredit = credits !== null && balanceUsd <= 0
+  const wall: WallState | null = isAdmin || !credits
+    ? null
+    : quota.storage.over && noCredit
+      ? 'storage-over'
+      : !planActive && quota.human.over && noCredit
+        ? 'free-exhausted'
+        : !planActive && noCredit
+          ? 'pay-exhausted'
+          : null
+  /** Invariant 5: the cut is announced at 80 %, before the wall, never after. */
+  const soft = !wall && !quota.human.unlimited && quotaWarning(quota.human) === 'soft'
 
   /** Arrow keys move between tabs, as the tablist pattern expects. */
   const onTabKeyDown = (event: React.KeyboardEvent) => {
@@ -208,7 +275,7 @@ export function UsagePanel({
 
   return (
     <div className="usage-panel-root">
-      {lowBalance && !isAdmin && (
+      {lowBalance && !isAdmin && wall !== 'pay-exhausted' && (
         <p className="usage-alert" role="status">
           {t('usage.balance.lowWarning', { amount: formatUsd(LOW_BALANCE_USD) })}
         </p>
@@ -267,22 +334,152 @@ export function UsagePanel({
           <div className="usage-section-head">
             <Gauge size={14} />
             <p className="usage-section-title">{isAdmin ? t('usage.quota.admin') : t('usage.quota.daily')}</p>
+            {!quota.human.unlimited && (
+              <div className="usage-toggle" role="group" aria-label={t('usage.meter.direction')}>
+                <button
+                  type="button"
+                  className="usage-toggle-btn"
+                  aria-pressed={meterView === 'used'}
+                  onClick={() => setMeterView('used')}
+                >
+                  {t('usage.meter.used')}
+                </button>
+                <button
+                  type="button"
+                  className="usage-toggle-btn"
+                  aria-pressed={meterView === 'left'}
+                  onClick={() => setMeterView('left')}
+                >
+                  {t('usage.meter.left')}
+                </button>
+              </div>
+            )}
           </div>
+
+          {/* §4 state, in the same words the rejected write uses (`wallMessage`). */}
+          {wall && (
+            <div className={`usage-wall is-${wall}`} data-state={wall} role="status">
+              <p className="usage-wall-text">{wallMessage(wall)}</p>
+              {wall === 'free-exhausted' && (
+                <p className="usage-wall-note">
+                  <span>{countdown}</span>
+                  <span className="usage-wall-clock">
+                    {t('usage.renewal.at', renewalAt)}
+                  </span>
+                </p>
+              )}
+              {/* Invariant 3: the cut names the exact amount, not just "empty". */}
+              {wall === 'pay-exhausted' && (
+                <p className="usage-wall-note">
+                  {t('usage.wall.balance', { amount: formatUsd(balanceUsd) })}
+                </p>
+              )}
+              {wall === 'storage-over' && heaviestNotes.length > 0 && (
+                <>
+                  <p className="usage-wall-note">{t('usage.wall.heaviest')}</p>
+                  <ul className="usage-wall-list">
+                    {heaviestNotes.map((note) => (
+                      <li key={note.id}>
+                        <span className="usage-wall-note-name">
+                          {note.title || t('note.untitled')}
+                        </span>
+                        <span className="usage-wall-note-size">{formatBytes(note.bytes)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              <div className="usage-wall-actions">
+                {wall !== 'storage-over' && onSubscribe && (
+                  <button className="btn ghost" onClick={() => void runPlanAction(onSubscribe)}>
+                    {t('usage.plan.subscribe', { price: formatUsd(SUBSCRIPTION_PRICE_USD) })}
+                  </button>
+                )}
+                {wall !== 'storage-over' && (
+                  <button className="btn ghost" onClick={() => setTab('balance')}>
+                    {t('quotaBand.topUp')}
+                  </button>
+                )}
+                {wall !== 'free-exhausted' && onExportNotes && (
+                  <button className="btn ghost" onClick={onExportNotes}>
+                    {t('quotaBand.export')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* What is left today, and the exact moment the daily wall lifts. */}
+          <div className="usage-remaining">
+            <div className="usage-remaining-main">
+              <span className="usage-remaining-value">
+                {quota.human.unlimited
+                  ? t('usage.unlimited')
+                  : humanLeft.toLocaleString(localeTag())}
+              </span>
+              <span className="usage-remaining-label">
+                {!quota.human.unlimited
+                  ? t('usage.remaining.label')
+                  : isAdmin
+                    ? t('usage.remaining.admin')
+                    : t('usage.remaining.noCap')}
+              </span>
+            </div>
+            <div className="usage-remaining-meta">
+              {!quota.agent.unlimited && (
+                <span className="usage-remaining-agents">
+                  {t('usage.remaining.agents', { left: agentLeft.toLocaleString(localeTag()) })}
+                </span>
+              )}
+              <span className="usage-renewal">
+                <Clock size={12} aria-hidden="true" />
+                <span className="usage-renewal-countdown">{countdown}</span>
+                <span className="usage-renewal-at">{t('usage.renewal.at', renewalAt)}</span>
+              </span>
+            </div>
+          </div>
+
+          {/* Invariant 5: the cut is announced at 80 %, in numbers, not only in colour. */}
+          {soft && (
+            <p className="usage-soft" role="status">
+              {t('usage.wall.soft', {
+                percent: Math.round(quota.human.percent * 100),
+                left: humanLeft.toLocaleString(localeTag()),
+                utc: renewalAt.utc,
+                local: renewalAt.local,
+              })}
+            </p>
+          )}
+
           <div className="usage-meters">
             <QuotaMeter
               label={t('usage.storage')}
+              scope={t('usage.scope.storage')}
               icon={<Database size={14} />}
               used={formatBytes(quota.storage.used)}
+              left={
+                quota.storage.unlimited
+                  ? t('usage.unlimited')
+                  : formatBytes(Math.max(0, quota.storage.limit - quota.storage.used))
+              }
               limit={
                 quota.storage.unlimited ? t('usage.unlimited') : formatBytes(FREE_TIER.storageBytes)
               }
               percent={quota.storage.percent}
               warning={quotaWarning(quota.storage)}
+              view={meterView}
+              unlimited={Boolean(quota.storage.unlimited)}
             />
             <QuotaMeter
               label={t('usage.humanOps')}
+              scope={t('usage.scope.human')}
               icon={<Pencil size={14} />}
               used={quota.human.used.toLocaleString(localeTag())}
+              left={
+                quota.human.unlimited
+                  ? t('usage.unlimited')
+                  : humanLeft.toLocaleString(localeTag())
+              }
               limit={
                 quota.human.unlimited
                   ? t('usage.unlimited')
@@ -290,11 +487,19 @@ export function UsagePanel({
               }
               percent={quota.human.percent}
               warning={quotaWarning(quota.human)}
+              view={meterView}
+              unlimited={Boolean(quota.human.unlimited)}
             />
             <QuotaMeter
               label={t('usage.agentOps')}
+              scope={t('usage.scope.agent')}
               icon={<Activity size={14} />}
               used={quota.agent.used.toLocaleString(localeTag())}
+              left={
+                quota.agent.unlimited
+                  ? t('usage.unlimited')
+                  : agentLeft.toLocaleString(localeTag())
+              }
               limit={
                 quota.agent.unlimited
                   ? t('usage.unlimited')
@@ -302,6 +507,8 @@ export function UsagePanel({
               }
               percent={quota.agent.percent}
               warning={quotaWarning(quota.agent)}
+              view={meterView}
+              unlimited={Boolean(quota.agent.unlimited)}
             />
           </div>
           <p className="hint">
@@ -313,6 +520,17 @@ export function UsagePanel({
                   agent: FREE_TIER.agentOpsPerDay.toLocaleString(localeTag()),
                 })}
           </p>
+          {/* The three rules that decide whether the wall surprises you. */}
+          <ul className="usage-rules">
+            <li>{t('usage.rules.reads')}</li>
+            <li>
+              {t('usage.rules.agents', {
+                human: FREE_TIER.humanOpsPerDay.toLocaleString(localeTag()),
+                agent: FREE_TIER.agentOpsPerDay.toLocaleString(localeTag()),
+              })}
+            </li>
+            <li>{t('usage.rules.realtime')}</li>
+          </ul>
         </section>
 
         <section className="usage-section">
@@ -337,10 +555,31 @@ export function UsagePanel({
             <Activity size={14} />
             <p className="usage-section-title">{t('usage.operations')}</p>
           </div>
+          <p className="stat-group-label">{t('usage.group.origin')}</p>
+          {/* Item 3: the same day split by who produced it — your edits, your
+              deletes and your agent's runs — from the server counters when the
+              proxy has them, never from the merged total. */}
+          <div className="stat-grid">
+            <Stat
+              label={t('usage.stat.ownEdits')}
+              value={chargedTotals.writes.toLocaleString(localeTag())}
+              icon={<Pencil size={14} />}
+            />
+            <Stat
+              label={t('usage.stat.deletes')}
+              value={chargedTotals.deletes.toLocaleString(localeTag())}
+              icon={<Trash2 size={14} />}
+            />
+            <Stat
+              label={t('usage.stat.agentRuns')}
+              value={totals.agentOps.toLocaleString(localeTag())}
+              icon={<Activity size={14} />}
+            />
+          </div>
           <p className="stat-group-label">{t('usage.group.content')}</p>
           <div className="stat-grid">
-            <Stat label={t('usage.stat.notes')} value={String(notes)} icon={<FileText size={14} />} />
-            <Stat label={t('usage.stat.folders')} value={String(folders)} icon={<Folder size={14} />} />
+            <Stat label={t('usage.stat.notes')} value={notes.toLocaleString(localeTag())} icon={<FileText size={14} />} />
+            <Stat label={t('usage.stat.folders')} value={folders.toLocaleString(localeTag())} icon={<Folder size={14} />} />
             <Stat label={t('usage.stat.storage')} value={formatBytes(totals.storageBytes)} icon={<HardDrive size={14} />} />
           </div>
           <p className="stat-group-label">{t('usage.group.sync')}</p>
@@ -394,7 +633,7 @@ export function UsagePanel({
               </div>
               {planActive && onManageSubscription && (
                 <button className="btn ghost" onClick={() => void runPlanAction(onManageSubscription)}>
-                  <CalendarClock size={13} /> {t('usage.plan.manage')}
+                  <CalendarClock size={14} /> {t('usage.plan.manage')}
                 </button>
               )}
             </div>
@@ -547,7 +786,7 @@ export function UsagePanel({
                 diagnostics.pendingBodies.count === 0
                   ? t('usage.diagnostics.pendingNone')
                   : t('usage.diagnostics.pendingListed', {
-                      count: diagnostics.pendingBodies.count,
+                      count: diagnostics.pendingBodies.count.toLocaleString(localeTag()),
                       size: formatBytes(diagnostics.pendingBodies.characters * 2),
                     })
               }
@@ -571,7 +810,7 @@ export function UsagePanel({
               </button>
             )}
             <button className="btn ghost" onClick={onRefreshDiagnostics}>
-              <RefreshCw size={13} />
+              <RefreshCw size={14} />
               {t('usage.diagnostics.refresh')}
             </button>
           </div>
@@ -605,33 +844,62 @@ const PLAN_HINT: Record<PlanState, MessageKey> = {
   expired: 'usage.plan.expired',
 }
 
-/** A quota meter: icon, label, used/limit and a bar that carries the state. */
+/**
+ * A quota meter: icon, label, its scope, used/limit and a bar that carries the
+ * state. The bar can read as used or as left; `aria-valuenow` always describes
+ * the direction it was drawn in, so the number a screen reader announces is the
+ * one the pixels show.
+ */
 function QuotaMeter({
   label,
+  scope,
   icon,
   used,
+  left,
   limit,
   percent,
   warning,
+  view,
+  unlimited,
 }: {
   label: string
+  scope: string
   icon: React.ReactNode
   used: string
+  left: string
   limit: string
   percent: number
   warning: 'none' | 'soft' | 'hard'
+  view: 'used' | 'left'
+  unlimited: boolean
 }) {
-  const width = Math.max(0, Math.min(100, Math.round(percent * 100)))
   const t = useT()
+  const readsLeft = view === 'left' && !unlimited
+  const shown = readsLeft ? 1 - percent : percent
+  const width = Math.max(0, Math.min(100, Math.round(shown * 100)))
+  /** What the bar is drawn from, in the same direction: the announced number. */
+  const valueText = unlimited
+    ? t('usage.unlimited')
+    : readsLeft
+      ? t('usage.quota.left', { percent: width })
+      : t('usage.quota.used', { percent: width })
+  const note = unlimited
+    ? t('usage.unlimited')
+    : warning === 'hard'
+      ? t('usage.quota.over')
+      : warning === 'soft'
+        ? t('usage.quota.near')
+        : valueText
   return (
     <div className={`quota-card${warning === 'hard' ? ' is-over' : warning === 'soft' ? ' is-soft' : ''}`}>
       <div className="quota-card-head">
         <span className="quota-icon">{icon}</span>
         <span className="quota-label">{label}</span>
         <span className="quota-value">
-          {used} / {limit}
+          {readsLeft ? left : used} / {limit}
         </span>
       </div>
+      <span className="quota-scope">{scope}</span>
       <div
         className="quota-track"
         role="progressbar"
@@ -639,16 +907,11 @@ function QuotaMeter({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={width}
+        aria-valuetext={valueText}
       >
         <div className="quota-fill" style={{ width: `${width}%` }} />
       </div>
-      <span className="quota-note">
-        {warning === 'hard'
-          ? t('usage.quota.over')
-          : warning === 'soft'
-            ? t('usage.quota.near')
-            : t('usage.quota.used', { percent: width })}
-      </span>
+      <span className="quota-note">{note}</span>
     </div>
   )
 }

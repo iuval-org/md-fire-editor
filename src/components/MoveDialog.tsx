@@ -18,7 +18,7 @@ export function MoveDialog({ noteTitle, folders, currentFolderId, onMove, onClos
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <h2 id="move-heading">{t('move.heading', { name: noteTitle || t('app.untitled') })}</h2>
           <button className="icon-btn" onClick={onClose} aria-label={t('common.close')}>
-            <X size={15} />
+            <X size={16} />
           </button>
         </div>
 
@@ -34,7 +34,7 @@ export function MoveDialog({ noteTitle, folders, currentFolderId, onMove, onClos
             aria-current={currentFolderId === null ? 'true' : undefined}
           >
             <span className="move-icon">
-              <Inbox size={15} />
+              <Inbox size={16} />
             </span>
             <span className="move-text">
               <span className="move-title">{t('move.noFolder')}</span>
@@ -53,7 +53,7 @@ export function MoveDialog({ noteTitle, folders, currentFolderId, onMove, onClos
               aria-current={currentFolderId === folder.id ? 'true' : undefined}
             >
               <span className="move-icon">
-                <Folder size={15} />
+                <Folder size={16} />
               </span>
               <span className="move-text">
                 <span className="move-title">{folder.name}</span>
