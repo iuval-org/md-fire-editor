@@ -93,7 +93,7 @@ describe('precio y cuota', () => {
   })
 
   it('los packs y el mínimo son los del documento', () => {
-    expect([...CREDIT_PACKS]).toEqual([1, 5, 20])
+    expect([...CREDIT_PACKS]).toEqual([5, 20])
     expect(FREE_HUMAN_OPS).toBe(6000)
     expect(FREE_AGENT_OPS).toBe(700)
     expect(STORAGE_LIMIT_BYTES).toBe(100 * 1024 * 1024)
@@ -449,12 +449,18 @@ describe('recargas (E6)', () => {
 
   it('rechaza un monto bajo el mínimo o sin uid', async () => {
     const store = seed()
-    // El pack más barato es $1: por debajo de eso no hay compra.
+    // El pack más barato es $5: por debajo de eso no hay acreditación.
     await expect(creditTopUp(store, { uid: 'owner', amountUsd: 0.5, eventId: 'e', now })).rejects.toThrow(
       'amount-below-minimum'
     )
-    await expect(creditTopUp(store, { uid: 'owner', amountUsd: 1, eventId: 'e1', now })).resolves.toMatchObject({
-      balanceUsd: 1,
+    await expect(creditTopUp(store, { uid: 'owner', amountUsd: 1, eventId: 'e1', now })).rejects.toThrow(
+      'amount-below-minimum'
+    )
+    await expect(creditTopUp(store, { uid: 'owner', amountUsd: 4.99, eventId: 'e2', now })).rejects.toThrow(
+      'amount-below-minimum'
+    )
+    await expect(creditTopUp(store, { uid: 'owner', amountUsd: 5, eventId: 'e3', now })).resolves.toMatchObject({
+      balanceUsd: 5,
     })
     await expect(creditTopUp(store, { uid: '', amountUsd: 5, eventId: 'e', now })).rejects.toThrow(
       'missing-uid'

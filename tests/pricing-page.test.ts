@@ -26,8 +26,7 @@ import {
  * app charges with, and a price change that forgets the page fails here.
  *
  * It also guards the two things that were wrong before: the page was Spanish
- * while the app is English, and it advertised packs ($5/$15/$50) the app never
- * sold ($1/$5/$20).
+ * while the app is English, and it advertised packs the app never sold.
  */
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -106,7 +105,7 @@ describe('pricing page: the numbers are the ones we charge', () => {
     expect(page).toContain(`Packs of ${packs.slice(0, -1).join(', ')} and ${packs.at(-1)}`)
     expect(page).toContain(`up to $${MAX_TOP_UP_USD} per purchase`)
     expect(page).toContain(`under $${LOW_BALANCE_USD.toFixed(2)}`)
-    expect(page).toContain(`$${MIN_TOP_UP_USD}–$${CREDIT_PACKS.at(-1)}`)
+    expect(page).toContain(`$${MIN_TOP_UP_USD}–$${MAX_TOP_UP_USD}`)
     expect(page).toContain(`expires ${CREDIT_EXPIRY_MONTHS} months after purchase`)
   })
 

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { UsagePanel } from '../src/components/UsagePanel'
+import { CREDIT_PACKS } from '../src/lib/credits'
 import type { UsageTotals } from '../src/lib/usage'
 import { FREE_TIER } from '../src/lib/quota'
 
@@ -160,6 +161,16 @@ describe('diálogo de uso', () => {
     expect(panels[0].hidden).toBe(true)
     expect(panels[1].hidden).toBe(false)
     expect(panels[1].textContent).toContain('Prepaid balance')
+  })
+
+  it('no ofrece el pack de $1', () => {
+    const { host } = mount()
+    clickTab(host, 'Balance')
+    const packs = [...host.querySelectorAll('.pack-btn')].map((button) => button.textContent ?? '')
+
+    expect(packs).toHaveLength(CREDIT_PACKS.length)
+    expect(packs.join(' ')).toContain('$20.00')
+    expect(packs.join(' ')).not.toContain('$1.00')
   })
 
   it('un preset llena el monto y no compra solo', () => {

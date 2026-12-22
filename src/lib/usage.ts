@@ -63,10 +63,11 @@ export const PRICE_STORAGE_GIB_MONTH = 0.6
 export const PRICE_EGRESS_GIB = 0.2
 
 /**
- * Compra mínima: $1. Es el precio de entrada, el que no asusta a una cuenta
- * nueva que quiere probar el modo de saldo.
+ * Compra mínima: $5. Con el fee del MoR (5 % + $0,50) un pack de $1 deja 45 %
+ * neto: es costo de adquisición disfrazado de producto. En $5 quedan 85 % y en
+ * $20, 92,5 % (docs/pricing.md §4B).
  */
-export const MIN_TOP_UP_USD = 1
+export const MIN_TOP_UP_USD = 5
 /** Techo de una recarga suelta: corta el dedazo, no el uso real. */
 export const MAX_TOP_UP_USD = 100
 /** Saldo bajo: debajo de esto la app avisa para que el usuario recargue. */

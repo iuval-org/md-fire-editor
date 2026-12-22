@@ -681,8 +681,8 @@ service cloud.firestore {
           && uid() == userId
           && request.resource.data.keys().hasOnly(['amountUsd', 'status', 'requestedAt'])
           && request.resource.data.amountUsd is number
-          // Packs desde $1: el precio de entrada es barato a propósito.
-          && request.resource.data.amountUsd >= 1
+          // Packs desde $5: con el fee del MoR abajo de eso el margen se va.
+          && request.resource.data.amountUsd >= 5
           && request.resource.data.status == 'pending'
           && isTimestamp(request.resource.data.requestedAt);
 
