@@ -1486,8 +1486,9 @@ function AppTree() {
       )
       setNotice(
         plural(changed, {
-          one: t('note.renamedTag', { count: changed }),
-          other: t('note.renamedTagOther', { count: changed }),
+          one: t('note.renamedTag'),
+          many: t('note.renamedTagMany'),
+          other: t('note.renamedTagOther'),
         })
       )
       track('note_shared', uid, { kind: 'tag-rename' })

@@ -1,5 +1,6 @@
 import { doc, increment, onSnapshot, serverTimestamp, setDoc, type Firestore } from 'firebase/firestore'
 import { db } from '../firebase'
+import { localeTag, t } from '../i18n/index.ts'
 
 /**
  * Usage accounting, daily buckets.
@@ -282,14 +283,20 @@ export function estimateCost(totals: CostInput): number {
 }
 
 export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  const oneDecimal = (value: number) =>
+    value.toLocaleString(localeTag(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+  if (bytes < 1024) return t('units.bytes', { value: bytes.toLocaleString(localeTag()) })
+  if (bytes < 1024 ** 2) return t('units.kilobytes', { value: oneDecimal(bytes / 1024) })
+  return t('units.megabytes', { value: oneDecimal(bytes / 1024 ** 2) })
 }
 
 export function formatUsd(value: number): string {
-  if (value === 0) return '$0.00'
-  if (value < 0.01) return `$${value.toFixed(4)}`
-  if (value < 0.1) return `$${value.toFixed(3)}`
-  return `$${value.toFixed(2)}`
+  // Small charges keep more decimals, so a fraction of a cent never reads as zero.
+  const digits = value === 0 || value >= 0.1 ? 2 : value < 0.01 ? 4 : 3
+  return value.toLocaleString(localeTag(), {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })
 }
