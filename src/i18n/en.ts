@@ -371,6 +371,7 @@ export const en = {
     tabs: {
       account: 'Account',
       appearance: 'Appearance',
+      language: 'Language',
       order: 'Order',
       usage: 'Usage',
       team: 'Team',
@@ -379,6 +380,7 @@ export const en = {
     },
     hints: {
       appearance: 'Theme and typefaces',
+      language: 'The interface language',
       order: 'How the root list is sorted',
       usage: 'Cost, balance and diagnostics',
       team: 'Plan, seats and who pays',
@@ -413,6 +415,12 @@ export const en = {
       export: 'Export everything',
       import: 'Import notes',
       hint: 'Export downloads a .zip of your notes and folders. Import reads Markdown, .canvas and Obsidian vaults.',
+    },
+    // The two languages are named in their own language (see LOCALE_NAMES), so
+    // only the label and the consequence are copy.
+    language: {
+      label: 'Interface language',
+      hint: 'Saved in this browser. The interface, dates and numbers change right away; your notes are not translated.',
     },
   },
   share: {
