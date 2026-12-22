@@ -204,6 +204,15 @@ export function noteCanRead(note: Note, folders: Folder[], uid: string | undefin
 
 // ---------- subscriptions ----------
 
+/**
+ * Reads a pending `serverTimestamp()` as the local clock instead of `null`.
+ *
+ * `deletedAt` is what marks a note as trashed: read as `null`, a note just moved
+ * to Trash stays in the active list until the server acknowledges the write, and
+ * for as long as the device is offline.
+ */
+const PENDING_TIMESTAMPS = { serverTimestamps: 'estimate' } as const
+
 export function subscribeMyNotes(
   uid: string,
   onChange: (notes: Note[]) => void,
@@ -218,7 +227,7 @@ export function subscribeMyNotes(
   )
   return onSnapshot(
     q,
-    (snap) => onChange(snap.docs.map((d) => toNote(d.id, d.data()))),
+    (snap) => onChange(snap.docs.map((d) => toNote(d.id, d.data(PENDING_TIMESTAMPS)))),
     (err) => onError(err.message)
   )
 }
@@ -253,7 +262,7 @@ export function subscribeNote(
     doc(db, 'notes', noteId),
     (snap) => {
       if (!isSnapshotAnswer(snap.exists(), snap.metadata.fromCache)) return
-      onChange(snap.exists() ? toNote(snap.id, snap.data()) : null)
+      onChange(snap.exists() ? toNote(snap.id, snap.data(PENDING_TIMESTAMPS)) : null)
     },
     (err) => onError(err.message)
   )
