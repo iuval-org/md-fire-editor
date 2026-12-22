@@ -33,37 +33,37 @@ export function EditorToolbar({ editor, visible }: EditorToolbarProps) {
       label: t('editor.heading1'),
       on: active?.h1,
       run: () => editor.chain().focus().toggleHeading({ level: 1 }).run(),
-      icon: <Heading1 size={17} />,
+      icon: <Heading1 size={16} />,
     },
     {
       label: t('editor.heading2'),
       on: active?.h2,
       run: () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
-      icon: <Heading2 size={17} />,
+      icon: <Heading2 size={16} />,
     },
     {
       label: t('editor.bold'),
       on: active?.bold,
       run: () => editor.chain().focus().toggleBold().run(),
-      icon: <Bold size={17} />,
+      icon: <Bold size={16} />,
     },
     {
       label: t('editor.italic'),
       on: active?.italic,
       run: () => editor.chain().focus().toggleItalic().run(),
-      icon: <Italic size={17} />,
+      icon: <Italic size={16} />,
     },
     {
       label: t('editor.list'),
       on: active?.bullet,
       run: () => editor.chain().focus().toggleBulletList().run(),
-      icon: <List size={17} />,
+      icon: <List size={16} />,
     },
     {
       label: t('editor.quote'),
       on: active?.quote,
       run: () => editor.chain().focus().toggleBlockquote().run(),
-      icon: <Quote size={17} />,
+      icon: <Quote size={16} />,
     },
   ]
 

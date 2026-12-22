@@ -35,14 +35,16 @@ type Paths<T, Prefix extends string = ''> = {
 /** Every valid dot path, e.g. `'auth.signIn'`. */
 export type MessageKey = Paths<Messages>
 
-export type Locale = 'en' | 'es' | 'fr' | 'it'
+export type Locale = 'en' | 'es' | 'de' | 'fr' | 'it' | 'pt'
 
 /** BCP 47 tags for `Intl` (dates, numbers, relative times). */
 export const LOCALE_TAGS: Record<Locale, string> = {
   en: 'en-US',
   es: 'es-ES',
+  de: 'de-DE',
   fr: 'fr-FR',
   it: 'it-IT',
+  pt: 'pt-BR',
 }
 
 /**
@@ -53,8 +55,10 @@ export const LOCALE_TAGS: Record<Locale, string> = {
 export const LOCALE_NAMES: Record<Locale, string> = {
   en: 'English',
   es: 'Español',
+  de: 'Deutsch',
   fr: 'Français',
   it: 'Italiano',
+  pt: 'Português (Brasil)',
 }
 
 /**
@@ -66,8 +70,10 @@ export const LOCALE_NAMES: Record<Locale, string> = {
 const LOADERS: Record<Locale, () => Promise<Messages>> = {
   en: async () => en,
   es: async () => (await import('./es.ts')).es,
+  de: async () => (await import('./de.ts')).de,
   fr: async () => (await import('./fr.ts')).fr,
   it: async () => (await import('./it.ts')).it,
+  pt: async () => (await import('./pt.ts')).pt,
 }
 
 /** Lookup helper, so the call site never narrows `LOADERS[next]` to `never`. */
@@ -192,12 +198,21 @@ function read(key: string): string {
   return key
 }
 
+/**
+ * A number is written the way the language writes it ("1.000" in German or
+ * Portuguese), so a caller passes the count and never formats it. An identifier
+ * that happens to be a number (a version) goes in as a string.
+ */
+function format(value: string | number): string {
+  return typeof value === 'number' ? value.toLocaleString(localeTag()) : value
+}
+
 /** Translates a dot path, replacing `{placeholders}`. */
 export function t(key: MessageKey, params?: Params): string {
   const template = read(key)
   if (!params) return template
   return template.replace(/\{(\w+)\}/g, (match, name: string) =>
-    name in params ? String(params[name]) : match
+    name in params ? format(params[name]) : match
   )
 }
 
@@ -216,7 +231,7 @@ export function plural(
   const rule = new Intl.PluralRules(localeTag()).select(count)
   const template =
     rule === 'one' ? forms.one : rule === 'many' ? (forms.many ?? forms.other) : forms.other
-  return template.replace(/\{count\}/g, count.toLocaleString(localeTag()))
+  return template.replace(/\{count\}/g, format(count))
 }
 
 /** For components: subscribes to locale changes and returns the same `t`. */

@@ -365,7 +365,7 @@ function NoteMargin({ note }: { note: Note }) {
       // page's main landmark, and this sits inside the note pane (axe:
       // landmark-complementary-is-top-level). A note is ancillary, not a landmark.
       role="note"
-      aria-label={t('note.marginLabel', { version: stamp.version, date: stamp.date ?? '' })}
+      aria-label={t('note.marginLabel', { version: String(stamp.version), date: stamp.date ?? '' })}
     >
       <span className="doc-margin-fact">{`v${stamp.version}`}</span>
       {stamp.date && <span className="doc-margin-fact">{stamp.date}</span>}

@@ -14,14 +14,13 @@ import {
   EyeOff,
   FileText,
   Grid2x2,
+  Group,
   Maximize2,
   Minus,
   Palette,
   Pencil,
   Plus,
   Settings2,
-  Square,
-  SquareDashed,
   Trash2,
   Type,
   ZoomIn,
@@ -1086,7 +1085,7 @@ export function CanvasSurface({ ycanvas, editable, isMobile, files, onOpenNote }
         },
         {
           label: t('canvas.menu.newGroup'),
-          icon: <SquareDashed size={14} />,
+          icon: <Group size={14} />,
           onSelect: addGroup,
         },
         {
@@ -1297,7 +1296,7 @@ export function CanvasSurface({ ycanvas, editable, isMobile, files, onOpenNote }
         >
           {selection.length === 1 && nodesById.get(selection[0])?.type === 'text' && canEdit && (
             <button className="icon-btn icon-btn--sm" title={t('canvas.edit')} onClick={() => setEditingId(selection[0])}>
-              <Type size={13} />
+              <Type size={14} />
             </button>
           )}
           {canEdit && (
@@ -1311,13 +1310,13 @@ export function CanvasSurface({ ycanvas, editable, isMobile, files, onOpenNote }
                   setMenu({ kind: 'color', ids: selection, x: rect.left, y: rect.bottom + 4 })
                 }}
               >
-                <Palette size={13} />
+                <Palette size={14} />
               </button>
               <button className="icon-btn icon-btn--sm" title={t('canvas.menu.duplicate')} onClick={() => setSelection(duplicate(selection))}>
-                <Copy size={13} />
+                <Copy size={14} />
               </button>
               <button className="icon-btn icon-btn--sm" title={t('canvas.toolbar.delete')} onClick={deleteSelection}>
-                <Trash2 size={13} />
+                <Trash2 size={14} />
               </button>
             </>
           )}
@@ -1325,27 +1324,27 @@ export function CanvasSurface({ ycanvas, editable, isMobile, files, onOpenNote }
             <>
               <span className="canvas-bar-sep" />
               <button className="icon-btn icon-btn--sm" title={t('canvas.toolbar.alignLeft')} onClick={() => runAlign('left')}>
-                <AlignLeft size={13} />
+                <AlignLeft size={14} />
               </button>
               <button className="icon-btn icon-btn--sm" title={t('canvas.centre')} onClick={() => runAlign('center')}>
-                <AlignCenter size={13} />
+                <AlignCenter size={14} />
               </button>
               <button className="icon-btn icon-btn--sm" title={t('canvas.toolbar.alignRight')} onClick={() => runAlign('right')}>
-                <AlignRight size={13} />
+                <AlignRight size={14} />
               </button>
               <button className="icon-btn icon-btn--sm" title={t('canvas.toolbar.alignTop')} onClick={() => runAlign('top')}>
-                <AlignStartVertical size={13} />
+                <AlignStartVertical size={14} />
               </button>
               <button className="icon-btn icon-btn--sm" title={t('canvas.centreVertical')} onClick={() => runAlign('middle')}>
-                <AlignCenterVertical size={13} />
+                <AlignCenterVertical size={14} />
               </button>
               <button className="icon-btn icon-btn--sm" title={t('canvas.toolbar.alignBottom')} onClick={() => runAlign('bottom')}>
-                <AlignEndVertical size={13} />
+                <AlignEndVertical size={14} />
               </button>
             </>
           )}
           <button className="icon-btn icon-btn--sm" title={t('canvas.toolbar.zoomToSelection')} onClick={zoomToSelection}>
-            <ZoomIn size={13} />
+            <ZoomIn size={14} />
           </button>
         </div>
       )}
@@ -1379,7 +1378,7 @@ export function CanvasSurface({ ycanvas, editable, isMobile, files, onOpenNote }
             title={t('canvas.toolbar.label')}
             onClick={() => setEdgeLabel({ id: selectedEdge.id, value: selectedEdge.label ?? '' })}
           >
-            <Type size={13} />
+            <Type size={14} />
           </button>
           <button
             className="icon-btn icon-btn--sm"
@@ -1390,7 +1389,7 @@ export function CanvasSurface({ ycanvas, editable, isMobile, files, onOpenNote }
               })
             }
           >
-            <ArrowLeftRight size={13} />
+            <ArrowLeftRight size={14} />
           </button>
           <button
             className="icon-btn icon-btn--sm"
@@ -1400,7 +1399,7 @@ export function CanvasSurface({ ycanvas, editable, isMobile, files, onOpenNote }
               setEdgeSelection(null)
             }}
           >
-            <Trash2 size={13} />
+            <Trash2 size={14} />
           </button>
         </div>
       )}
@@ -1459,7 +1458,7 @@ export function CanvasSurface({ ycanvas, editable, isMobile, files, onOpenNote }
 
       <div className="canvas-actions">
         <button className="canvas-action" title={t('canvas.newCard')} disabled={!canEdit} onClick={() => addTextCard()}>
-          <Type size={15} />
+          <Type size={14} />
           {t('canvas.menu.newCard')}
         </button>
         <button
@@ -1472,11 +1471,11 @@ export function CanvasSurface({ ycanvas, editable, isMobile, files, onOpenNote }
             setMenu({ kind: 'files', x: rect.left, y: rect.top - 8 })
           }}
         >
-          <FileText size={15} />
+          <FileText size={14} />
           {t('canvas.menu.addNote')}
         </button>
         <button className="canvas-action" title={t('canvas.newGroup')} disabled={!canEdit} onClick={addGroup}>
-          <Square size={15} />
+          <Group size={14} />
           {t('canvas.menu.newGroup')}
         </button>
       </div>

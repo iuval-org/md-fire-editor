@@ -16,8 +16,10 @@ import {
 } from '../src/i18n/index.ts'
 import { en } from '../src/i18n/en.ts'
 import { es } from '../src/i18n/es.ts'
+import { de } from '../src/i18n/de.ts'
 import { fr } from '../src/i18n/fr.ts'
 import { it as italian } from '../src/i18n/it.ts'
+import { pt } from '../src/i18n/pt.ts'
 
 describe('t', () => {
   it('reads a dot path from the catalogue', () => {
@@ -28,6 +30,13 @@ describe('t', () => {
   it('replaces placeholders and tolerates extra params', () => {
     expect(t('sidebar.noteActions', { title: 'Recipes' })).toBe('Actions for Recipes')
     expect(t('note.deleteTitle', { title: 'Recipes', unused: 1 })).toBe('Delete "Recipes"?')
+  })
+
+  it('writes a number the way the language does, and a string as it came', async () => {
+    expect(t('notice.importDone', { count: 1234 })).toBe('Imported 1,234 notes.')
+    expect(t('note.marginLabel', { version: '1234', date: '2026-12-22' })).toContain('version 1234')
+    await setLocale('de')
+    expect(t('notice.importDone', { count: 1234 })).toBe('Importierte Notizen: 1.234.')
   })
 
   it('leaves a placeholder alone when the param is missing, instead of printing undefined', () => {
@@ -47,6 +56,7 @@ describe('plural', () => {
     expect(plural(1, forms)).toBe('1 note')
     expect(plural(0, forms)).toBe('0 notes')
     expect(plural(7, forms)).toBe('7 notes')
+    expect(plural(1000, forms)).toBe('1,000 notes')
   })
 })
 
@@ -92,7 +102,14 @@ describe('Spanish catalogue', () => {
   it('names each language in its own language, outside the catalogue', () => {
     // A selector whose labels come from the catalogue would translate itself:
     // "Spanish" would read "Español" only after switching to it.
-    expect(LOCALE_NAMES).toEqual({ en: 'English', es: 'Español', fr: 'Français', it: 'Italiano' })
+    expect(LOCALE_NAMES).toEqual({
+      en: 'English',
+      es: 'Español',
+      de: 'Deutsch',
+      fr: 'Français',
+      it: 'Italiano',
+      pt: 'Português (Brasil)',
+    })
   })
 })
 
@@ -118,14 +135,24 @@ describe('locale preference', () => {
   it('maps the browser tags onto the catalogues that exist', () => {
     expect(browserLocale(['es-AR'])).toBe('es')
     expect(browserLocale(['en-GB', 'es'])).toBe('es')
+    expect(browserLocale(['de-AT'])).toBe('de')
+    expect(browserLocale(['de', 'es'])).toBe('de')
+    expect(browserLocale(['es', 'de'])).toBe('es')
     expect(browserLocale(['fr-FR'])).toBe('fr')
     expect(browserLocale(['fr-CA', 'es'])).toBe('fr')
     expect(browserLocale(['es', 'fr'])).toBe('es')
     expect(browserLocale(['it-CH'])).toBe('it')
     expect(browserLocale(['it', 'fr'])).toBe('it')
-    // North Frisian is not French: the whole language subtag has to match.
+    // Lower Sorbian is not German and North Frisian is not French: the whole
+    // language subtag has to match.
+    expect(browserLocale(['dsb', 'den'])).toBe('en')
     expect(browserLocale(['frr'])).toBe('en')
-    expect(browserLocale(['de-DE'])).toBe('en')
+    expect(browserLocale(['pt-BR'])).toBe('pt')
+    // There is one Portuguese catalogue, and it is closer than English.
+    expect(browserLocale(['pt-PT'])).toBe('pt')
+    expect(browserLocale(['pt', 'es'])).toBe('pt')
+    expect(browserLocale(['es', 'pt'])).toBe('es')
+    expect(browserLocale(['ja-JP'])).toBe('en')
     expect(browserLocale([])).toBe('en')
   })
 
@@ -138,7 +165,7 @@ describe('locale preference', () => {
     expect(storage.getItem(LOCALE_STORAGE_KEY)).toBe('es')
     expect(storedLocale()).toBe('es')
 
-    storage.setItem(LOCALE_STORAGE_KEY, 'de')
+    storage.setItem(LOCALE_STORAGE_KEY, 'xx')
     expect(storedLocale()).toBeNull()
     delete (globalThis as { localStorage?: Storage }).localStorage
   })
@@ -202,21 +229,27 @@ describe('catalogue shape', () => {
     }
     expect(walk(en, 'en')).toEqual([])
     expect(walk(es, 'es')).toEqual([])
+    expect(walk(de, 'de')).toEqual([])
     expect(walk(fr, 'fr')).toEqual([])
     expect(walk(italian, 'it')).toEqual([])
+    expect(walk(pt, 'pt')).toEqual([])
   })
 
   it('keeps every key of the English catalogue: `tsc` enforces it, this says where', () => {
     const english = Object.keys(flatten(en)).sort()
     expect(Object.keys(flatten(es)).sort()).toEqual(english)
+    expect(Object.keys(flatten(de)).sort()).toEqual(english)
     expect(Object.keys(flatten(fr)).sort()).toEqual(english)
     expect(Object.keys(flatten(italian)).sort()).toEqual(english)
+    expect(Object.keys(flatten(pt)).sort()).toEqual(english)
   })
 
   it.each([
     ['es', es],
+    ['de', de],
     ['fr', fr],
     ['it', italian],
+    ['pt', pt],
   ])('keeps the placeholders of every value in %s, so no sentence loses its param', (_, messages) => {
     const english = flatten(en)
     const translated = flatten(messages)

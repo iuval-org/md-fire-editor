@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { FileText, Frame, Search } from 'lucide-react'
+import { FileText, Search, Workflow } from 'lucide-react'
 import { Modal } from './Modal'
 import { useT } from '../i18n/index.ts'
 import { prepareQuick, searchQuick, type QuickItem } from '../lib/quickSwitch'
@@ -133,7 +133,7 @@ export function QuickSwitcher({ items, onOpen, onClose }: QuickSwitcherProps) {
                 onClick={() => choose(hit.item.id, false)}
               >
                 <span className="quick-switch-kind" aria-hidden="true">
-                  {hit.item.kind === 'canvas' ? <Frame size={12} /> : <FileText size={12} />}
+                  {hit.item.kind === 'canvas' ? <Workflow size={12} /> : <FileText size={12} />}
                 </span>
                 <span className="quick-switch-title">{title}</span>
                 <span className="quick-switch-detail">{hit.detail}</span>

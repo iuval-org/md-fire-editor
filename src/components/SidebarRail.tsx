@@ -1,4 +1,4 @@
-import { FolderPlus, PanelLeftOpen, Plus, Settings, SquareDashed } from 'lucide-react'
+import { FolderPlus, PanelLeftOpen, Plus, Settings, Workflow } from 'lucide-react'
 import { useT } from '../i18n/index.ts'
 
 interface SidebarRailProps {
@@ -44,11 +44,11 @@ export function SidebarRail({
             aria-label={t('sidebar.showPanel')}
             title={t('sidebar.showPanel')}
           >
-            <PanelLeftOpen size={15} />
+            <PanelLeftOpen size={16} />
           </button>
           <div className="sidebar-rail-actions">
             <button className="icon-btn" onClick={onNewNote} aria-label={t('sidebar.newNote')} title={t('sidebar.newNote')}>
-              <Plus size={15} />
+              <Plus size={16} />
             </button>
             <button
               className="icon-btn"
@@ -56,7 +56,7 @@ export function SidebarRail({
               aria-label={t('sidebar.newFolder')}
               title={t('sidebar.newFolder')}
             >
-              <FolderPlus size={15} />
+              <FolderPlus size={16} />
             </button>
             <button
               className="icon-btn"
@@ -64,7 +64,7 @@ export function SidebarRail({
               aria-label={t('sidebar.newCanvas')}
               title={t('sidebar.newCanvas')}
             >
-              <SquareDashed size={15} />
+              <Workflow size={16} />
             </button>
           </div>
           {/* A gear, not the footer's ⋯: this is the one settings panel in the
@@ -76,7 +76,7 @@ export function SidebarRail({
             title={t('rail.account')}
             aria-haspopup="dialog"
           >
-            <Settings size={15} />
+            <Settings size={16} />
           </button>
         </>
       )}
