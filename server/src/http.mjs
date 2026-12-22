@@ -1,6 +1,6 @@
 // Router del proxy: sin framework, sin dependencias, testeable con objetos
 // request/response falsos o con el servidor HTTP real.
-import { applySubscriptionEvent, creditTopUp } from './billing.mjs'
+import { applySubscriptionEvent, activateTeamSubscription, creditTopUp, linkTeamPayer } from './billing.mjs'
 import {
   MAX_TOP_UP_USD,
   MIN_TOP_UP_USD,
@@ -9,6 +9,7 @@ import {
   docPath,
   executeNoteOperation,
 } from './core.mjs'
+import { TEAM_MAX_SEATS, TEAM_PRICE_USD } from './teams.mjs'
 import { getMetricsSummary, recordClientMetricEvent } from './metrics.mjs'
 
 const MAX_BODY_BYTES = 1024 * 1024
@@ -162,11 +163,15 @@ export function createProxyHandler({
           json(res, 200, { ok: true, ignored: true, event: event.eventName }, cors)
           return
         }
-        // Dos familias de evento: la recarga acredita saldo y la suscripción
-        // mantiene el entitlement (D15). Una transacción distinta cada una.
+        // Dos familias de evento: la recarga acredita saldo, la suscripción
+        // mantiene el entitlement individual (D15) y la del plan Equipo activa
+        // `teams/{id}.subscription` (D14). El `kind` lo decide el proveedor
+        // (polar.mjs), no el cuerpo; una transacción distinta cada una.
         const result =
-          event.kind === 'subscription'
-            ? await applySubscriptionEvent(store, event, { now: now(), setClaim })
+          event.kind === 'team'
+            ? await activateTeamSubscription(store, { ...event, now: now() })
+            : event.kind === 'subscription'
+              ? await applySubscriptionEvent(store, event, { now: now(), setClaim })
             : await creditTopUp(store, { ...event, now: now() })
         json(res, 200, result, cors)
         return
@@ -247,6 +252,34 @@ export function createProxyHandler({
         return
       }
 
+      // Plan Equipo (D14): $12/mes hasta 5 personas. El equipo lo crea el
+      // dueño en Firestore (las reglas validan los invariantes); acá se marca
+      // quién paga y se abre la suscripción recurrente del MoR.
+      if (path === '/v1/team/checkout') {
+        if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        if (!checkout) throw new HttpError(503, 'checkout-not-configured')
+        const raw = await readBody(req)
+        const payload = parseJson(raw)
+        const teamId =
+          typeof payload.teamId === 'string' && payload.teamId ? payload.teamId : identity.uid
+        const linked = await linkTeamPayer(store, { teamId, uid: identity.uid, now: now() })
+        if (!linked.ok) throw new HttpError(linked.status ?? 400, linked.error)
+        const session = await checkout.createTeamSession({
+          uid: identity.uid,
+          email: identity.email,
+          teamId,
+          successUrl: safeReturnUrl(payload.successUrl, allowedOrigins),
+        })
+        json(
+          res,
+          200,
+          { ...session, teamId, priceUsd: TEAM_PRICE_USD, maxSeats: TEAM_MAX_SEATS },
+          cors
+        )
+        return
+      }
+
+      // Suscripción individual (D15): $5/mes que apaga el medidor humano.
       if (path === '/v1/billing/subscribe') {
         if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
         if (!checkout) throw new HttpError(503, 'checkout-not-configured')

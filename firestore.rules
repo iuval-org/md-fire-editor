@@ -525,6 +525,61 @@ service cloud.firestore {
         && !resource.data.keys().hasAny(['subscription']);
     }
 
+    // ---------- equipos (plan $12/mes hasta 5 personas) ----------
+    // Un equipo por dueño: el id es su uid, así el proxy resuelve la atribución
+    // de gasto con los datos que ya lee (docs/prepaid-usage-model.md D14). El
+    // tope de 5 seats se valida acá, no solo en la UI: el cliente escribe el
+    // documento. `subscription` lo escribe solo el proxy (Admin SDK), que se
+    // saltea estas reglas; un cliente no puede regalarse el plan.
+    function validTeam(d) {
+      return d.keys().hasOnly([
+          'ownerId', 'name', 'memberIds', 'seatCount', 'plan', 'priceUsd', 'maxSeats',
+          'subscription', 'createdAt', 'updatedAt'
+        ])
+        && isString(d.ownerId)
+        && d.memberIds is list
+        && d.memberIds.size() >= 1
+        && d.memberIds.size() <= 5
+        && d.memberIds.toSet().size() == d.memberIds.size()
+        && d.memberIds.hasAll([d.ownerId])
+        && d.seatCount == d.memberIds.size()
+        && d.plan == 'team'
+        && d.priceUsd == 12
+        && d.maxSeats == 5
+        && (!d.keys().hasAny(['name']) || (isString(d.name) && d.name.size() <= 80))
+        && isTimestamp(d.createdAt)
+        && isTimestamp(d.updatedAt);
+    }
+
+    // La suscripción la escribe el webhook del MoR, nunca el cliente.
+    function sameSubscription(next, current) {
+      return (!next.keys().hasAny(['subscription']) && !current.keys().hasAny(['subscription']))
+        || (next.keys().hasAny(['subscription'])
+            && current.keys().hasAny(['subscription'])
+            && next.subscription == current.subscription);
+    }
+
+    match /teams/{teamId} {
+      allow get: if signedIn() && (teamId == uid() || resource.data.memberIds.hasAny([uid()]));
+      allow list: if signedIn() && resource.data.memberIds.hasAny([uid()]);
+
+      allow create: if signedIn()
+        && notAnonymous()
+        && teamId == uid()
+        && request.resource.data.ownerId == uid()
+        && validTeam(request.resource.data)
+        && !request.resource.data.keys().hasAny(['subscription']);
+
+      allow update: if signedIn()
+        && resource.data.ownerId == uid()
+        && request.resource.data.ownerId == uid()
+        && validTeam(request.resource.data)
+        && sameSubscription(request.resource.data, resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt;
+
+      allow delete: if signedIn() && resource.data.ownerId == uid();
+    }
+
     // ---------- agentes conectados ----------
     // Cada sesión de la CLI (o de la app de escritorio) se registra sola al
     // loguearse con la cuenta del dueño. El id lo elige el cliente y no cambia;

@@ -13,13 +13,17 @@
 //   5. Cuota    humanOps + costo ≤ cuota gratuita → aplicar y no debitar
 //   6. Saldo    balanceUsd ≥ costo → aplicar, debitar y escribir el libro
 //   7. Ninguno  rechazar con un estado explícito, sin escribir nada
+//
+// El gasto humano se atribuye al equipo cuando el pagador es el dueño de uno
+// (D14): el libro y el recibo llevan `teamId`, y el saldo sigue siendo uno solo.
+
+import { attributedTeamId } from './teams.mjs'
 import {
   describeSubscription,
   subscriptionActiveAt,
   subscribedFromClaim,
 } from './subscription.mjs'
 import { applyMetricsUpdateTx, normalizeSource, recordQuotaWallHit } from './metrics.mjs'
-
 
 /**
  * Cuota gratuita diaria de escritura humana (D6). El proxy solo ve escritura
@@ -94,6 +98,8 @@ export const docPath = {
   topup: (uid, id) => `credits/${uid}/topups/${id}`,
   proxyOp: (uid, opId) => `proxyOps/${uid}_${opId}`,
   payment: (provider, eventId) => `payments/${provider}_${eventId}`,
+  /** Un equipo por dueño: el id es su uid (D14). */
+  team: (ownerUid) => `teams/${ownerUid}`,
   /** Entitlement de la suscripción individual (D15). */
   profile: (uid) => `profiles/${uid}`,
   subscriptionEvent: (provider, eventId) => `subscriptionEvents/${provider}_${eventId}`,
@@ -490,6 +496,7 @@ export async function executeNoteOperation(store, input) {
     const allowanceDay = await tx.get(docPath.allowanceDay(payerUid, day))
     const humanOpsBefore = humanOpsOf(allowanceDay)
     const credits = (await tx.get(docPath.credits(payerUid))) ?? {}
+    const teamId = attributedTeamId({ payerUid, credits })
     const balanceBefore = Math.max(0, Number(credits.balanceUsd ?? 0))
     const charge = admin || subscribed
       ? { chargeableWrites: 0, chargeableDeletes: 0, costUsd: 0 }
@@ -612,6 +619,7 @@ export async function executeNoteOperation(store, input) {
           opKind: kind,
           ops: writes,
           day,
+          ...(teamId ? { teamId } : {}),
           at: now.toISOString(),
         })
       }
@@ -626,6 +634,7 @@ export async function executeNoteOperation(store, input) {
         id: opId,
         ops: writes,
         chargeUsd: charge.costUsd,
+        ...(teamId ? { teamId } : {}),
         at: now.toISOString(),
       })
     }
@@ -637,6 +646,7 @@ export async function executeNoteOperation(store, input) {
       idempotent: false,
       chargeUsd: charge.costUsd,
       balanceUsd,
+      ...(teamId ? { teamId } : {}),
       subscribed,
       state: nextState,
       allowance: allowanceOf(day, {
@@ -752,6 +762,7 @@ export async function describeAccount(store, uid, { now = new Date(), quota = FR
   const subscribed = subscriptionActiveAt(profile?.subscription, now)
   return {
     day,
+    teamId: attributedTeamId({ payerUid: uid, credits }),
     humanOps,
     // Alias histórico del mismo contador, para bundles cacheados.
     opsUsed: humanOps,
