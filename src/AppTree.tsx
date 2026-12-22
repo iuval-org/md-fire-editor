@@ -345,7 +345,12 @@ function AppTree() {
     removeFolder,
   } = useWorkspace(workspaceUid)
   const notes = useMemo(() => allNotes.filter((note) => !isTrashed(note)), [allNotes])
-  const trashedNotes = useMemo(() => allNotes.filter((note) => isTrashed(note)), [allNotes])
+  // Trash is the owner's own: a shared note trashed by its owner stays in the
+  // members' list, but only the owner may restore or delete it (firestore.rules).
+  const trashedNotes = useMemo(
+    () => allNotes.filter((note) => isTrashed(note) && note.ownerId === viewer.uid),
+    [allNotes, viewer.uid]
+  )
   const { agents, error: agentsError } = useAgents(user?.uid)
   const { team, error: teamError } = useTeam(user?.uid)
 
