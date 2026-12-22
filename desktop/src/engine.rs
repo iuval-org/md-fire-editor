@@ -12,6 +12,7 @@ use serde::Serialize;
 use crate::auth;
 use crate::backend::FirestoreBackend;
 use crate::error::{QuotaWall, Result};
+use crate::i18n;
 use crate::sync::{cycle, SyncReport};
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -110,7 +111,7 @@ impl Engine {
     fn send(&self, command: Command) -> Result<()> {
         self.tx
             .send(command)
-            .map_err(|_| crate::error::AppError::Usage("el motor de sync no está corriendo".into()))
+            .map_err(|_| crate::error::AppError::Usage(i18n::t("engine.notRunning")))
     }
 }
 
@@ -190,7 +191,7 @@ fn worker(
 fn run_sync(status: &Arc<Mutex<Status>>, vault: Option<&Path>) {
     let Some(directory) = vault else {
         update(status, |current| {
-            current.last_error = Some("Elegí una carpeta base para sincronizar".into());
+            current.last_error = Some(i18n::t("engine.chooseFolder"));
         });
         return;
     };

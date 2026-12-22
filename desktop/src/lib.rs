@@ -11,6 +11,7 @@ pub mod config;
 pub mod engine;
 pub mod error;
 pub mod firestore;
+pub mod i18n;
 pub mod link;
 pub mod model;
 pub mod proxy;
@@ -82,9 +83,9 @@ fn show_window(handle: &tauri::AppHandle) {
 }
 
 fn build_tray(handle: &tauri::AppHandle) -> tauri::Result<()> {
-    let sync = MenuItem::with_id(handle, "sync", "Sincronizar ahora", true, None::<&str>)?;
-    let open = MenuItem::with_id(handle, "open", "Abrir ventana", true, None::<&str>)?;
-    let quit = MenuItem::with_id(handle, "quit", "Salir", true, None::<&str>)?;
+    let sync = MenuItem::with_id(handle, "sync", i18n::t("tray.syncNow"), true, None::<&str>)?;
+    let open = MenuItem::with_id(handle, "open", i18n::t("tray.openWindow"), true, None::<&str>)?;
+    let quit = MenuItem::with_id(handle, "quit", i18n::t("tray.quit"), true, None::<&str>)?;
     let menu = Menu::with_items(handle, &[&sync, &open, &quit])?;
 
     let mut builder = TrayIconBuilder::with_id("main")
@@ -127,16 +128,20 @@ fn watch_tray_tooltip(handle: &tauri::AppHandle) {
     std::thread::spawn(move || loop {
         let status = handle.state::<commands::AppState>().engine().status();
         let text = match (&status.paused, status.pending) {
-            (Some(wall), pending) if pending > 0 => {
-                format!("FireMD Sync — {} ({pending} sin subir)", wall.message())
+            (Some(wall), pending) if pending > 0 => i18n::tf(
+                "tray.tooltipWallPending",
+                &[
+                    ("message", &wall.message()),
+                    ("pending", &pending.to_string()),
+                ],
+            ),
+            (Some(wall), _) => i18n::tf("tray.tooltipWall", &[("message", &wall.message())]),
+            (None, pending) if pending > 0 => {
+                i18n::tf("tray.tooltipPending", &[("pending", &pending.to_string())])
             }
-            (Some(wall), _) => format!("FireMD Sync — {}", wall.message()),
-            (None, pending) if pending > 0 => format!("FireMD Sync — {pending} sin subir"),
-            (None, _) if status.syncing => "FireMD Sync — sincronizando…".to_string(),
-            (None, _) if status.last_error.is_some() => {
-                "FireMD Sync — error, abrí la ventana".to_string()
-            }
-            (None, _) => "FireMD Sync".to_string(),
+            (None, _) if status.syncing => i18n::t("tray.tooltipSyncing"),
+            (None, _) if status.last_error.is_some() => i18n::t("tray.tooltipError"),
+            (None, _) => i18n::t("tray.tooltipBase"),
         };
         if let Some(tray) = handle.tray_by_id("main") {
             let _ = tray.set_tooltip(Some(&text));

@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::auth;
 use crate::error::{AppError, Result};
+use crate::i18n;
 use crate::firestore::{Document, Query, RestStore, Transform, Value, Write};
 use crate::model::{etag_of, Folder, NoteBody, NoteKind, NoteMeta, NoteWrite};
 use crate::proxy::{self, BodyWriter, ProxyClient};
@@ -46,27 +47,27 @@ pub fn validate_body(kind: NoteKind, markdown: &str) -> Result<()> {
     match kind {
         NoteKind::Canvas => {
             let parsed: serde_json::Value = serde_json::from_str(markdown)
-                .map_err(|_| AppError::Usage("un canvas tiene que ser JSON válido".into()))?;
-            let object = parsed.as_object().ok_or_else(|| {
-                AppError::Usage("un canvas tiene que ser un objeto JSON Canvas".into())
-            })?;
+                .map_err(|_| AppError::Usage(i18n::t("backend.canvasInvalidJson")))?;
+            let object = parsed
+                .as_object()
+                .ok_or_else(|| AppError::Usage(i18n::t("backend.canvasNotObject")))?;
             if let Some(nodes) = object.get("nodes") {
                 if !nodes.is_array() {
-                    return Err(AppError::Usage("\"nodes\" tiene que ser una lista".into()));
+                    return Err(AppError::Usage(i18n::t("backend.canvasNodesArray")));
                 }
             }
             if let Some(edges) = object.get("edges") {
                 if !edges.is_array() {
-                    return Err(AppError::Usage("\"edges\" tiene que ser una lista".into()));
+                    return Err(AppError::Usage(i18n::t("backend.canvasEdgesArray")));
                 }
             }
             if length > 600_000 {
-                return Err(AppError::Usage("el canvas supera 600 KB".into()));
+                return Err(AppError::Usage(i18n::t("backend.canvasTooLarge")));
             }
         }
         NoteKind::Note => {
             if length > 250_000 {
-                return Err(AppError::Usage("la nota supera 250 KB".into()));
+                return Err(AppError::Usage(i18n::t("backend.noteTooLarge")));
             }
         }
     }
@@ -103,9 +104,7 @@ impl FirestoreBackend {
             .or_else(|| Some(creds.project_id.clone()).filter(|value| !value.is_empty()))
             .unwrap_or_else(|| auth::DEFAULT_PROJECT.to_string());
         if creds.uid.is_empty() {
-            return Err(AppError::Usage(
-                "no se pudo determinar la identidad del agente".into(),
-            ));
+            return Err(AppError::Usage(i18n::t("backend.missingAgentIdentity")));
         }
         let store = RestStore::new(&project, &token, &creds.uid)?;
         Self::from_store(store)
@@ -200,7 +199,10 @@ impl Backend for FirestoreBackend {
                 markdown: doc.string("markdown"),
                 version: note.version,
             }),
-            None => Err(AppError::NotFound(format!("la nota {}", note.id))),
+            None => Err(AppError::NotFound(i18n::tf(
+                "backend.noteNotFound",
+                &[("id", &note.id)],
+            ))),
         }
     }
 

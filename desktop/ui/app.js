@@ -6,6 +6,7 @@ const el = (id) => document.getElementById(id);
 /** Error de la última acción del usuario (pisa el error del motor hasta que salga bien). */
 let actionError = null;
 let status = null;
+let waitingForBrowser = false;
 
 function setText(id, text) {
   const node = el(id);
@@ -24,47 +25,47 @@ function setPill(text, state) {
 }
 
 function formatTime(milliseconds) {
-  if (!milliseconds) return "Todavía no sincronizó";
+  if (!milliseconds) return "Not synced yet";
   const date = new Date(milliseconds);
-  const time = date.toLocaleTimeString("es", {
+  const time = date.toLocaleTimeString("en", {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
   });
-  return `Última sincronización: ${time}`;
+  return `Last sync: ${time}`;
 }
 
 /** Qué muro puso el proxy, en una frase. */
 function wallMessage(wall) {
-  if (wall.state === "storage-over") return "La cuenta llegó al tope de 100 MB.";
-  if (wall.state === "free-exhausted") return "Se terminó la cuota gratis del día.";
-  if (wall.state === "pay-exhausted") return "No hay saldo.";
-  return "La nube no acepta más escrituras.";
+  if (wall.state === "storage-over") return "Account reached the 100 MB limit.";
+  if (wall.state === "free-exhausted") return "Daily free quota exhausted.";
+  if (wall.state === "pay-exhausted") return "Out of credits.";
+  return "The cloud is not accepting more writes.";
 }
 
 function renewText(renewsAt) {
   if (!renewsAt) return "";
   const date = new Date(renewsAt);
   if (Number.isNaN(date.getTime())) return "";
-  const when = date.toLocaleString("es", {
+  const when = date.toLocaleString("en", {
     day: "2-digit",
     month: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
   });
-  return ` Se renueva el ${when}.`;
+  return ` Resets on ${when}.`;
 }
 
 function render(next) {
   status = next;
 
-  if (waitingForBrowser) setPill("Esperando el navegador…", "busy");
-  else if (!next.logged_in) setPill("Sin cuenta", "error");
-  else if (next.syncing) setPill("Sincronizando…", "busy");
-  else if (next.paused) setPill("Sin cuota / saldo", "error");
+  if (waitingForBrowser) setPill("Waiting for browser...", "busy");
+  else if (!next.logged_in) setPill("Signed out", "error");
+  else if (next.syncing) setPill("Syncing...", "busy");
+  else if (next.paused) setPill("Out of quota / credits", "error");
   else if (next.last_error) setPill("Error", "error");
-  else if (!next.vault) setPill("Sin carpeta", "error");
-  else setPill("Al día", "ok");
+  else if (!next.vault) setPill("No folder", "error");
+  else setPill("Up to date", "ok");
 
   const account = Boolean(next.account);
   setHidden("account-out", next.logged_in);
@@ -73,13 +74,13 @@ function render(next) {
   setHidden("account-email", !account);
   setText(
     "account-state",
-    next.logged_in ? (account ? "Cuenta conectada" : "Agente conectado") : "Sin cuenta"
+    next.logged_in ? (account ? "Account connected" : "Agent connected") : "Signed out"
   );
-  setText("account-email", account && next.email ? `Conectada como ${next.email}` : "");
+  setText("account-email", account && next.email ? `Signed in as ${next.email}` : "");
   setText("uid", next.uid ?? "");
 
   const vaultPath = el("vault-path");
-  vaultPath.textContent = next.vault ?? "Ninguna carpeta elegida";
+  vaultPath.textContent = next.vault ?? "No folder selected";
   vaultPath.classList.toggle("empty", !next.vault);
   el("reveal").disabled = !next.vault;
 
@@ -88,7 +89,7 @@ function render(next) {
   const interval = el("interval");
   if (interval.value !== String(next.interval_secs)) interval.value = String(next.interval_secs);
 
-  setText("sync-state", next.syncing ? "Sincronizando…" : next.auto ? "Automática" : "Manual");
+  setText("sync-state", next.syncing ? "Syncing..." : next.auto ? "Automatic" : "Manual");
   setText("last-sync", formatTime(next.last_sync));
 
   const report = next.last_report;
@@ -106,7 +107,7 @@ function render(next) {
   if (wall) {
     const pending = next.pending ?? 0;
     const waiting = pending
-      ? ` Quedan ${pending} archivo${pending === 1 ? "" : "s"} sin subir.`
+      ? ` ${pending} file${pending === 1 ? "" : "s"} pending upload.`
       : "";
     setText("notice", `${wallMessage(wall)}${waiting}${renewText(wall.renews_at)}`);
   }
@@ -131,7 +132,7 @@ async function refresh() {
   try {
     render(await invoke("status"));
   } catch (error) {
-    setPill("Sin conexión con el motor", "error");
+    setPill("No connection to engine", "error");
     setText("error", String(error));
     setHidden("error", false);
   }
@@ -188,7 +189,7 @@ el("login-account").addEventListener("click", async () => {
   if (button.disabled) return;
   button.disabled = true;
   waitingForBrowser = true;
-  setPill("Esperando el navegador…", "busy");
+  setPill("Waiting for browser...", "busy");
   try {
     await run(() => invoke("login_account"));
   } finally {
@@ -205,9 +206,9 @@ el("copy").addEventListener("click", async () => {
   if (!uid) return;
   const copied = await copyText(uid);
   const button = el("copy");
-  button.textContent = copied ? "Copiado" : "No se pudo copiar";
+  button.textContent = copied ? "Copied" : "Could not copy";
   setTimeout(() => {
-    button.textContent = "Copiar uid";
+    button.textContent = "Copy uid";
   }, 1600);
 });
 

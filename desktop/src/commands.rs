@@ -13,6 +13,7 @@ use crate::backend::{Backend, FirestoreBackend};
 use crate::config::{self, Settings};
 use crate::engine::{Engine, Status};
 use crate::error::{AppError, Result};
+use crate::i18n;
 use crate::link;
 
 pub struct AppState {
@@ -86,7 +87,10 @@ pub fn set_interval(state: State<'_, AppState>, seconds: u64) -> Result<Status> 
 pub fn set_vault(state: State<'_, AppState>, dir: String) -> Result<Status> {
     let path = PathBuf::from(&dir);
     if !path.is_dir() {
-        return Err(AppError::Usage(format!("no existe la carpeta {dir}")));
+        return Err(AppError::Usage(i18n::tf(
+            "commands.folderNotFound",
+            &[("dir", &dir)],
+        )));
     }
     state.engine().set_vault(Some(path))?;
     persist(|settings| settings.vault = Some(dir));
@@ -131,14 +135,20 @@ pub async fn login_account(app: AppHandle) -> Result<LoginInfo> {
         let listener = link::listen()?;
         let url = listener.url();
         link::open_browser(&url).map_err(|error| {
-            AppError::Usage(format!(
-                "abrí esta dirección en el navegador: {url} ({error})"
+            AppError::Usage(i18n::tf(
+                "commands.openUrlManually",
+                &[("url", &url), ("error", &error.to_string())],
             ))
         })?;
         link::wait_for_handshake(&listener, link::TIMEOUT)
     })
     .await
-    .map_err(|error| AppError::Auth(format!("no pude esperar el navegador: {error}")))??;
+    .map_err(|error| {
+        AppError::Auth(i18n::tf(
+            "commands.browserWaitFailed",
+            &[("error", &error.to_string())],
+        ))
+    })??;
 
     let credentials = auth::save_account_session(
         &handshake.refresh_token,
@@ -197,7 +207,10 @@ pub fn app_info() -> AppInfo {
 pub fn open_folder(path: String) -> Result<()> {
     let target = PathBuf::from(&path);
     if !target.is_dir() {
-        return Err(AppError::Usage(format!("no existe la carpeta {path}")));
+        return Err(AppError::Usage(i18n::tf(
+            "commands.folderNotFound",
+            &[("dir", &path)],
+        )));
     }
     #[cfg(target_os = "macos")]
     let command = "open";
@@ -209,7 +222,12 @@ pub fn open_folder(path: String) -> Result<()> {
     std::process::Command::new(command)
         .arg(&target)
         .spawn()
-        .map_err(|error| AppError::Usage(format!("no pude abrir la carpeta: {error}")))?;
+        .map_err(|error| {
+            AppError::Usage(i18n::tf(
+                "commands.openFolderFailed",
+                &[("error", &error.to_string())],
+            ))
+        })?;
     Ok(())
 }
 

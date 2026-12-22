@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -28,32 +28,32 @@
         </svg>
         <div>
           <h1>FireMD Sync</h1>
-          <p class="sub">Tu carpeta local y FireMD, en las dos direcciones</p>
+          <p class="sub">Your local folder and FireMD, in both directions</p>
         </div>
       </div>
-      <span id="pill" class="pill" aria-live="polite">Iniciando…</span>
+      <span id="pill" class="pill" aria-live="polite">Starting...</span>
     </header>
 
     <main>
       <section class="card" aria-labelledby="account-title">
         <div class="card-head">
-          <h2 id="account-title">Cuenta</h2>
-          <span id="account-state" class="muted">Sin cuenta</span>
+          <h2 id="account-title">Account</h2>
+          <span id="account-state" class="muted">Signed out</span>
         </div>
         <div id="account-out" class="stack">
           <p class="hint">
-            Entrá con tu cuenta del sitio. Se abre el navegador, autorizás con Google y volvés a
-            la app con la sesión lista: tus carpetas aparecen al instante.
+            Sign in with your site account. Your browser opens, you authorize with Google, and you
+            return to the app ready to go: your folders appear right away.
           </p>
-          <button id="login-account" class="btn primary" type="button">Entrar con mi cuenta</button>
+          <button id="login-account" class="btn primary" type="button">Sign in with my account</button>
           <details class="agent">
-            <summary>Conectar como agente (otra cuenta)</summary>
+            <summary>Connect as an agent (separate account)</summary>
             <p class="hint">
-              El agente es una cuenta propia, no la tuya: sólo ve las notas de la carpeta que le
-              des. Sirve para automatizaciones o para un asistente. Generá el código y pegalo en
-              la app web, en <strong>Agentes de IA</strong>, sobre la carpeta.
+              An agent has its own account, not yours: it only sees notes in the folder you share
+              with it. Useful for automation or an assistant. Generate the code and paste it in the
+              web app under <strong>AI agents</strong> on that folder.
             </p>
-            <button id="login" class="btn ghost" type="button">Generar código de agente</button>
+            <button id="login" class="btn ghost" type="button">Generate agent code</button>
           </details>
         </div>
         <div id="account-in" class="stack" hidden>
@@ -61,44 +61,44 @@
           <div id="agent-block" class="stack" hidden>
             <div class="row">
               <code id="uid" class="code"></code>
-              <button id="copy" class="btn ghost" type="button">Copiar uid</button>
+              <button id="copy" class="btn ghost" type="button">Copy uid</button>
             </div>
             <p class="hint">
-              Este uid tiene que estar como miembro de la carpeta en <strong>Agentes de IA</strong>.
-              Si no aparece, pedile permiso al dueño de la carpeta.
+              This uid must be added as a folder member under <strong>AI agents</strong>. If it is
+              not listed, ask the folder owner for access.
             </p>
           </div>
-          <button id="logout" class="btn ghost danger" type="button">Desconectar</button>
+          <button id="logout" class="btn ghost danger" type="button">Sign out</button>
         </div>
       </section>
 
       <section class="card" aria-labelledby="vault-title">
         <div class="card-head">
-          <h2 id="vault-title">Carpeta base</h2>
-          <button id="reveal" class="btn ghost" type="button" disabled>Abrir</button>
+          <h2 id="vault-title">Base folder</h2>
+          <button id="reveal" class="btn ghost" type="button" disabled>Open</button>
         </div>
-        <p id="vault-path" class="path empty">Ninguna carpeta elegida</p>
+        <p id="vault-path" class="path empty">No folder selected</p>
         <div class="row">
-          <button id="pick" class="btn primary" type="button">Elegir carpeta…</button>
+          <button id="pick" class="btn primary" type="button">Choose folder...</button>
         </div>
         <p class="hint">
-          Ahí se escriben las notas como <code>.md</code> (y los tableros como
-          <code>.canvas</code>). Podés abrirla con Obsidian.
+          Notes are written here as <code>.md</code> (and boards as <code>.canvas</code>). You can
+          open it with Obsidian.
         </p>
       </section>
 
       <section class="card" aria-labelledby="sync-title">
         <div class="card-head">
-          <h2 id="sync-title">Sincronización</h2>
-          <span id="sync-state" class="muted">Detenida</span>
+          <h2 id="sync-title">Sync</h2>
+          <span id="sync-state" class="muted">Stopped</span>
         </div>
         <div class="row">
           <label class="switch">
             <input id="auto" type="checkbox" />
-            <span>Automática</span>
+            <span>Automatic</span>
           </label>
           <label class="field">
-            <span>cada</span>
+            <span>every</span>
             <select id="interval">
               <option value="5">5 s</option>
               <option value="15">15 s</option>
@@ -107,21 +107,21 @@
               <option value="300">5 min</option>
             </select>
           </label>
-          <button id="sync" class="btn primary" type="button">Sincronizar ahora</button>
+          <button id="sync" class="btn primary" type="button">Sync now</button>
         </div>
-        <p id="last-sync" class="muted small">Todavía no sincronizó</p>
+        <p id="last-sync" class="muted small">Not synced yet</p>
       </section>
 
       <section class="card" aria-labelledby="report-title">
         <div class="card-head">
-          <h2 id="report-title">Último resultado</h2>
+          <h2 id="report-title">Last result</h2>
         </div>
         <dl id="counters" class="counters">
-          <div><dt>Bajadas</dt><dd id="count-pulled">0</dd></div>
-          <div><dt>Subidas</dt><dd id="count-pushed">0</dd></div>
-          <div><dt>Nuevas</dt><dd id="count-created">0</dd></div>
-          <div><dt>Conflictos</dt><dd id="count-conflicts">0</dd></div>
-          <div><dt>Pendientes</dt><dd id="count-pending">0</dd></div>
+          <div><dt>Pulled</dt><dd id="count-pulled">0</dd></div>
+          <div><dt>Pushed</dt><dd id="count-pushed">0</dd></div>
+          <div><dt>Created</dt><dd id="count-created">0</dd></div>
+          <div><dt>Conflicts</dt><dd id="count-conflicts">0</dd></div>
+          <div><dt>Pending</dt><dd id="count-pending">0</dd></div>
         </dl>
         <ul id="conflicts" class="conflicts" hidden></ul>
         <p id="notice" class="notice" hidden></p>
@@ -132,7 +132,7 @@
     <footer>
       <span id="version" class="muted small"></span>
       <span class="muted small"
-        >Cerrar la ventana no corta la sincronización: sigue en la bandeja.</span
+        >Closing the window does not stop sync: it keeps running in the tray.</span
       >
     </footer>
 

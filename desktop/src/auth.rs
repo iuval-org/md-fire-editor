@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, Result};
+use crate::i18n;
 
 pub const DEFAULT_PROJECT: &str = "md-sync-app";
 pub const DEFAULT_REFERER: &str = "https://md-sync-app.web.app/";
@@ -181,10 +182,7 @@ pub fn api_key() -> Result<String> {
         }
     }
     if DEFAULT_API_KEY.is_empty() {
-        return Err(AppError::Auth(
-            "falta la clave de Firebase: compilá con FIREMD_API_KEY o poné el .env del repo"
-                .into(),
-        ));
+        return Err(AppError::Auth(i18n::t("auth.missingApiKey")));
     }
     Ok(DEFAULT_API_KEY.to_string())
 }
@@ -227,11 +225,12 @@ fn post_json(url: &str, body: serde_json::Value, referer: &str) -> Result<serde_
     let text = response.text().unwrap_or_default();
     let parsed: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
     if !status.is_success() {
+        let unknown = i18n::t("auth.unknownError");
         let message = parsed
             .get("error")
             .and_then(|error| error.get("message"))
             .and_then(|message| message.as_str())
-            .unwrap_or("error desconocido");
+            .unwrap_or(&unknown);
         return Err(AppError::Auth(format!("{message} (HTTP {status})")));
     }
     Ok(parsed)
@@ -256,7 +255,7 @@ pub fn login_anonymous(project_id: &str, referer: &str) -> Result<Credentials> {
     let uid = data
         .get("localId")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| AppError::Auth("la respuesta no trae localId".into()))?
+        .ok_or_else(|| AppError::Auth(i18n::t("auth.missingLocalId")))?
         .to_string();
     let refresh_token = data
         .get("refreshToken")
@@ -322,7 +321,7 @@ fn refresh_session(refresh_token: &str, referer: &str) -> Result<Session> {
     let id_token = data
         .get("id_token")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| AppError::Auth("la respuesta no trae id_token".into()))?
+        .ok_or_else(|| AppError::Auth(i18n::t("auth.missingIdToken")))?
         .to_string();
     let refresh_token = data
         .get("refresh_token")
@@ -359,9 +358,7 @@ pub fn save_account_session(
 ) -> Result<Credentials> {
     let session = refresh_session(refresh_token, referer)?;
     if session.uid.is_empty() {
-        return Err(AppError::Auth(
-            "el token no trae user_id: probá de nuevo desde el navegador".into(),
-        ));
+        return Err(AppError::Auth(i18n::t("auth.missingUserId")));
     }
 
     let mut creds = load_credentials().unwrap_or_default();

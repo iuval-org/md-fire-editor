@@ -21,6 +21,7 @@ use serde::Serialize;
 
 use crate::backend::{title_from_markdown, Backend};
 use crate::error::{QuotaWall, Result};
+use crate::i18n;
 use crate::model::{etag_of, NoteKind};
 use crate::vault::{
     conflict_path, content_hash, file_mtime_ms, from_slash, is_conflict_copy, list_markdown,
@@ -112,9 +113,9 @@ pub fn pull(backend: &dyn Backend, dir: &Path, prune: bool) -> Result<PullReport
         };
 
         if !claimed.insert(path.clone()) {
-            report.warnings.push(format!(
-                "{path}: hay otra nota con el mismo nombre; esta quedó sin archivo"
-            ));
+            report
+                .warnings
+                .push(i18n::tf("sync.duplicateTitle", &[("path", &path)]));
             continue;
         }
 
@@ -204,9 +205,9 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
             None => {
                 let segments: Vec<&str> = path.split('/').collect();
                 if segments.len() < 2 {
-                    report.errors.push(format!(
-                        "{path}: creá la nota desde la app (el agente no puede crear notas sueltas)"
-                    ));
+                    report
+                        .errors
+                        .push(i18n::tf("sync.rootCreateBlocked", &[("path", &path)]));
                     continue;
                 }
                 // El camino relativo completo, no sólo el primer segmento: si no,
@@ -217,9 +218,10 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
                     .find(|folder| folder.path(&folders) == folder_path)
                     .or_else(|| folders.iter().find(|folder| folder.name == folder_path))
                 else {
-                    report
-                        .errors
-                        .push(format!("{path}: no encontré la carpeta «{folder_path}»"));
+                    report.errors.push(i18n::tf(
+                        "sync.folderNotFound",
+                        &[("path", &path), ("folder", &folder_path)],
+                    ));
                     continue;
                 };
                 let stem = name
@@ -265,7 +267,7 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
                     None => {
                         report
                             .errors
-                            .push(format!("{path}: la nota ya no existe en la nube"));
+                            .push(i18n::tf("sync.noteDeleted", &[("path", &path)]));
                         continue;
                     }
                 };
@@ -699,7 +701,7 @@ mod tests {
         let report = push(&backend, &dir).unwrap();
         assert!(report.created.is_empty());
         assert_eq!(report.errors.len(), 1);
-        assert!(report.errors[0].contains("creá la nota desde la app"));
+        assert!(report.errors[0].contains("create the note from the app"));
         let _ = fs::remove_dir_all(&dir);
     }
 
