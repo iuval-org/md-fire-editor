@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * El selector de idioma del panel de ajustes: dos opciones, una apretada, y el
+ * El selector de idioma del panel de ajustes: una opción por idioma, una apretada, y el
  * cambio se ve en la pantalla sin recargar la página.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -77,6 +77,7 @@ describe('LanguagePanel', () => {
     expect(cards().map((button) => button.querySelector('.sort-title')?.textContent)).toEqual([
       'English',
       'Español',
+      'Português (Brasil)',
     ])
     expect(card('English').getAttribute('aria-pressed')).toBe('true')
     expect(card('Español').getAttribute('aria-pressed')).toBe('false')
@@ -98,6 +99,17 @@ describe('LanguagePanel', () => {
     )
     expect(document.documentElement.lang).toBe('es-ES')
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('es')
+  })
+
+  it('switches to Portuguese without a reload', async () => {
+    mount()
+    await clickAndSettle('Português (Brasil)', () => currentLocale() === 'pt')
+
+    expect(card('Português (Brasil)').getAttribute('aria-pressed')).toBe('true')
+    expect(card('Português (Brasil)').getAttribute('lang')).toBe('pt')
+    expect(document.body.textContent).toContain('Salvo neste navegador.')
+    expect(document.documentElement.lang).toBe('pt-BR')
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('pt')
   })
 
   it('comes back to English and remembers that too', async () => {
