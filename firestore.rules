@@ -118,11 +118,14 @@ service cloud.firestore {
     // ---------- shared validation ----------
 
     function validAcl(d) {
+      // Tope de 5 miembros por documento: coincide con el plan Equipo (D14/D18,
+      // docs/prepaid-usage-model.md §2.4) para que una cuenta no hospede 50
+      // personas gratis.
       return d.memberIds is list
         && d.memberIds.size() > 0
-        && d.memberIds.size() <= 50
+        && d.memberIds.size() <= 5
         && d.roles is map
-        && d.roles.size() <= 50
+        && d.roles.size() <= 5
         && d.roles.keys().hasOnly(d.memberIds)
         && d.memberIds.hasOnly(d.roles.keys())
         && d.access in ['restricted', 'link-view', 'link-edit']

@@ -336,6 +336,40 @@ describe('notes: create', () => {
       )
     )
   })
+
+  it('caps document members at 5 (aligned with Team plan D14/D18)', async () => {
+    const fiveIds = [OWNER, EDITOR, VIEWER, 'u4', 'u5']
+    const fiveRoles = {
+      [OWNER]: 'owner',
+      [EDITOR]: 'editor',
+      [VIEWER]: 'viewer',
+      u4: 'viewer',
+      u5: 'viewer',
+    }
+    // Root docs must be created self-owned, then shared via update.
+    await seedNote('n5', {})
+    await assertSucceeds(
+      updateDoc(doc(db(OWNER), 'notes', 'n5'), { memberIds: fiveIds, roles: fiveRoles, updatedAt: ts() })
+    )
+    await assertFails(
+      updateDoc(doc(db(OWNER), 'notes', 'n5'), {
+        memberIds: [...fiveIds, 'u6'],
+        roles: { ...fiveRoles, u6: 'viewer' },
+        updatedAt: ts(),
+      })
+    )
+    await seedFolder('f5', {})
+    await assertSucceeds(
+      updateDoc(doc(db(OWNER), 'folders', 'f5'), { memberIds: fiveIds, roles: fiveRoles, updatedAt: ts() })
+    )
+    await assertFails(
+      updateDoc(doc(db(OWNER), 'folders', 'f5'), {
+        memberIds: [...fiveIds, 'u6'],
+        roles: { ...fiveRoles, u6: 'viewer' },
+        updatedAt: ts(),
+      })
+    )
+  })
 })
 
 describe('notes in folders: create inherits the folder ACL', () => {
