@@ -129,7 +129,6 @@ import {
   type Subscription,
 } from './lib/subscription'
 import { auth } from './firebase'
-import { heaviestNote } from './lib/quotaWall'
 import { retryAllSessions, setAllSessionsMode } from './lib/collab/noteSession'
 import { createModeSync } from './lib/collab/modeSync'
 import { GuestDraftDialog } from './components/GuestDraftDialog'
@@ -2041,13 +2040,25 @@ function AppTree() {
   }, [notes, notesById])
 
   /**
-   * The storage wall names the heaviest note, so the message points at
-   * something countable instead of asking the person to guess. Weighed only
-   * when that wall is the one on screen: the list is every note in the vault.
+   * The storage wall names the heaviest notes, so the message points at
+   * something countable instead of asking the person to guess. The panel shows
+   * the top three; `QuotaBand` keeps naming the single heaviest one. Nothing is
+   * ever deleted from this list — the wall offers the export (§4 invariant 2).
    */
+  const heaviestNotes = useMemo(
+    () =>
+      [...notes]
+        .filter((note) => (note.markdownBytes ?? 0) > 0)
+        .sort((a, b) => (b.markdownBytes ?? 0) - (a.markdownBytes ?? 0))
+        .slice(0, 3)
+        .map((note) => ({ id: note.id, title: note.title, bytes: note.markdownBytes ?? 0 })),
+    [notes]
+  )
+
+  /** Weighed only when that wall is the one on screen: the list is every note in the vault. */
   const heaviest = useMemo(
-    () => (status.quotaState === 'storage-over' ? heaviestNote(notes) : null),
-    [status.quotaState, notes]
+    () => (status.quotaState === 'storage-over' ? (heaviestNotes[0] ?? null) : null),
+    [status.quotaState, heaviestNotes]
   )
 
   /**
@@ -2381,6 +2392,8 @@ function AppTree() {
                 isAdmin={isAdmin}
                 notes={notes.length}
                 folders={folders.length}
+                heaviestNotes={heaviestNotes}
+                onExportNotes={() => void handleExportAll()}
                 diagnostics={{
                   usedHeap: memory?.usedHeap ?? null,
                   heapLimit: memory?.heapLimit ?? null,
