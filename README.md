@@ -337,6 +337,7 @@ precondición del `commit` hace fallar al agente en vez de pisar el cambio.
 
 ```bash
 npm test                  # unitarios (= test:unit): CRDT, ACL/carpetas, editor en jsdom, proxy…
+npm run typecheck         # tsc -b: los tipos de src/ (lo que `npm run build` corre primero)
 npm run test:rules        # firestore.rules contra el emulador
 npm run test:collab       # colaboración real (2 clientes, presencia, viewer)
 npm run test:agent        # CLI/MCP con reglas aplicadas (auth real del emulador)
@@ -346,8 +347,14 @@ npm run test:proxy:store  # el store del proxy contra el emulador
 npm run test:all          # unit + rules + collab + agent + vault (requiere Java 21+)
 ```
 
-CI (`.github/workflows/tests.yml`) corre lint, unitarios, reglas y colaboración en cada push a
-`main` y en cada pull request, sin secretos.
+`test:unit` **descubre** los tests (`vitest.unit.config.ts`), no los enumera: cualquier
+`tests/*.test.ts(x)` nuevo entra en `npm test` al aterrizar. Quedan afuera los que necesitan el
+emulador (`*.integration.test.ts`, reglas, agente, vault-cli) y los que miden en vez de afirmar
+(`memory.probe.test.tsx`, `sync.bench.test.ts`), porque cada uno tiene su propio script.
+
+CI (`.github/workflows/tests.yml`) corre, sin secretos y en cada push a `main` y en cada pull
+request: `lint`, `typecheck`, unitarios, las cinco suites del emulador (reglas, colaboración,
+agente, vault, proxy store) y `cargo test` del motor de escritorio (`desktop/`).
 
 Los tests de colaboración levantan el emulador de Firestore, conectan dos clientes Yjs
 reales y verifican que convergen, que un cliente tardío se hidrata desde la bitácora y
