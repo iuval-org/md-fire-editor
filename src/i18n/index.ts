@@ -35,7 +35,7 @@ type Paths<T, Prefix extends string = ''> = {
 /** Every valid dot path, e.g. `'auth.signIn'`. */
 export type MessageKey = Paths<Messages>
 
-export type Locale = 'en' | 'es' | 'fr' | 'it'
+export type Locale = 'en' | 'es' | 'fr' | 'it' | 'pt'
 
 /** BCP 47 tags for `Intl` (dates, numbers, relative times). */
 export const LOCALE_TAGS: Record<Locale, string> = {
@@ -43,6 +43,7 @@ export const LOCALE_TAGS: Record<Locale, string> = {
   es: 'es-ES',
   fr: 'fr-FR',
   it: 'it-IT',
+  pt: 'pt-BR',
 }
 
 /**
@@ -55,6 +56,7 @@ export const LOCALE_NAMES: Record<Locale, string> = {
   es: 'Español',
   fr: 'Français',
   it: 'Italiano',
+  pt: 'Português (Brasil)',
 }
 
 /**
@@ -68,6 +70,7 @@ const LOADERS: Record<Locale, () => Promise<Messages>> = {
   es: async () => (await import('./es.ts')).es,
   fr: async () => (await import('./fr.ts')).fr,
   it: async () => (await import('./it.ts')).it,
+  pt: async () => (await import('./pt.ts')).pt,
 }
 
 /** Lookup helper, so the call site never narrows `LOADERS[next]` to `never`. */
@@ -196,12 +199,21 @@ function read(key: string): string {
   return key
 }
 
+/**
+ * A number is written the way the language writes it ("1.000" in Portuguese),
+ * so a caller passes the count and never formats it. An identifier that happens
+ * to be a number (a version) goes in as a string.
+ */
+function format(value: string | number): string {
+  return typeof value === 'number' ? value.toLocaleString(localeTag()) : value
+}
+
 /** Translates a dot path, replacing `{placeholders}`. */
 export function t(key: MessageKey, params?: Params): string {
   const template = read(key)
   if (!params) return template
   return template.replace(/\{(\w+)\}/g, (match, name: string) =>
-    name in params ? String(params[name]) : match
+    name in params ? format(params[name]) : match
   )
 }
 
