@@ -13,6 +13,8 @@ import { buildEditorExtensions } from '../lib/editor/extensions'
 import { setContentOutsideHistory } from '../lib/editor/content'
 import { MarkdownEmitter } from '../lib/editor/markdownEmitter'
 import { EditorToolbar } from './EditorToolbar'
+import { EditorAutocomplete, type AutocompleteNote } from './EditorAutocomplete'
+import type { TagNode } from '../lib/tags'
 
 /** The editor's own markdown serialiser (tiptap-markdown). */
 type MarkdownStorage = { markdown: { getMarkdown(): string } }
@@ -56,6 +58,12 @@ interface CollaborativeEditorProps {
    * this number is a fresh request; 0 means "never asked".
    */
   focusSignal?: number
+  /** Active workspace notes for `[[wikilink]]` autocomplete. */
+  autocompleteNotes?: AutocompleteNote[]
+  /** Workspace tags for `#tag` autocomplete. */
+  autocompleteTags?: TagNode[]
+  /** Called when a user clicks a `[[wikilink]]` in the editor. */
+  onOpenWikilink?: (target: string) => void
 }
 
 export function CollaborativeEditor({
@@ -72,13 +80,20 @@ export function CollaborativeEditor({
   local = false,
   placeholder,
   focusSignal = 0,
+  autocompleteNotes = [],
+  autocompleteTags = [],
+  onOpenWikilink,
 }: CollaborativeEditorProps) {
   const t = useT()
   const [focused, setFocused] = useState(false)
   const changeRef = useRef(onMarkdownChange)
+  const wikilinkRef = useRef(onOpenWikilink)
   useEffect(() => {
     changeRef.current = onMarkdownChange
   }, [onMarkdownChange])
+  useEffect(() => {
+    wikilinkRef.current = onOpenWikilink
+  }, [onOpenWikilink])
 
   // Serialising the editor back to markdown costs a copy of the body (0,55 ms for
   // 100 KB), so it happens once per burst of typing instead of once per
@@ -151,6 +166,7 @@ export function CollaborativeEditor({
         awareness: session.awareness,
         user: userInfo,
         placeholder,
+        onOpenWikilink: (target) => wikilinkRef.current?.(target),
       }),
     [session, userInfo, placeholder]
   )
@@ -284,6 +300,15 @@ export function CollaborativeEditor({
         <p className="readonly-note">{t('editor.readOnly')}</p>
       )}
       <EditorContent editor={editor} />
+      {editable && editor && (
+        <EditorAutocomplete
+          editor={editor}
+          editable={editable}
+          notes={autocompleteNotes}
+          tags={autocompleteTags}
+          activeNoteId={note.id}
+        />
+      )}
       {isMobile && editable && editor && <EditorToolbar editor={editor} visible={focused} />}
     </div>
   )

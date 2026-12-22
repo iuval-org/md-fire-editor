@@ -8,6 +8,7 @@ import {
   type Property,
   type PropertyType,
 } from '../lib/properties'
+import type { Backlink } from '../lib/wikilinks'
 
 export interface PropertyChange {
   key: string
@@ -18,9 +19,13 @@ export interface PropertyChange {
 interface NotePanelsProps {
   tags: string[]
   properties: Property[]
+  backlinks?: Backlink[]
+  backlinksLoading?: boolean
   editable: boolean
   onTagClick?: (tag: string) => void
   onRenameTag?: () => void
+  onOpenNote?: (noteId: string) => void
+  onToggleBacklinks?: (open: boolean) => void
   onPropertyChange: (change: PropertyChange) => void
 }
 
@@ -33,14 +38,19 @@ interface NotePanelsProps {
 export function NotePanels({
   tags,
   properties,
+  backlinks = [],
+  backlinksLoading = false,
   editable,
   onTagClick,
   onRenameTag,
+  onOpenNote,
+  onToggleBacklinks,
   onPropertyChange,
 }: NotePanelsProps) {
   const t = useT()
   const [tagsOpen, setTagsOpen] = useState(false)
   const [propsOpen, setPropsOpen] = useState(false)
+  const [backlinksOpen, setBacklinksOpen] = useState(false)
   const [newKey, setNewKey] = useState('')
   const [newType, setNewType] = useState<PropertyType>('text')
   const [newValue, setNewValue] = useState('')
@@ -203,6 +213,50 @@ export function NotePanels({
             </div>
           )}
         </div>
+      )}
+
+      {onOpenNote && (
+        <>
+          <div className="panel-row">
+            <button
+              className="panel-toggle"
+              onClick={() => {
+                const next = !backlinksOpen
+                setBacklinksOpen(next)
+                onToggleBacklinks?.(next)
+              }}
+              aria-expanded={backlinksOpen}
+            >
+              <ChevronRight size={11} className={`chev${backlinksOpen ? ' open' : ''}`} />
+              {plural(backlinks.length, {
+                one: t('note.backlinkOne', { count: backlinks.length }),
+                other: t('note.backlinkOther', { count: backlinks.length }),
+              })}
+            </button>
+          </div>
+
+          {backlinksOpen && (
+            <div className="backlink-list" role="list" aria-label={t('note.backlinksLabel')}>
+              {backlinksLoading ? (
+                <p className="hint">{t('note.backlinksLoading')}</p>
+              ) : backlinks.length === 0 ? (
+                <p className="hint">{t('note.backlinksEmpty')}</p>
+              ) : (
+                backlinks.map((link) => (
+                  <button
+                    key={link.id}
+                    type="button"
+                    role="listitem"
+                    className="backlink-item"
+                    onClick={() => onOpenNote(link.id)}
+                  >
+                    {link.title || t('app.untitled')}
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </>
       )}
     </>
   )

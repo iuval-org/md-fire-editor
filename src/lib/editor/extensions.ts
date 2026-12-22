@@ -7,6 +7,7 @@ import { Markdown } from 'tiptap-markdown'
 import type { Extensions } from '@tiptap/core'
 import type * as Y from 'yjs'
 import { TagHighlight } from '../../components/extensions/tagHighlight'
+import { WikilinkHighlight } from '../../components/extensions/wikilinkHighlight'
 import type { CollabUser } from '../collab/awareness'
 import { t } from '../../i18n/index.ts'
 import { EditorKeys } from './keys'
@@ -51,6 +52,7 @@ export function buildEditorExtensions(options: {
   awareness: AwarenessLike
   user: CollabUser
   placeholder?: string
+  onOpenWikilink?: (target: string) => void
 }): Extensions {
   return [
     // Undo/redo comes from Collaboration (the Yjs history), not StarterKit.
@@ -91,6 +93,7 @@ export function buildEditorExtensions(options: {
       placeholder: ({ editor }) => (editor.isEmpty ? (options.placeholder ?? t('app.editorPlaceholder')) : ''),
     }),
     TagHighlight,
+    WikilinkHighlight.configure({ onOpen: options.onOpenWikilink }),
     EditorKeys,
     LineLayout,
     Markdown.configure({ html: false, transformPastedText: true }),
