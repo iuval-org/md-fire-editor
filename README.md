@@ -158,7 +158,7 @@ la regla lo verifica con un `get()` de la carpeta, así que un cliente no puede
 Validaciones activas en reglas: campos permitidos por colección (lista blanca), tipos,
 cuerpo ≤ 600.000 caracteres (el cliente corta en 250.000), `title` ≤ 300 caracteres,
 `access` en enum, `ownerId` y `createdAt` inmutables, el dueño no puede degradarse a sí
-mismo, `roles` y `memberIds` deben estar sincronizados (≤ 50 miembros), bloques de `updates`
+mismo, `roles` y `memberIds` deben estar sincronizados (≤ 5 miembros), bloques de `updates`
 ≤ 500 KB, cursor/selección de presencia ≤ 4/8 KB.
 
 El cuerpo está separado de la nota a propósito: el listado del panel lateral es **una** query
@@ -221,11 +221,11 @@ de abrir un issue público.
 
 ### Recomendado para producción real
 
-1. Habilitar **App Check** y pasar a *enforced* — pero antes devolver la
-   inicialización al arranque: `src/lib/appCheckSchedule.ts` la retrasa hasta que
-   la página cargó y el usuario está quieto (o la pestaña queda oculta, o pasan
-   30 s), así que los primeros requests van sin token. En *monitor* eso sólo
-   cuesta cobertura; en *enforced* se rechazan.
+1. Habilitar **App Check** y pasar a *enforced* — una vez completados E2/E4/D4
+   (ver `docs/proxy.md` §9): compilar la web con `VITE_APPCHECK_ENFORCE=true`
+   para mover la inicialización al arranque (sin el retraso de
+   `src/lib/appCheckSchedule.ts`), evitar que CLI/Desktop escriban directo a
+   Firestore y verificar tráfico 0 sin token antes de activar *enforced*.
 2. Plan **Blaze** + backups/PITR de Firestore.
 3. Definir un presupuesto de alertas: cada sesión de tipeo escribe ~1,7 updates/s mientras
    se escribe (throttle de 600 ms, ya decidido por medición: `docs/pricing.md` §5.1). Con uso

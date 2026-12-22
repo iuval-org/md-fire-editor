@@ -526,15 +526,18 @@ nota, con su `id` y su `etag`, no un borrador suelto) ni la cola CRDT.
 ## 6. Antabuso y fraude
 
 1. **Cuenta de Google gratis → cuentas múltiples.** Mitigación: la cuota gratuita exige
-   `emailVerified` en el token; el proxy recibe la señal de device/IP (bloqueo manual, no
-   automático).
+   `emailVerified` en el token (aplicado en `server/src/auth.mjs` y `server/src/core.mjs`:
+   `403 email-not-verified` sin saldo pago); el proxy recibe la señal de device/IP (bloqueo
+   manual, no automático) y aplica rate limiting por UID/IP (`server/src/rateLimit.mjs`).
 2. **Farming de invitados**: no rinde, porque el invitado paga con el saldo del dueño (D7).
-3. **App Check aplicado** (`firebase.ts:29` hoy solo lo inicializa si hay site key): sin esto,
-   un script con el API key público quema la cuota del proyecto.
+3. **App Check aplicado** (`src/firebase.ts` lo difiere en modo *monitor*; con
+   `VITE_APPCHECK_ENFORCE=true` se inicializa al arranque): el plan de paso a *enforced*
+   tras E2/E4/D4 está documentado en [`proxy.md`](proxy.md) §9.
 4. **Dormancia**: 12 meses sin actividad y sin saldo → mail con export → borrado. Sin esto,
    el stock de 100 MB × N crece para siempre.
 5. **Reserva por mensaje**: nunca quedan saldos negativos.
-6. **Tope de invitados por documento** (5) y de recargas por día.
+6. **Tope de invitados por documento** (5, alineado en `firestore.rules` y `teams/{ownerUid}`)
+   y rate limiting en billing/notas (`429 Too Many Requests`).
 
 ---
 
