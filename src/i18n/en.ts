@@ -20,12 +20,18 @@ export const en = {
     noAccess: 'This note does not exist or you do not have access.',
     loadingEditor: 'Loading editor…',
   },
+  units: {
+    bytes: '{value} B',
+    kilobytes: '{value} KB',
+    megabytes: '{value} MB',
+  },
   note: {
     tagOne: '{count} tag',
     propertyOne: '{count} property',
     propertyOther: '{count} properties',
     renamedTag: 'Tag renamed in {count} note.',
     renamedTagOther: 'Tag renamed in {count} notes.',
+    renameTag: 'rename…',
     tagOther: '{count} tags',
     deleteTitle: 'Delete "{title}"?',
     deleteBody: 'The note is gone for everyone it was shared with.',
@@ -320,6 +326,8 @@ export const en = {
     date: 'Date',
     checkbox: 'Yes/No',
     list: 'List',
+    yes: 'yes',
+    no: 'no',
     remove: 'Remove {key}',
     namePlaceholder: 'name',
     nameLabel: 'Property name',
@@ -416,7 +424,7 @@ export const en = {
       import: 'Import notes',
       hint: 'Export downloads a .zip of your notes and folders. Import reads Markdown, .canvas and Obsidian vaults.',
     },
-    // The two languages are named in their own language (see LOCALE_NAMES), so
+    // The languages are named in their own language (see LOCALE_NAMES), so
     // only the label and the consequence are copy.
     language: {
       label: 'Interface language',

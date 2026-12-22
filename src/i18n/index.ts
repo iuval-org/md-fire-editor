@@ -38,14 +38,20 @@ export type MessageKey = Paths<Messages>
 export type Locale = 'en' | 'es'
 
 /** BCP 47 tags for `Intl` (dates, numbers, relative times). */
-export const LOCALE_TAGS: Record<Locale, string> = { en: 'en-US', es: 'es-ES' }
+export const LOCALE_TAGS: Record<Locale, string> = {
+  en: 'en-US',
+  es: 'es-ES',
+}
 
 /**
  * Each language in its own name, which is the only label a language selector
  * can show without translating itself. Not catalogue values: "Español" is
- * called that in both catalogues.
+ * called that in every catalogue.
  */
-export const LOCALE_NAMES: Record<Locale, string> = { en: 'English', es: 'Español' }
+export const LOCALE_NAMES: Record<Locale, string> = {
+  en: 'English',
+  es: 'Español',
+}
 
 /**
  * Loaders. Only the default language is in the boot chunk; every other
@@ -82,12 +88,16 @@ export function isLocale(value: unknown): value is Locale {
 }
 
 /**
- * The language to start in: what this browser asked for, mapped onto the two
- * catalogues. Anything that is not Spanish gets English, which is also the
- * fallback for a browser that reports nothing.
+ * The language to start in: the first tag this browser asks for that has a
+ * translation. Anything else gets English, which is also the fallback for a
+ * browser that reports nothing.
  */
 export function browserLocale(tags: readonly string[]): Locale {
-  return tags.some((tag) => tag.toLowerCase().startsWith('es')) ? 'es' : 'en'
+  for (const tag of tags) {
+    const language = tag.toLowerCase().split('-')[0]
+    if (language !== 'en' && isLocale(language)) return language
+  }
+  return 'en'
 }
 
 function storage(): Storage | null {
@@ -180,12 +190,21 @@ function read(key: string): string {
   return key
 }
 
+/**
+ * A number is written the way the language writes it ("1.000" in German), so a
+ * caller passes the count and never formats it. An identifier that happens to
+ * be a number (a version) goes in as a string.
+ */
+function format(value: string | number): string {
+  return typeof value === 'number' ? value.toLocaleString(localeTag()) : value
+}
+
 /** Translates a dot path, replacing `{placeholders}`. */
 export function t(key: MessageKey, params?: Params): string {
   const template = read(key)
   if (!params) return template
   return template.replace(/\{(\w+)\}/g, (match, name: string) =>
-    name in params ? String(params[name]) : match
+    name in params ? format(params[name]) : match
   )
 }
 
@@ -193,7 +212,7 @@ export function t(key: MessageKey, params?: Params): string {
 export function plural(count: number, forms: { one: string; other: string }): string {
   const rule = new Intl.PluralRules(localeTag()).select(count)
   const template = rule === 'one' ? forms.one : forms.other
-  return template.replace(/\{count\}/g, String(count))
+  return template.replace(/\{count\}/g, format(count))
 }
 
 /** For components: subscribes to locale changes and returns the same `t`. */

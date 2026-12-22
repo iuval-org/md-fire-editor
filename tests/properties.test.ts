@@ -27,7 +27,7 @@ describe('property types', () => {
   })
 
   it('formats for display', () => {
-    expect(formatPropertyValue({ key: 'k', type: 'checkbox', value: true })).toBe('sí')
+    expect(formatPropertyValue({ key: 'k', type: 'checkbox', value: true })).toBe('yes')
     expect(formatPropertyValue({ key: 'k', type: 'list', value: ['a', 'b'] })).toBe('a, b')
   })
 })
