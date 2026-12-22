@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Activity, ArrowDown, ArrowDownWideNarrow, ArrowUp, Bot, Download, FileDown, FilePlus, FolderPlus, HardDrive, Hash, Link2, LogIn, LogOut, Move, Palette, Pencil, Trash2, Upload, User, Users } from 'lucide-react'
+import { Activity, ArrowDown, ArrowDownWideNarrow, ArrowUp, Bot, Download, FileDown, FilePlus, FolderPlus, HardDrive, Hash, Languages, Link2, LogIn, LogOut, Move, Palette, Pencil, Trash2, Upload, User, Users } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
 import { SidebarRail } from './components/SidebarRail'
 import { PaneBar } from './components/PaneBar'
@@ -32,6 +32,7 @@ import { InputDialog } from './components/InputDialog'
 import { AgentsPanel } from './components/AgentsPanel'
 import { UsagePanel } from './components/UsagePanel'
 import { ThemePanel } from './components/ThemePanel'
+import { LanguagePanel } from './components/LanguagePanel'
 import { SettingsDialog, type SettingsTab } from './components/SettingsDialog'
 import { PrivateText } from './components/PrivateText'
 import { useAgents, useAuth, useIsAdmin, useTeam, useWorkspace } from './hooks/useFirebase'
@@ -2335,6 +2336,17 @@ function AppTree() {
       icon: <Palette size={15} />,
       hint: t('settings.hints.appearance'),
       content: <ThemePanel />,
+    },
+    {
+      id: 'language',
+      label: t('settings.tabs.language'),
+      icon: <Languages size={15} />,
+      hint: t('settings.hints.language'),
+      content: (
+        <div className="settings-section">
+          <LanguagePanel />
+        </div>
+      ),
     },
     {
       id: 'order',
