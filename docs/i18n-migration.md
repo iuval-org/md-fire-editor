@@ -1,6 +1,6 @@
 # i18n migration
 
-Status: **done**, in two languages. The runtime and the catalogues cover the whole
+Status: **done**, in three languages. The runtime and the catalogues cover the whole
 app: sign-in, sidebar, rail, tabs, pane bar, crash screen, the menus and every dialog
 (usage, move, share, agents, sort, rename tag, theme, language, guest draft), the
 editor chrome, the desktop link page and the canvas. No user-facing string is left
@@ -40,14 +40,42 @@ picks it.
 
 The choice lives in `localStorage['firemd-locale']` and is applied by `startLocale()`
 before the tree mounts, so a returning visitor never sees a flash of the other
-language. With nothing stored, it comes from `navigator.languages`: a browser asking
-in Spanish gets Spanish, anything else gets English. `setLocale()` also rewrites the
+language. With nothing stored, it comes from `navigator.languages`: the first tag with
+a translation wins (Spanish or Portuguese), anything else gets English. `setLocale()` also rewrites the
 `lang` of `<html>`, which is what a screen reader reads out loud.
 
-The selector is **Settings → Language**: two cards, each language named in its own
+The selector is **Settings → Language**: one card per language, each language named in its own
 language (`LOCALE_NAMES`, deliberately outside the catalogue — a selector whose labels
 come from the catalogue translates itself). Switching re-renders every component that
 used `useT()`, so no reload and no stale copy.
+
+## Brazilian Portuguese (`pt`, pt-BR)
+
+`src/i18n/pt.ts` ships as its own lazy chunk, like Spanish. Its header holds the
+glossary, the typography rules and who reviewed it; read it before editing a value.
+There is one Portuguese catalogue, so a `pt-PT` browser starts in it too.
+
+**It ships web-only.** Decided per surface in #31:
+
+| Surface | Portuguese | Why |
+|---|---|---|
+| Web app | yes | the whole catalogue |
+| CLI and MCP (`agent/`) | no, English | output and tool descriptions are a contract read by agents |
+| Desktop (`desktop/`) | no, English | Portuguese copy quotes its buttons in English ("Sign in with my account") |
+| Landing, pricing, downloads | no, English | static pages: a translation means new URLs and `hreflang`, not a catalogue |
+| Privacy, terms, refund | no, English | legal text: the English version is the one that binds |
+
+**Plurals.** Zero is singular ("0 nota") and an exact million takes the `many` form
+("1.000.000 de notas"). `{count}` is formatted by `plural()` itself, so callers pass the
+raw template: `one: t('note.tagOne')`. A count shown *outside* `plural()` is worded so
+nothing agrees with it ("Notas importadas: 1").
+
+**Numbers.** Numeric params of `t()`, `formatBytes()` and `formatUsd()` follow
+`localeTag()`: "6.000", "2,0 KB", "US$ 5,00". An identifier that is a number (a note
+version) goes into `t()` as a string.
+
+`tests/i18n-pt.test.ts` covers the plural forms, `Intl` output, the glossary, European
+Portuguese forms, values left in English and the length of fixed-size labels.
 
 ## Adding a language
 
