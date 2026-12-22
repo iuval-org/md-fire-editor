@@ -207,9 +207,11 @@ pesada y se ofrece export. **Nunca se borra.**
 | Sync de escritorio en modo pull/push | cuota/saldo del dueño, batcheado |
 | Sync de escritorio realtime | saldo, **con o sin plan** (D1 + D4 + D16) |
 
-Tope de invitados por documento: **5** (coincide con el plan de equipo de $12 hasta 5,
-D14/D18), para que un dueño no hospede 50 personas gratis. Es el mismo número que el tope
-de seats del plan Equipo (D14).
+Tope por documento: **5 personas, dueño incluido** (dueño + 4 invitados), para que un dueño
+no hospede 50 personas gratis. Es el mismo número, contado igual, que los seats del plan
+Equipo de $12 (D14/D18): un equipo completo entra en cualquier documento. Los documentos
+compartidos antes del tope siguen funcionando y solo pueden achicar su lista
+([`proxy.md`](proxy.md) §9).
 
 ### 2.5 ARPU y conversión (por qué el modelo es dual)
 
@@ -536,7 +538,8 @@ nota, con su `id` y su `etag`, no un borrador suelto) ni la cola CRDT.
 4. **Dormancia**: 12 meses sin actividad y sin saldo → mail con export → borrado. Sin esto,
    el stock de 100 MB × N crece para siempre.
 5. **Reserva por mensaje**: nunca quedan saldos negativos.
-6. **Tope de invitados por documento** (5, alineado en `firestore.rules` y `teams/{ownerUid}`)
+6. **Tope de personas por documento** (5, dueño incluido; alineado en `firestore.rules` y
+   `teams/{ownerUid}`)
    y rate limiting en billing/notas (`429 Too Many Requests`).
 
 ---

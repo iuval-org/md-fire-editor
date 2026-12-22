@@ -158,7 +158,8 @@ la regla lo verifica con un `get()` de la carpeta, así que un cliente no puede
 Validaciones activas en reglas: campos permitidos por colección (lista blanca), tipos,
 cuerpo ≤ 600.000 caracteres (el cliente corta en 250.000), `title` ≤ 300 caracteres,
 `access` en enum, `ownerId` y `createdAt` inmutables, el dueño no puede degradarse a sí
-mismo, `roles` y `memberIds` deben estar sincronizados (≤ 5 miembros), bloques de `updates`
+mismo, `roles` y `memberIds` deben estar sincronizados (≤ 5 personas,
+dueño incluido; un documento anterior con más solo puede achicar la lista), bloques de `updates`
 ≤ 500 KB, cursor/selección de presencia ≤ 4/8 KB.
 
 El cuerpo está separado de la nota a propósito: el listado del panel lateral es **una** query

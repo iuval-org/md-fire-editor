@@ -410,7 +410,9 @@ Controles activos en el proxy (ticket #20):
   cuota diaria gratis a cuentas no verificadas/anónimas cuando pagan su propio documento
   (`403 email-not-verified`, `state: 'email-unverified'`). Las escrituras en documentos
   compartidos siguen usando la cuota/saldo del dueño (D7), y una cuenta con saldo pago
-  puede gastar su propio saldo.
+  puede gastar su propio saldo. El cliente lo muestra como un muro de cuenta (`QuotaBand`:
+  verificar el email o cargar saldo), no como falta de permiso; «I verified it» pide un ID
+  token nuevo y reintenta la cola.
 - **Rate limiting por UID e IP en memoria** (`server/src/rateLimit.mjs`):
   - Billing (`/v1/billing/checkout`, `/v1/billing/portal`, `/v1/billing/subscribe`,
     `/v1/team/checkout`): **10/min por UID** y **30/min por IP** (protege la API de Polar).
@@ -419,8 +421,15 @@ Controles activos en el proxy (ticket #20):
   - Cuenta (`GET /v1/account`): **120/min por UID** y **300/min por IP**.
   - Exceder el límite responde `429 Too Many Requests` con header `Retry-After` y cuerpo
     `{ error: 'rate-limited', retryAfterSec }`.
-- **Tope de 5 miembros por documento** en `firestore.rules` (`memberIds.size() <= 5`,
-  `roles.size() <= 5`), alineado con `teams/{ownerUid}` (D14/D18, #8).
+  - El contador vive en cada instancia de Cloud Run: los límites son por instancia, no globales.
+- **Tope de 5 personas por documento, dueño incluido** (dueño + 4 invitados) en
+  `firestore.rules` (`memberCapHolds`), alineado con `teams/{ownerUid}` (D14/D18, #8).
+- **Documentos anteriores al tope (6 a 50 miembros): se conservan, sin migración.** El tope
+  se compara contra la lista anterior: contenido, nombre y acceso se siguen editando, y la
+  lista solo puede achicarse (ni sumar ni reemplazar a nadie) hasta quedar en 5 o menos;
+  desde ahí rige el tope normal. Una nota que hereda de una carpeta anterior al tope copia
+  la lista de esa carpeta, así que crear o mover notas ahí también sigue funcionando. No hace
+  falta contar ni recortar documentos antes de desplegar las reglas.
 
 ### Camino para activar App Check *enforced* (una vez completados E2/E4/D4)
 
