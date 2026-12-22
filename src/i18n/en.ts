@@ -4,7 +4,9 @@
  * Rules for translators (and for adding a language):
  * - Keys mirror the surface that shows the text, not the Spanish original.
  * - Values are plain strings; `{name}` marks a placeholder passed as a param.
- * - Counts use `plural(count, { one, other })`, never a hand-written "s" suffix.
+ * - Counts use `plural(count, { one, many, other })`, never a hand-written "s"
+ *   suffix. `many` is the exact-million form of French, Italian and Spanish ("1 000 000
+ *   de notes"); English repeats `other` there.
  * - Keep values free of markup; components wrap them in `<strong>`/`<code>`.
  */
 export const en = {
@@ -20,12 +22,21 @@ export const en = {
     noAccess: 'This note does not exist or you do not have access.',
     loadingEditor: 'Loading editor…',
   },
+  units: {
+    bytes: '{value} B',
+    kilobytes: '{value} KB',
+    megabytes: '{value} MB',
+  },
   note: {
     tagOne: '{count} tag',
+    tagMany: '{count} tags',
     propertyOne: '{count} property',
+    propertyMany: '{count} properties',
     propertyOther: '{count} properties',
     renamedTag: 'Tag renamed in {count} note.',
+    renamedTagMany: 'Tag renamed in {count} notes.',
     renamedTagOther: 'Tag renamed in {count} notes.',
+    renameTag: 'rename…',
     tagOther: '{count} tags',
     deleteTitle: 'Delete "{title}"?',
     deleteBody: 'The note is gone for everyone it was shared with.',
@@ -178,6 +189,7 @@ export const en = {
     next: 'Next note',
     newNote: 'New note',
     openOne: '{count} open note',
+    openMany: '{count} open notes',
     openOther: '{count} open notes',
     search: 'Search notes',
     menu: 'Note actions',
@@ -187,6 +199,7 @@ export const en = {
     results: 'Results',
     noResults: 'No note matches “{query}”.',
     resultCount: '{count} result',
+    resultCountMany: '{count} results',
     resultCountOther: '{count} results',
     inNote: 'In note',
     clear: 'Clear search',
@@ -257,6 +270,7 @@ export const en = {
     offlineDetailAtRisk:
       'Your changes are waiting in this browser and sync when you reconnect. This browser has not promised to keep them if storage runs low — export the note to keep a copy.',
     unsentOne: '{count} change not sent yet',
+    unsentMany: '{count} changes not sent yet',
     unsentOther: '{count} changes not sent yet',
     paused: 'Sync paused',
     pausedDetail:
@@ -326,6 +340,8 @@ export const en = {
     date: 'Date',
     checkbox: 'Yes/No',
     list: 'List',
+    yes: 'yes',
+    no: 'no',
     remove: 'Remove {key}',
     namePlaceholder: 'name',
     nameLabel: 'Property name',
@@ -377,6 +393,7 @@ export const en = {
     tabs: {
       account: 'Account',
       appearance: 'Appearance',
+      language: 'Language',
       order: 'Order',
       usage: 'Usage',
       team: 'Team',
@@ -385,6 +402,7 @@ export const en = {
     },
     hints: {
       appearance: 'Theme and typefaces',
+      language: 'The interface language',
       order: 'How the root list is sorted',
       usage: 'Cost, balance and diagnostics',
       team: 'Plan, seats and who pays',
@@ -419,6 +437,12 @@ export const en = {
       export: 'Export everything',
       import: 'Import notes',
       hint: 'Export downloads a .zip of your notes and folders. Import reads Markdown, .canvas and Obsidian vaults.',
+    },
+    // The languages are named in their own language (see LOCALE_NAMES), so
+    // only the label and the consequence are copy.
+    language: {
+      label: 'Interface language',
+      hint: 'Saved in this browser. The interface, dates and numbers change right away; your notes are not translated.',
     },
   },
   share: {
@@ -590,6 +614,42 @@ export const en = {
       over: 'Over quota',
       near: 'Near the limit',
       used: '{percent}% used',
+      left: '{percent}% left',
+    },
+    meter: {
+      direction: 'What the bars show',
+      used: 'Used',
+      left: 'Left',
+    },
+    /** Each allowance row names what it counts, so a bar is never a mystery. */
+    scope: {
+      storage: 'Your notes and attachments',
+      human: 'Blocks and bodies you save in the editor',
+      agent: 'CLI commands and MCP tool calls',
+    },
+    remaining: {
+      label: 'writing actions left today',
+      noCap: 'Your plan covers your writing, with no daily cap.',
+      admin: 'No quota cap on this account.',
+      agents: '{left} agent operations left today',
+    },
+    /** The reset as a state machine: never a stale zero, never a negative. */
+    renewal: {
+      now: 'Resets now',
+      momentarily: 'Resets momentarily',
+      in: 'Resets in {duration}',
+      at: '{utc} ({local} your time)',
+    },
+    duration: {
+      hours: '{hours} h {minutes} min',
+      hoursOnly: '{hours} h',
+      minutes: '{minutes} min',
+      seconds: '{seconds} s',
+    },
+    wall: {
+      soft: 'You are at {percent}% of today’s writing quota: {left} left. It renews at {utc} ({local} your time).',
+      heaviest: 'The heaviest notes:',
+      balance: 'Your balance: {amount}',
     },
     cost: {
       title: 'Today’s charge: {amount}',
@@ -611,12 +671,19 @@ export const en = {
     quotaAdminHint:
       'Admin account: no quota cap and no charges. Reading your data is always allowed.',
     quotaHint:
-      'The quota renews every day. It covers {storage} of storage, {human} writing actions and {agent} agent operations a day, counted apart so an agent cannot eat your writing quota. Real-time is paid; the free mode edits in lightweight mode.',
+      'The quota renews every day: {storage} of storage, {human} writing actions and {agent} agent operations.',
+    rules: {
+      reads: 'Reading your own notes is never charged, even with the quota spent.',
+      agents:
+        'Your agents draw on the same daily allowance: {agent} operations a day, and they never touch your {human} writing ones.',
+      realtime:
+        'Real-time collaboration is the paid mode: the free plan edits in lightweight mode, without presence.',
+    },
     chargeTitle: 'Today’s charge detail',
     chargeServerHint:
       'The server counted {used} of {quota} operations today; the charge above is what comes out of the balance.',
     chargeHint: 'You pay for the usage above the daily quota. Usage inside the quota is free.',
-    group: { content: 'Content', sync: 'Sync', server: 'Server' },
+    group: { content: 'Content', sync: 'Sync', server: 'Server', origin: 'Today, by origin' },
     stat: {
       notes: 'Notes',
       folders: 'Folders',
@@ -627,6 +694,8 @@ export const en = {
       sent: 'Sent',
       received: 'Received',
       countedOps: 'Counted operations',
+      ownEdits: 'Own edits',
+      agentRuns: 'Agent runs',
     },
     tabs: {
       usage: 'Usage',

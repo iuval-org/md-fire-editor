@@ -3356,6 +3356,195 @@ body.tree-dragging .root-drop {
   color: light-dark(var(--color-muted), var(--color-muted-dark));
 }
 
+/* What a bar counts, in one line: the row is never a mystery number. */
+.quota-scope {
+  font-size: 10.5px;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+  margin-top: -4px;
+}
+
+/* Direction of the bars: the same numbers, read from the reader's side. */
+.usage-toggle {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  padding: 2px;
+  border-radius: 999px;
+  background: light-dark(var(--color-bg-2), var(--color-bg-3-dark));
+}
+
+.usage-toggle-btn {
+  padding: 2px 8px;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.usage-toggle-btn[aria-pressed='true'] {
+  background: light-dark(var(--color-bg), var(--color-bg-dark));
+  color: light-dark(var(--color-text), var(--color-text-dark));
+}
+
+.usage-toggle-btn:focus-visible {
+  outline: 2px solid light-dark(var(--color-accent), var(--color-accent-dark));
+  outline-offset: -2px;
+}
+
+/* What is left today, and the exact moment the daily wall lifts. */
+.usage-remaining {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px;
+  border-radius: 7px;
+  border: 1px solid light-dark(var(--color-border), var(--color-border-dark));
+  background: light-dark(var(--color-bg-2), var(--color-bg-3-dark));
+}
+
+.usage-remaining-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.usage-remaining-value {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-remaining-label {
+  font-size: 11.5px;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+}
+
+.usage-remaining-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  text-align: right;
+}
+
+.usage-remaining-agents,
+.usage-renewal {
+  font-size: 11.5px;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+}
+
+.usage-renewal {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-renewal-countdown {
+  font-weight: 600;
+  color: light-dark(var(--color-text), var(--color-text-dark));
+}
+
+.usage-renewal-at {
+  font-size: 10.5px;
+}
+
+/* The §4 wall inside the panel: same sentence as the rejected write. */
+.usage-wall {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 7px;
+  border: 1px solid light-dark(var(--color-danger), var(--color-danger-dark));
+  background: light-dark(var(--color-bg-2), var(--color-bg-3-dark));
+}
+
+.usage-wall-text {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: light-dark(var(--color-danger), var(--color-danger-dark));
+}
+
+.usage-wall-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  font-size: 11.5px;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+}
+
+.usage-wall-clock {
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-wall-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.usage-wall-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.usage-wall-note-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-wall-note-size {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+}
+
+.usage-wall-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Invariant 5: the cut is announced at 80 %, in numbers and in words. */
+.usage-soft {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 7px;
+  border: 1px solid light-dark(var(--color-warning), var(--color-warning-dark));
+  font-size: 11.5px;
+  font-weight: 600;
+  color: light-dark(var(--color-warning), var(--color-warning-dark));
+}
+
+/* The rules that decide whether the wall surprises you (D9, D6, D1). */
+.usage-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0 0 0 16px;
+  font-size: 11.5px;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+}
+
 /* Charge as a picture: one stacked bar and a row of chips. */
 .cost-chart {
   display: flex;
@@ -4035,6 +4224,17 @@ body.tree-dragging .root-drop {
   .quota-band {
     flex-wrap: wrap;
     padding: 8px 12px;
+  }
+
+  /* A width to wrap at: with a zero basis the actions never wrapped, and two
+     long labels (German) squeezed the sentence into a one-word column. */
+  .quota-band-text {
+    flex-basis: 220px;
+  }
+
+  .quota-band-actions {
+    flex-wrap: wrap;
+    margin-left: auto;
   }
 
   .sidebar.open {

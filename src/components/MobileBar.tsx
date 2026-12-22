@@ -209,6 +209,7 @@ export function MobileBar({
                     ? t('mobileBar.results')
                     : plural(results.length, {
                         one: t('mobileBar.resultCount'),
+                        many: t('mobileBar.resultCountMany'),
                         other: t('mobileBar.resultCountOther'),
                       })}
                 </span>
@@ -269,6 +270,7 @@ export function MobileBar({
           onClick={() => setPanel(panel === 'tabs' ? null : 'tabs')}
           aria-label={plural(tabs.length, {
             one: t('mobileBar.openOne'),
+            many: t('mobileBar.openMany'),
             other: t('mobileBar.openOther'),
           })}
           aria-expanded={panel === 'tabs'}
