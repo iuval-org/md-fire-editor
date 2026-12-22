@@ -1,15 +1,41 @@
 # i18n migration
 
-Status: **done**, in two languages. The runtime and the catalogues cover the whole
-app: sign-in, sidebar, rail, tabs, pane bar, crash screen, the menus and every dialog
-(usage, move, share, agents, sort, rename tag, theme, language, guest draft), the
-editor chrome, the desktop link page and the canvas. No user-facing string is left
-inline in Spanish — and none in English inside `src/i18n/es.ts`.
+Status: **done** across the frozen surface list below, with English (`en`) as the
+enforced default on every user-visible runtime. The web app ships in English and
+Spanish (`en` + lazy `es`); CLI, MCP, Desktop, landing and public pages ship with
+English as the source of truth and their own catalogue/loader ready for per-language
+tickets (#25 and follow-ups).
 
-What stays in Spanish on purpose: code comments and developer-only invariant messages
-(they never reach the UI).
+## Frozen surface list
+
+Every surface that renders copy a person reads is in scope:
+
+| Surface | Files | Mechanism | Default |
+|---|---|---|---|
+| Web app | `src/` (`src/i18n/index.ts`, `src/i18n/en.ts`, lazy `src/i18n/es.ts`) | Typed TS runtime (`t()`, `useT()`, `plural()`), lazy `import()` per non-default locale | `en` (only `en` in boot chunk) |
+| CLI | `agent/cli.mjs`, `agent/agents.mjs`, `agent/core.mjs`, `agent/auth.mjs` | Zero-dependency `agent/i18n.mjs` catalogue shipped in `CLI_FILES` | `en` (`FIREMD_LANG` override) |
+| MCP server | `agent/mcp.mjs` | Shared `agent/i18n.mjs` catalogue; tool descriptions stay one line | `en` (headless contract; `FIREMD_LANG` override) |
+| Desktop (Rust) | `desktop/src/{lib,auth,backend,commands,engine,error,sync}.rs` | `desktop/src/i18n.rs` + `include_str!("../locales/en.json")` (zero extra crates) | `en` (`FIREMD_LANG` override) |
+| Desktop WebView UI | `desktop/ui/index.html`, `desktop/ui/app.js` | Static HTML (`lang="en"`) + English JS labels | `en` |
+| Landing page | `landing/index.html` (published at `/info/`) | Static prerendered HTML with `lang="en"`, canonical, `hreflang` alternates | `en` |
+| Public pages | `public/{privacy,terms,refund,pricing,downloads}/index.html`, `public/llms.txt`, `public/agent.md` | Static prerendered HTML / plain text with `lang="en"`, canonical, `hreflang` alternates, and `public/sitemap.xml` `xhtml:link` alternates | `en` |
+| Third-party agent prompt | `src/lib/agentPrompt.ts` | English source sent to external agents | `en` |
+
+### Explicitly out of scope (developer-only text)
+
+These classes stay outside catalogues and may remain in Spanish by rule:
+
+- Code comments (`//`, `/* */`, `///`, `//!`, `<!-- -->`).
+- Console / debug log lines (`console.*`, `eprintln!`, `println!` diagnostics).
+- Developer invariant / panic / assertion messages (`expect(...)`, `panic!(...)`,
+  `import.meta.env.DEV` throws).
+- Developer documentation (`docs/*.md`, `README.md`, `DESIGN.md`, `desktop/README.md`).
+- Build and deploy scripts (`scripts/*.mjs`).
+- Test files and fixtures (`tests/*`).
 
 ## How it works
+
+### Web app (`src/`)
 
 `src/i18n/index.ts` is the runtime, `src/i18n/en.ts` is the source catalogue and
 `src/i18n/es.ts` is the Spanish one. No dependency.
@@ -30,9 +56,53 @@ plural(n, { one: '{count} note', other: '{count} notes' })
 - In development a missing key throws (`i18n: missing key "…"`).
 - `tests/i18n.test.ts` asserts both catalogues have the same keys and the same
   `{placeholders}`, that no value is blank, and that neither is a copy of the other.
-  A translation that drops a parameter or blanks a label fails there.
 
-## Languages
+### CLI and MCP (`agent/`)
+
+`agent/i18n.mjs` holds a flat dot-key dictionary (`CATALOGUES.en`) and zero-dependency
+`resolveLocale()` / `t()` / `localeTag()` helpers. Because the CLI ships standalone
+without `src/` (see `scripts/cli-bundle.mjs`), `i18n.mjs` is listed in `CLI_FILES` and
+downloaded alongside `cli.mjs` and `mcp.mjs`.
+
+- Locale selection reads `FIREMD_LANG`. An unset, empty, or unknown value always
+  resolves to `'en'` — never to a `[missing]` string or the developer's local OS
+  language.
+- **MCP protocol rule:** tool descriptions are part of the contract read by the model
+  *and* shown to the user. A headless MCP server therefore reports in `en` by default
+  unless the operator explicitly sets `FIREMD_LANG` to another supported locale.
+
+### Desktop (`desktop/`)
+
+`desktop/src/i18n.rs` embeds `desktop/locales/en.json` via `include_str!` and parses
+it once with `serde_json` (already a dependency of `firemd-desktop`, so no new crate
+was added).
+
+- `i18n::t(key)` and `i18n::tf(key, &[("name", value)])` look up keys in the active
+  locale, falling back to `en`.
+- `FIREMD_LANG` selects a supported locale; unset or unknown values always resolve to
+  `"en"`.
+- A Rust unit test in `desktop/src/i18n.rs` enforces key parity, placeholder parity,
+  and non-empty values across every catalogue registered in `CATALOGUES` (the Rust
+  equivalent of typing a web catalogue as `Messages`).
+
+### Landing, public pages, and legal authority rule
+
+Static pages (`landing/index.html` and `public/{privacy,terms,refund,pricing,downloads}/index.html`)
+are prerendered HTML, so localization is build-time templating per locale rather than
+a runtime loader. Every page declares:
+
+- `<html lang="en">` (and matching `<meta>` title/description)
+- `<link rel="canonical" href="..." />`
+- `<link rel="alternate" hreflang="en" href="..." />` and `hreflang="x-default"`
+- Matching `<xhtml:link rel="alternate" hreflang="en" .../>` and `hreflang="x-default"`
+  entries in `public/sitemap.xml`
+
+**Legal-page authority rule:** For `privacy`, `terms`, and `refund`, **English is the
+authoritative, legally binding version**. Any translation added later is a courtesy
+copy only; in case of conflict, the English text governs. This clause is stated
+directly in `<section id="language">` on all three legal pages.
+
+## Languages (web)
 
 English is the default and the only catalogue in the boot chunk. Spanish ships as a
 lazy chunk (`import('./es.ts')` inside `LOADERS`), so it costs nothing until someone
@@ -51,31 +121,24 @@ used `useT()`, so no reload and no stale copy.
 
 ## Adding a language
 
-`es` is the worked example. In short:
+`es` is the worked example for web. In short:
 
-1. Copy `src/i18n/en.ts` to `xx.ts`, translate the values, keep every key.
-2. Type it as `Messages` — a missing or extra key fails `tsc`.
-3. In `src/i18n/index.ts`: add the loader to `LOADERS` (with `await import()`), and
-   the tag to `LOCALE_TAGS` and the endonym to `LOCALE_NAMES`.
-4. `setLocale('xx')`. It loads lazily, switches `Intl` formatting through
-   `localeTag()`, and re-renders every component that used `useT()`.
+1. **Web:** Copy `src/i18n/en.ts` to `xx.ts`, translate values, type as `Messages`,
+   and add lazy loader + `LOCALE_TAGS` + `LOCALE_NAMES` in `src/i18n/index.ts`.
+2. **CLI / MCP:** Add `xx` to `CATALOGUES` and `LOCALE_TAGS` in `agent/i18n.mjs`.
+3. **Desktop:** Copy `desktop/locales/en.json` to `desktop/locales/xx.json`, register it
+   in `CATALOGUES` in `desktop/src/i18n.rs`, and run `cargo test`.
+4. **Landing / public pages:** Generate localized static HTML under `/xx/...`, update
+   `hreflang` alternates across the HTML pages, and add the matching `<xhtml:link>`
+   alternates in `public/sitemap.xml`.
 
-## Rules for the remaining files
+## Rules for UI copy
 
 - Never build a sentence by concatenation; add a key with placeholders instead.
 - Counts go through `plural()`, not `+ 's'`.
 - Keep markup out of the catalogue: `{t('auth.subtitleBefore')}<code>.md</code>`.
 - `aria-label` and `title` are user-visible: they take `t()` too.
 - Comments stay in Spanish; only string literals and JSX text are user-facing.
-
-## Where the strings live
-
-- `src/i18n/en.ts` is the source catalogue and `src/i18n/es.ts` its Spanish pair.
-  Menus, dialogs and the shell read from them through `t()`/`useT()`; `aria-label`,
-  `title` and `placeholder` go through them too.
-- `src/DesktopLink.tsx` (the desktop handshake page) is fully migrated and lazy-loads
-  its own copy, so it never drags Firebase into the boot chunk.
-- Canvas colours, connection labels and property fields all use catalogue keys.
 
 ## Menu copy
 
@@ -93,11 +156,17 @@ Menus are read while the pointer is already moving, so they carry no prose:
 - The one exception is the canvas: it is a spatial surface, so its menu keeps the
   object name as its title (`Card`, `Connection`, `Canvas`).
 
-## Guard on the boot chunk
+## Guards
 
-`tests/bundle-budget.test.ts` allows one nested hop in the static boot graph, and
-`src/i18n/` is the only exemption (runtime + `en` catalogue, max 2 modules), so the
-catalogue can never grow into a dependency tree behind the login screen. Every other
-language is reached through a dynamic `import()`, so it never enters that graph: adding
-one grows its own chunk (Spanish is ~11.6 kB gzip) and the boot chunk by the few
-hundred bytes of runtime, not by another catalogue.
+- **Boot chunk (`tests/bundle-budget.test.ts`):** allows one nested hop in the static
+  boot graph, and `src/i18n/` is the only exemption (runtime + `en` catalogue, max 2
+  modules). Every other language is reached through a dynamic `import()`.
+- **Full-app audit (`tests/i18n-audit.test.ts`):** checks every surface in the frozen
+  list for English default resolution, zero empty catalogue values, zero leaked
+  Spanish user-facing strings (ignoring developer comments), SEO `hreflang`/`lang`/
+  `canonical` metadata, `sitemap.xml` alternates, and the legal-page language clause.
+- **Pseudo-localization & length (`tests/i18n-pseudo.test.ts`):** expands every
+  catalogue string by +40% (preserving `{placeholders}`) and asserts fixed-size chrome
+  width budgets (mobile bar, settings tabs, tray menu items, MCP tool descriptions).
+- **Desktop key parity (`desktop/src/i18n.rs` tests):** verifies key set parity,
+  placeholder parity, non-empty values, and English fallback via `cargo test`.
