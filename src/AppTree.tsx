@@ -128,6 +128,7 @@ import {
 import { auth } from './firebase'
 import { heaviestNote } from './lib/quotaWall'
 import { retryAllSessions, setAllSessionsMode } from './lib/collab/noteSession'
+import { createModeSync } from './lib/collab/modeSync'
 import { GuestDraftDialog } from './components/GuestDraftDialog'
 import { SignInRequiredDialog } from './components/SignInRequiredDialog'
 import { clearGuestDraft, readGuestDraft, isMigratable, guestDraftTitle, type GuestDraft } from './lib/guestDraft'
@@ -588,21 +589,15 @@ function AppTree() {
   // opens instead of using two of the startup listeners.
   /** The settings section on screen, or null when the dialog is closed. */
   const settingsTab = dialog.kind === 'settings' ? dialog.tab : null
+  const [modeSync] = useState(() => createModeSync(fetchAccount, setAllSessionsMode))
   const syncCollabMode = useCallback(async () => {
-    if (!proxyEnabled) return
-    try {
-      const account = await fetchAccount()
-      const mode =
-        account.mode ??
-        (account.admin || account.subscribed || account.balanceUsd > 0 ? 'live' : 'free')
-      setAllSessionsMode(mode)
-    } catch {
-      // Keep the safe default (`free`) until the account endpoint answers.
-    }
-  }, [])
+    if (proxyEnabled) await modeSync.sync()
+  }, [modeSync])
 
   // Decide collab mode from `/v1/account` (D1): start in lightweight free mode
-  // so free sessions make zero presence writes before the server responds.
+  // so free sessions make zero presence writes before the server responds. A
+  // failed request is retried with backoff and, after that, whenever the person
+  // comes back to the tab, so a paid session never stays in free mode.
   useEffect(() => {
     if (!proxyEnabled) {
       setAllSessionsMode('live')
@@ -610,8 +605,20 @@ function AppTree() {
     }
     setAllSessionsMode('free')
     if (!user) return
-    void syncCollabMode()
-  }, [user, syncCollabMode])
+    void modeSync.sync()
+    const resume = () => {
+      if (document.visibilityState === 'visible') modeSync.resume()
+    }
+    window.addEventListener('focus', resume)
+    window.addEventListener('online', resume)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      window.removeEventListener('focus', resume)
+      window.removeEventListener('online', resume)
+      document.removeEventListener('visibilitychange', resume)
+      modeSync.stop()
+    }
+  }, [user, modeSync])
 
   const usageOpen = settingsTab === 'usage'
   useEffect(() => {

@@ -69,7 +69,8 @@ export function getCollabMode(): CollabMode {
 /**
  * Updates the collaboration mode for all live sessions and any sessions opened
  * afterwards (Decision D1). Free mode disables presence writes, uses the slower
- * flush cadence and skips client-triggered compaction; live mode enables all.
+ * flush cadence and compacts only when a note is closed or hidden; live mode
+ * enables all.
  */
 export function setAllSessionsMode(mode: CollabMode): void {
   currentMode = mode

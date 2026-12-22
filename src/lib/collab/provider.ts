@@ -208,6 +208,11 @@ export class FirestoreYjsProvider {
   private lastCompactAt = Date.now()
   private compacting = false
   private hydrated = false
+  /**
+   * The compacted base (manifest, or the v1 state) is in the document. Without
+   * it a snapshot would replace the server's one with only the recent blocks.
+   */
+  private baseLoaded = false
   private destroyed = false
   private mode: CollabMode
   private channel: LocalChannel | null = null
@@ -263,8 +268,9 @@ export class FirestoreYjsProvider {
   }
 
   /**
-   * Switches between lightweight free mode (slower flush, no client-triggered
-   * compaction) and live mode (fast flush, compaction enabled).
+   * Switches between lightweight free mode (slower flush, compaction only when
+   * the note is closed or hidden) and live mode (fast flush, compaction while
+   * editing).
    */
   setMode(mode: CollabMode): void {
     if (this.mode === mode) return
@@ -377,6 +383,7 @@ export class FirestoreYjsProvider {
             // The snapshot is additive: applying it over local edits converges.
             this.applySnapshot(base64ToBytes(data.snapshot))
           }
+          if (snap.exists()) this.baseLoaded = true
         },
         (err) => this.setTransportError(err)
       )
@@ -436,7 +443,9 @@ export class FirestoreYjsProvider {
   private handlePageHide = () => void this.persistNow()
 
   private handleVisibilityChange = () => {
-    if (document.visibilityState === 'hidden') void this.persistNow()
+    if (document.visibilityState !== 'hidden') return
+    void this.persistNow()
+    this.compactAtRest()
   }
 
   /**
@@ -795,8 +804,10 @@ export class FirestoreYjsProvider {
       if (typeof state === 'string' && state) {
         this.applySnapshot(base64ToBytes(state))
       }
+      this.baseLoaded = true
     } catch {
-      // A note that never used the v1 schema simply has no such document.
+      // Unreadable (offline, a lost permission). A note that never used the v1
+      // schema does not land here: its document just does not exist.
     }
   }
 
@@ -810,6 +821,35 @@ export class FirestoreYjsProvider {
     const idleLongEnough = Date.now() - this.lastCompactAt >= COMPACT_IDLE_MS
     if (!tooManyBlocks && !tooBig && !(idleLongEnough && this.appliedIds.size > 0)) return
 
+    try {
+      await this.compact()
+    } catch (err) {
+      this.setTransportError(err)
+    }
+  }
+
+  /**
+   * Free mode's only compaction (`docs/prepaid-usage-model.md` §5.1): when the
+   * note is closed or its tab is hidden, and only once the log is long enough
+   * to be worth folding. Nothing competes with typing, and the log of a free
+   * note stays bounded.
+   *
+   * Best effort and silent: the blocks are still on the server, so a failure
+   * (no quota left, read-only access) only leaves the job for the next time.
+   */
+  private compactAtRest(): void {
+    if (this.mode !== 'free' || !this.fs || this.compacting || this.destroyed) return
+    if (!this.hydrated || !this.baseLoaded || this.halted) return
+    if (this.appliedIds.size < COMPACT_MIN_BLOCKS && this.logBytes < COMPACT_MIN_BYTES) return
+    void this.compact().catch(() => undefined)
+  }
+
+  /**
+   * Folds the applied blocks into the manifest and prunes them. The snapshot is
+   * encoded before the first await, so the document may be destroyed right after.
+   */
+  private async compact(): Promise<void> {
+    if (!this.fs) return
     this.compacting = true
     const prune = [...this.appliedIds]
     const snapshot = Y.encodeStateAsUpdate(this.doc)
@@ -859,8 +899,6 @@ export class FirestoreYjsProvider {
       this.lastCompactAt = Date.now()
       this.stats.compactions++
       this.setStatus({ updateCount: this.appliedIds.size, error: null })
-    } catch (err) {
-      this.setTransportError(err)
     } finally {
       this.compacting = false
     }
@@ -877,6 +915,7 @@ export class FirestoreYjsProvider {
     // flush never completes. `persistNow` encodes synchronously, so the write is
     // already started when this returns.
     const draft = this.unacked().length > 0 ? this.persistNow() : null
+    this.compactAtRest()
     this.destroyed = true
     this.channel?.close()
     this.channel = null

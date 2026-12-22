@@ -493,14 +493,27 @@ nota, con su `id` y su `etag`, no un borrador suelto) ni la cola CRDT.
 
 ### 5.1 Web
 
-- Modo liviano (gratis): sin presencia, debounce de bloque 1.200-2.000 ms, sin compactación
-  del cliente.
-- Modo live (saldo): presencia, 600 ms, cursores, compactación server-side.
+- Modo liviano (gratis): sin presencia, bloques cada 1.500 ms (`LIGHTWEIGHT_FLUSH_MS`), sin
+  compactación mientras se escribe.
+- Modo live (saldo, plan o admin): presencia, 600 ms, cursores, compactación durante la
+  edición.
 
-> **Hoy hay un solo valor**: 600 ms para todos, medido en `pricing.md` §5.1. La división de
-> arriba es el diseño de D1 y no está implementada; el ticket #5 midió 350 / 500 / 600 y
-> concluyó que 600 no cruza el umbral de flujo, así que no hay urgencia en separar los modos
-> (y el adaptativo pediría una señal de cuota antes del primer flush, que hoy no existe).
+> **Cómo se decide el modo.** Lo informa `/v1/account`. La sesión arranca en liviano y, si esa
+> llamada falla, se repite a los 2, 5 y 15 s; después, cada vez que la persona vuelve a la
+> pestaña o recupera la conexión. Un fallo transitorio no deja sin tiempo real a quien paga.
+
+> **Dónde se compactan las notas gratuitas.** En el cliente, **al cerrar la nota o al ocultar
+> la pestaña**, y solo si el log llegó al umbral de siempre (40 bloques o 160 KB). Va por el
+> mismo `POST /compact` del proxy. Sin esto el log de una nota gratuita crecería sin límite, y
+> con él el costo de abrirla.
+>
+> - Se descartó la compactación por inactividad en el servidor: el proxy no interpreta Yjs ni
+>   tiene un proceso programado, y sería infraestructura nueva solo para las cuentas gratis.
+> - **Costo:** 1 escritura + 1 borrado por bloque podado, que descuentan de los 6.000 `humanOps`
+>   (§2.3). Como cada bloque puede pagar también su borrado, el peor caso duplica las ops de
+>   tipeo; a 1.500 ms son ~80 ops/min, unos 75 min diarios de tipeo continuo.
+> - Es silenciosa: si falla (sin cuota, sin permiso, pestaña cerrada antes de terminar) los
+>   bloques siguen en el servidor y se reintenta en el próximo cierre u ocultamiento.
 
 ### 5.2 Sync de escritorio (D4)
 
