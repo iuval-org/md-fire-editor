@@ -235,6 +235,7 @@ Variables:
 |---|---|
 | `GOOGLE_CLOUD_PROJECT` | proyecto de Firestore (o el default de Cloud Run) |
 | `ALLOWED_ORIGINS` | lista separada por comas para CORS. La app llama por `/api` en su mismo origen (rewrite de Hosting), así que sólo hace falta para llamadas directas a la URL de Cloud Run |
+| `STORAGE_BUCKET` | bucket de los adjuntos (`md-sync-app.firebasestorage.app`). Sin él, las rutas de adjuntos responden 503 |
 | `POLAR_ACCESS_TOKEN` | OAT de Polar (`polar_oat_…`), scope `checkouts:write` (E6) |
 | `POLAR_CUSTOM_PRODUCT_ID` | producto "Firemd Credits" con precio libre (`custom`, mínimo $5) |
 | `POLAR_PRODUCT_5/20` | opcional: un producto por pack, si algún día se vuelve a precios fijos |
@@ -246,6 +247,19 @@ Variables:
 La service account necesita `roles/datastore.user` y `roles/firebaseauth.viewer`, y para
 escribir el Custom Claim del plan (`setCustomUserClaims`) también
 `roles/firebaseauth.admin`.
+
+Para los adjuntos necesita además `roles/storage.objectAdmin` sobre el bucket. El bucket es
+privado: sólo entra el proxy, que revisa los permisos de la nota y la cuota.
+
+```bash
+gcloud storage buckets update gs://md-sync-app.firebasestorage.app --public-access-prevention
+gcloud storage buckets add-iam-policy-binding gs://md-sync-app.firebasestorage.app \
+  --member=serviceAccount:<service-account-del-proxy> --role=roles/storage.objectAdmin
+firebase deploy --only storage --project md-sync-app   # storage.rules: niega todo a los clientes
+```
+
+`storage.rules` no frena al proxy (usa el Admin SDK). `npm run deploy` no la incluye: hay
+que desplegarla a mano si cambia.
 
 ### 5.1 Provisionar el MoR (Polar)
 

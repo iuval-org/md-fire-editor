@@ -1,0 +1,12 @@
+rules_version = '2';
+
+// Attachments are read and written only by the proxy (server/src/attachments.mjs),
+// which checks the note's permissions and the storage quota. It uses the Admin SDK,
+// so these rules do not apply to it: nobody else gets in, signed in or not.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
