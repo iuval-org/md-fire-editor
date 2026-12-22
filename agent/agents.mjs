@@ -7,6 +7,7 @@
 
 import { hostname } from 'node:os'
 import { AgentError, shortId } from './core.mjs'
+import { t } from './i18n.mjs'
 
 const COLLECTION = 'agents'
 export const MAX_NAME = 80
@@ -22,9 +23,9 @@ export function cleanName(value) {
   const name = String(value ?? '')
     .replace(/\s+/g, ' ')
     .trim()
-  if (!name) throw new AgentError('el nombre no puede quedar vacío', 'E_USAGE')
+  if (!name) throw new AgentError(t('agents.emptyName'), 'E_USAGE')
   if (name.length > MAX_NAME) {
-    throw new AgentError(`el nombre no puede pasar de ${MAX_NAME} caracteres`, 'E_USAGE')
+    throw new AgentError(t('agents.nameTooLong', { max: MAX_NAME }), 'E_USAGE')
   }
   return name
 }
@@ -41,7 +42,7 @@ function day(value) {
  * volver: sin eso, cada login dejaría un agente nuevo en la lista.
  */
 export async function registerAgent(db, { id, name, kind = 'cli', version = '' } = {}) {
-  if (!db?.uid) throw new AgentError('no se pudo determinar la identidad', 'E_USAGE')
+  if (!db?.uid) throw new AgentError(t('agents.noIdentity'), 'E_USAGE')
   const agentId = id || db.newId()
   const label = cleanName(name || defaultAgentName())
   const now = new Date()
@@ -94,7 +95,7 @@ export async function listAgents(db) {
 /** Acepta id completo, prefijo único o nombre exacto. */
 export async function resolveAgent(db, ref) {
   const needle = String(ref ?? '').trim()
-  if (!needle) throw new AgentError('falta el agente', 'E_USAGE')
+  if (!needle) throw new AgentError(t('agents.missingAgent'), 'E_USAGE')
   const agents = await listAgents(db)
   const exact = agents.find((agent) => agent.id === needle)
   if (exact) return exact
@@ -103,9 +104,9 @@ export async function resolveAgent(db, ref) {
   )
   if (matches.length === 1) return matches[0]
   if (matches.length > 1) {
-    throw new AgentError(`"${needle}" coincide con ${matches.length} agentes`, 'E_AMBIGUOUS')
+    throw new AgentError(t('agents.ambiguousAgent', { needle, count: matches.length }), 'E_AMBIGUOUS')
   }
-  throw new AgentError(`no encontré el agente ${needle}`, 'E_NOT_FOUND')
+  throw new AgentError(t('agents.notFound', { needle }), 'E_NOT_FOUND')
 }
 
 export async function renameAgent(db, ref, name) {

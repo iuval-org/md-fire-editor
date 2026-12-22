@@ -118,7 +118,7 @@ describe('install.sh, from a machine with nothing but sh and node', () => {
 
     const help = await run('node', [join(box.cli, 'cli.mjs'), '--help'], { env: box.env })
     expect(help.status).toBe(0)
-    expect(help.stdout).toContain('firemd — notas FireMD desde la terminal')
+    expect(help.stdout).toContain('firemd - FireMD notes from the terminal')
   })
 
   it('finds the public key with nothing exported', async () => {

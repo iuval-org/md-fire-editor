@@ -3,11 +3,13 @@
 //
 // Tool descriptions are deliberately one line each and every result is plain
 // text, so a session pays ~200 tokens for the tool list and nothing for JSON
-// envelopes.
+// envelopes. A headless MCP server reports in English by default unless
+// FIREMD_LANG is explicitly set to another supported locale.
 
 import { createInterface } from 'node:readline'
 import { createRateLimiter, envLimit } from './rate-limit.mjs'
 import { AGENT_OPS_PER_DAY } from './firestore-rest.mjs'
+import { localeTag, t } from './i18n.mjs'
 import {
   AgentError,
   openStore,
@@ -30,7 +32,7 @@ const SERVER = { name: 'firemd', version: '1.0.0' }
 const TOOLS = [
   {
     name: 'notes_list',
-    description: 'Lista notas: id, título, fecha, carpeta (TSV). Sin contenido.',
+    description: t('mcp.tools.notes_list'),
     inputSchema: {
       type: 'object',
       properties: { folder: { type: 'string' }, limit: { type: 'number' } },
@@ -38,7 +40,7 @@ const TOOLS = [
   },
   {
     name: 'notes_read',
-    description: 'Devuelve el markdown crudo de una nota. Primera línea: #etag.',
+    description: t('mcp.tools.notes_read'),
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' }, max_bytes: { type: 'number' }, bare: { type: 'boolean' } },
@@ -47,7 +49,7 @@ const TOOLS = [
   },
   {
     name: 'notes_patch',
-    description: 'Reemplaza substrings exactos (una vez cada uno). Devuelve solo el delta.',
+    description: t('mcp.tools.notes_patch'),
     inputSchema: {
       type: 'object',
       properties: {
@@ -62,7 +64,7 @@ const TOOLS = [
   },
   {
     name: 'notes_append',
-    description: 'Agrega texto al final de la nota.',
+    description: t('mcp.tools.notes_append'),
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' }, text: { type: 'string' } },
@@ -71,7 +73,7 @@ const TOOLS = [
   },
   {
     name: 'notes_search',
-    description: 'Busca texto en las notas: id:línea: texto.',
+    description: t('mcp.tools.notes_search'),
     inputSchema: {
       type: 'object',
       properties: {
@@ -85,7 +87,7 @@ const TOOLS = [
   },
   {
     name: 'notes_create',
-    description: 'Crea una nota dentro de una carpeta. Devuelve el id corto.',
+    description: t('mcp.tools.notes_create'),
     inputSchema: {
       type: 'object',
       properties: { title: { type: 'string' }, folder: { type: 'string' }, body: { type: 'string' } },
@@ -94,7 +96,7 @@ const TOOLS = [
   },
   {
     name: 'notes_delete',
-    description: 'Borra una nota (solo el dueño). Devuelve ok y el id corto.',
+    description: t('mcp.tools.notes_delete'),
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' } },
@@ -103,7 +105,7 @@ const TOOLS = [
   },
   {
     name: 'notes_rename',
-    description: 'Cambia el título de una nota.',
+    description: t('mcp.tools.notes_rename'),
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' }, title: { type: 'string' } },
@@ -112,7 +114,7 @@ const TOOLS = [
   },
   {
     name: 'notes_move',
-    description: 'Mueve una nota a una carpeta, o a la raíz con folder: "root".',
+    description: t('mcp.tools.notes_move'),
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' }, folder: { type: 'string' } },
@@ -121,17 +123,17 @@ const TOOLS = [
   },
   {
     name: 'tags_list',
-    description: 'Etiquetas con cantidad de notas: etiqueta\\tnotas.',
+    description: t('mcp.tools.tags_list'),
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'folders_list',
-    description: 'Lista carpetas: id y nombre.',
+    description: t('mcp.tools.folders_list'),
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'folders_create',
-    description: 'Crea una carpeta (opcional: parent). Devuelve el id corto.',
+    description: t('mcp.tools.folders_create'),
     inputSchema: {
       type: 'object',
       properties: { name: { type: 'string' }, parent: { type: 'string' } },
@@ -147,7 +149,7 @@ function text(value) {
 async function callTool(db, name, a) {
   switch (name) {
     case 'notes_list':
-      return text((await listNotes(db, { folder: a.folder, limit: a.limit })) || '(sin notas)')
+      return text((await listNotes(db, { folder: a.folder, limit: a.limit })) || t('mcp.empty.notes'))
     case 'notes_read': {
       const note = await readNote(db, a.id, { maxBytes: a.max_bytes })
       return text(a.bare ? note.body : `#etag ${note.etag}\n${note.body}`)
@@ -168,7 +170,7 @@ async function callTool(db, name, a) {
     case 'notes_search':
       return text(
         (await searchNotes(db, a.query, { limit: a.limit, context: a.context, tag: a.tag })) ||
-          '(sin resultados)'
+          t('mcp.empty.results')
       )
     case 'notes_create': {
       const result = await createNote(db, { title: a.title, folder: a.folder, body: a.body })
@@ -187,13 +189,13 @@ async function callTool(db, name, a) {
       return text(`ok ${result.id.slice(0, 8)} ${result.folder}`)
     }
     case 'tags_list':
-      return text((await listTags(db)) || '(sin etiquetas)')
+      return text((await listTags(db)) || t('mcp.empty.tags'))
     case 'folders_list':
-      return text((await listFolders(db)) || '(sin carpetas)')
+      return text((await listFolders(db)) || t('mcp.empty.folders'))
     case 'folders_create':
       return text((await createFolder(db, { name: a.name, parent: a.parent })).short)
     default:
-      throw new AgentError(`tool desconocida: ${name}`, 'E_USAGE')
+      throw new AgentError(t('mcp.error.unknownTool', { name }), 'E_USAGE')
   }
 }
 
@@ -261,7 +263,7 @@ rl.on('line', async (line) => {
           const used = await db.agentOpsUsed()
           if (used >= AGENT_OPS_PER_DAY) {
             throw new AgentError(
-              `Cuota gratuita de agentes agotada (${AGENT_OPS_PER_DAY.toLocaleString('es')}/día). Cargá saldo en FireMD para seguir.`,
+              t('mcp.quota.exhausted', { limit: AGENT_OPS_PER_DAY.toLocaleString(localeTag()) }),
               'E_QUOTA'
             )
           }
@@ -285,7 +287,7 @@ rl.on('line', async (line) => {
       return
     }
 
-    send({ jsonrpc: '2.0', id, error: { code: -32601, message: `método no soportado: ${method}` } })
+    send({ jsonrpc: '2.0', id, error: { code: -32601, message: t('mcp.error.unsupportedMethod', { method }) } })
   } catch (error) {
     send({ jsonrpc: '2.0', id, error: { code: -32603, message: error?.message ?? 'internal error' } })
   }

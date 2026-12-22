@@ -47,34 +47,34 @@ describe('firemd CLI entry points', () => {
     expect(help.code).toBe(0)
     expect(help.stdout).toContain('vault pull')
     expect(help.stdout).toContain('patch <id>')
-    expect(help.stdout).toContain('rename <id> <título>')
-    expect(help.stdout).toContain('mv <id> <carpeta|root>')
-    expect(help.stdout).toContain('mkdir <nombre>')
+    expect(help.stdout).toContain('rename <id> <title>')
+    expect(help.stdout).toContain('mv <id> <folder|root>')
+    expect(help.stdout).toContain('mkdir <name>')
   })
 
   it('runs `vault pull` instead of printing usage', () => {
     const pull = run(['vault', 'pull', '--dir', mkdtempSync(join(tmpdir(), 'firemd-vault-cli-'))])
     // Whatever the offline failure is, it must not be the usage error: that is
     // what a misread action argument produced.
-    expect(pull.stderr).not.toMatch(/uso: firemd vault/)
+    expect(pull.stderr).not.toMatch(/usage: firemd vault/)
     expect(pull.code).not.toBe(64)
   })
 
   it('prints usage when `vault` has no action', () => {
     const bare = run(['vault'])
     expect(bare.code).toBe(64)
-    expect(bare.stderr).toMatch(/uso: firemd vault pull\|push/)
+    expect(bare.stderr).toMatch(/usage: firemd vault pull\|push/)
   })
 
   it('exits 64 when a note id is missing, and 3 without a session', () => {
     const noId = run(['cat'])
     expect(noId.code).toBe(64)
-    expect(noId.stderr).toMatch(/falta el id de la nota/)
+    expect(noId.stderr).toMatch(/missing note id/)
 
     // No credentials file and no external token: the documented "sign in first".
     const anonymous = run(['whoami'], { FIREMD_ID_TOKEN: '' })
     expect(anonymous.code).toBe(3)
-    expect(anonymous.stderr).toMatch(/no estás logueado/)
+    expect(anonymous.stderr).toMatch(/not signed in/)
   })
 
   // The new commands validate before opening the connection, so the usage error
@@ -82,15 +82,15 @@ describe('firemd CLI entry points', () => {
   it('rejects rename/mv/mkdir with a missing argument as usage errors', () => {
     const noId = run(['rename'])
     expect(noId.code).toBe(64)
-    expect(noId.stderr).toMatch(/falta el id de la nota/)
+    expect(noId.stderr).toMatch(/missing note id/)
 
     const noFolder = run(['mv', '3f9a1c2b'])
     expect(noFolder.code).toBe(64)
-    expect(noFolder.stderr).toMatch(/falta la carpeta/)
+    expect(noFolder.stderr).toMatch(/missing folder/)
 
     const noName = run(['mkdir'])
     expect(noName.code).toBe(64)
-    expect(noName.stderr).toMatch(/falta el nombre de la carpeta/)
+    expect(noName.stderr).toMatch(/missing folder name/)
   })
 })
 

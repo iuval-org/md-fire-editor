@@ -14,6 +14,8 @@ import { createHash } from 'node:crypto'
 import { currentUid, idToken, readCredentials } from './auth.mjs'
 import { RestStore } from './firestore-rest.mjs'
 
+import { t } from './i18n.mjs'
+
 export class AgentError extends Error {
   constructor(message, code) {
     super(message)
@@ -151,7 +153,7 @@ function uniquePrefixMatch(docs, ref, label) {
 }
 
 export async function resolveNote(db, ref) {
-  if (!ref) throw new AgentError('falta el id de la nota', 'E_USAGE')
+  if (!ref) throw new AgentError(t('core.missingNoteId'), 'E_USAGE')
   // A 403 here means "not found, or not yours": either way fall through to the
   // prefix search, which never leaks whether somebody else's note exists.
   const direct = await db.get('notes', ref).catch(() => null)
@@ -167,7 +169,7 @@ export async function resolveNote(db, ref) {
 }
 
 export async function resolveFolder(db, ref) {
-  if (!ref) throw new AgentError('falta la carpeta', 'E_USAGE')
+  if (!ref) throw new AgentError(t('core.missingFolder'), 'E_USAGE')
   const direct = await db.get('folders', ref).catch(() => null)
   if (direct) return direct
   const docs = await db.query('folders', {
@@ -403,7 +405,7 @@ export async function patchNote(db, ref, edits, { etag, replaceAll = false } = {
       const second = next.indexOf(find, first + find.length)
       if (second !== -1) {
         throw new AgentError(
-          `"find" aparece más de una vez: ${JSON.stringify(find.slice(0, 60))} (agregá contexto)`,
+          t('core.ambiguousFind', { sample: JSON.stringify(find.slice(0, 60)) }),
           'E_AMBIGUOUS'
         )
       }
@@ -467,7 +469,7 @@ export async function replaceNote(db, ref, markdown, { etag, canvas = false } = 
 }
 
 export async function appendNote(db, ref, text) {
-  if (!text) throw new AgentError('falta el texto', 'E_USAGE')
+  if (!text) throw new AgentError(t('core.missingText'), 'E_USAGE')
   const doc = await resolveNote(db, ref)
   if (isCanvasDoc(doc)) {
     throw new AgentError('no se puede agregar texto a un canvas', 'E_CANVAS')
@@ -489,7 +491,7 @@ export async function appendNote(db, ref, text) {
  * folder's ACL, which is exactly what a note created in a folder does.
  */
 export async function createNote(db, { title = 'Sin título', folder, body = '', kind = 'note' } = {}) {
-  if (!folder) throw new AgentError('falta --folder: el agente solo crea dentro de carpetas', 'E_USAGE')
+  if (!folder) throw new AgentError(t('core.missingFolderFlag'), 'E_USAGE')
   if (kind === 'canvas') assertCanvasJson(String(body))
   const target = await resolveFolder(db, folder)
   const acl = {
@@ -546,9 +548,9 @@ export async function deleteNote(db, ref) {
  * The etag does not move because the body does not change.
  */
 export async function renameNote(db, ref, title) {
-  if (!ref) throw new AgentError('falta el id de la nota', 'E_USAGE')
+  if (!ref) throw new AgentError(t('core.missingNoteId'), 'E_USAGE')
   const next = String(title ?? '').trim()
-  if (!next) throw new AgentError('falta el título nuevo', 'E_USAGE')
+  if (!next) throw new AgentError(t('core.missingTitle'), 'E_USAGE')
   if (next.length > MAX_TITLE) {
     throw new AgentError(`el título no puede pasar de ${MAX_TITLE} caracteres`, 'E_USAGE')
   }
@@ -567,9 +569,9 @@ export async function renameNote(db, ref, title) {
  * Only the note's owner may do it: the rules read a folder move as an ACL change.
  */
 export async function moveNote(db, ref, folder) {
-  if (!ref) throw new AgentError('falta el id de la nota', 'E_USAGE')
+  if (!ref) throw new AgentError(t('core.missingNoteId'), 'E_USAGE')
   const wanted = String(folder ?? '').trim()
-  if (!wanted) throw new AgentError('falta la carpeta (o "root")', 'E_USAGE')
+  if (!wanted) throw new AgentError(t('core.missingFolderOrRoot'), 'E_USAGE')
 
   const doc = await resolveNote(db, ref)
   const target = wanted.toLowerCase() === 'root' ? null : await resolveFolder(db, wanted)
@@ -602,7 +604,7 @@ export async function createFolder(db, { name, parent } = {}) {
   const clean = String(name ?? '')
     .replace(/\s+/g, ' ')
     .trim()
-  if (!clean) throw new AgentError('falta el nombre de la carpeta', 'E_USAGE')
+  if (!clean) throw new AgentError(t('core.missingFolderName'), 'E_USAGE')
   if (clean.length > MAX_FOLDER_NAME) {
     throw new AgentError(`el nombre no puede pasar de ${MAX_FOLDER_NAME} caracteres`, 'E_USAGE')
   }
@@ -651,7 +653,7 @@ export async function listTags(db) {
 
 /** Searches bodies; returns `id:line: text` with no surrounding context by default. */
 export async function searchNotes(db, query, { limit = 20, context = 0, notes = 200, tag } = {}) {
-  if (!query && !tag) throw new AgentError('falta la búsqueda', 'E_USAGE')
+  if (!query && !tag) throw new AgentError(t('core.missingQuery'), 'E_USAGE')
   const needle = String(query ?? '').toLowerCase()
   const wantedTag = tag ? String(tag).replace(/^#/, '').toLowerCase() : null
 

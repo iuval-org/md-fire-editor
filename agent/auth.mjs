@@ -12,6 +12,7 @@
 
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
+import { t } from './i18n.mjs'
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
@@ -90,11 +91,11 @@ export function apiKey() {
   if ('FIREMD_API_KEY' in process.env) {
     const key = process.env.FIREMD_API_KEY
     if (key) return key
-    throw new Error('falta FIREMD_API_KEY (o usá el .env del repo)')
+    throw new Error(t('auth.missingApiKey'))
   }
   const fallback = dotEnvKey()
   if (fallback) return fallback
-  throw new Error('falta FIREMD_API_KEY (o usá el .env del repo)')
+  throw new Error(t('auth.missingApiKey'))
 }
 
 function authBase() {
@@ -191,7 +192,7 @@ function waitForHandshake(server, nonce, timeout) {
         response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...cors })
         response.end(
           '<!doctype html><meta charset="utf-8"><title>FireMD</title>' +
-            '<p style="font:16px system-ui;padding:2rem">Listo. Volvé a la terminal.</p>'
+            `<p style="font:16px system-ui;padding:2rem">${t('auth.browserDone')}</p>`
         )
         return
       }
