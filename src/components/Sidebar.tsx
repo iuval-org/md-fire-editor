@@ -943,7 +943,7 @@ export function Sidebar({
           onClick={onOpenTrash}
           aria-label={t('trash.openAria', { count: trashedCount })}
         >
-          <Trash2 size={13} aria-hidden="true" />
+          <Trash2 size={14} aria-hidden="true" />
           <span>{t('trash.title')}</span>
           <span className="tag-panel-count">{trashedCount}</span>
         </button>

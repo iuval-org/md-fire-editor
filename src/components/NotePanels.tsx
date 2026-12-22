@@ -239,7 +239,7 @@ export function NotePanels({
               }}
               aria-expanded={backlinksOpen}
             >
-              <ChevronRight size={11} className={`chev${backlinksOpen ? ' open' : ''}`} />
+              <ChevronRight size={12} className={`chev${backlinksOpen ? ' open' : ''}`} />
               {/* A count only when every note was read: otherwise it is a guess. */}
               {backlinks === null || backlinksFailed
                 ? t('note.backlinksLabel')

@@ -101,7 +101,7 @@ export function TrashDialog({
                     aria-label={t('trash.restoreAria', { title })}
                     onClick={() => void run(note.id, () => onRestore(note.id))}
                   >
-                    <RotateCcw size={13} aria-hidden="true" />
+                    <RotateCcw size={14} aria-hidden="true" />
                     {t('trash.restore')}
                   </button>
                   <button
@@ -111,7 +111,7 @@ export function TrashDialog({
                     aria-label={t('trash.deleteForeverAria', { title })}
                     onClick={() => void run(note.id, () => onDeletePermanent(note.id))}
                   >
-                    <Trash2 size={13} aria-hidden="true" />
+                    <Trash2 size={14} aria-hidden="true" />
                     {t('trash.deleteForever')}
                   </button>
                 </div>
