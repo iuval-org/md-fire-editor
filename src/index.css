@@ -3929,6 +3929,25 @@ body.tree-dragging .root-drop {
   margin: 0 0 8px 16px;
 }
 
+.backlink-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.backlink-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+/* The one action in the row: ink, not the muted tone of the message. */
+.backlink-error .backlink-retry {
+  padding-inline: 8px;
+  color: light-dark(var(--color-accent-ink), var(--color-accent-ink-dark));
+}
+
 .backlink-item {
   display: flex;
   align-items: center;

@@ -5,7 +5,6 @@ import { TabStrip } from './TabStrip'
 import { PaneDropTarget } from './PaneDropTarget'
 import type { DropZone, TabDragSource } from '../lib/tabDrag'
 import {
-  fetchNoteBodies,
   mergeDeferred,
   noteCanEdit,
   noteStamp,
@@ -16,6 +15,7 @@ import {
   type Note,
 } from '../lib/notes'
 import { findBacklinks, type Backlink } from '../lib/wikilinks'
+import { loadLinkIndex } from '../lib/backlinkIndex'
 import { MAX_CANVAS_CHARS, canvasTagsOf } from '../lib/canvas/model'
 import { isLocalMode } from '../lib/localStore'
 import type { CanvasFileRef } from '../lib/canvas/files'
@@ -123,8 +123,9 @@ function NoteDocument({
   const titleRef = useRef<HTMLInputElement>(null)
   /** Bumped on Enter in the title: the body takes the caret from there. */
   const [bodyFocus, setBodyFocus] = useState(0)
-  const [backlinks, setBacklinks] = useState<Backlink[]>([])
+  const [backlinks, setBacklinks] = useState<Backlink[] | null>(null)
   const [backlinksLoading, setBacklinksLoading] = useState(false)
+  const [backlinksFailed, setBacklinksFailed] = useState(false)
 
   const handleToggleBacklinks = useCallback(
     (open: boolean) => {
@@ -132,13 +133,16 @@ function NoteDocument({
       const others = allNotes.filter((candidate) => candidate.id !== note.id && !candidate.deletedAt)
       if (others.length === 0) {
         setBacklinks([])
+        setBacklinksFailed(false)
         return
       }
       setBacklinksLoading(true)
-      void fetchNoteBodies(others.map((candidate) => candidate.id))
-        .then((bodiesMap) => {
-          setBacklinks(findBacklinks(title || note.title, others, bodiesMap, note.id))
+      void loadLinkIndex(others)
+        .then(({ links, failed }) => {
+          setBacklinks(findBacklinks(title || note.title, others, links, note.id))
+          setBacklinksFailed(failed.length > 0)
         })
+        .catch(() => setBacklinksFailed(true))
         .finally(() => setBacklinksLoading(false))
     },
     [allNotes, isCanvas, note.id, note.title, title]
@@ -319,6 +323,7 @@ function NoteDocument({
         properties={isCanvas ? [] : parseProperties(note.markdown ?? '')}
         backlinks={backlinks}
         backlinksLoading={backlinksLoading}
+        backlinksFailed={backlinksFailed}
         editable={editable && !isCanvas}
         onTagClick={onTagClick}
         onRenameTag={onRenameTag}

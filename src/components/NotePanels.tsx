@@ -19,8 +19,11 @@ export interface PropertyChange {
 interface NotePanelsProps {
   tags: string[]
   properties: Property[]
-  backlinks?: Backlink[]
+  /** `null` until they have been looked up. */
+  backlinks?: Backlink[] | null
   backlinksLoading?: boolean
+  /** Some notes could not be read, so `backlinks` may be missing entries. */
+  backlinksFailed?: boolean
   editable: boolean
   onTagClick?: (tag: string) => void
   onRenameTag?: () => void
@@ -38,8 +41,9 @@ interface NotePanelsProps {
 export function NotePanels({
   tags,
   properties,
-  backlinks = [],
+  backlinks = null,
   backlinksLoading = false,
+  backlinksFailed = false,
   editable,
   onTagClick,
   onRenameTag,
@@ -236,31 +240,56 @@ export function NotePanels({
               aria-expanded={backlinksOpen}
             >
               <ChevronRight size={11} className={`chev${backlinksOpen ? ' open' : ''}`} />
-              {plural(backlinks.length, {
-                one: t('note.backlinkOne', { count: backlinks.length }),
-                other: t('note.backlinkOther', { count: backlinks.length }),
-              })}
+              {/* A count only when every note was read: otherwise it is a guess. */}
+              {backlinks === null || backlinksFailed
+                ? t('note.backlinksLabel')
+                : plural(backlinks.length, {
+                    one: t('note.backlinkOne', { count: backlinks.length }),
+                    other: t('note.backlinkOther', { count: backlinks.length }),
+                  })}
             </button>
           </div>
 
-          {backlinksOpen && (
-            <div className="backlink-list" role="list" aria-label={t('note.backlinksLabel')}>
-              {backlinksLoading ? (
-                <p className="hint">{t('note.backlinksLoading')}</p>
-              ) : backlinks.length === 0 ? (
-                <p className="hint">{t('note.backlinksEmpty')}</p>
-              ) : (
-                backlinks.map((link) => (
+          {backlinksOpen && backlinksLoading && (
+            <div className="backlink-list">
+              <p className="hint">{t('note.backlinksLoading')}</p>
+            </div>
+          )}
+
+          {backlinksOpen && !backlinksLoading && (
+            <div className="backlink-list">
+              {backlinks && backlinks.length > 0 && (
+                <div className="backlink-items" role="list" aria-label={t('note.backlinksLabel')}>
+                  {backlinks.map((link) => (
+                    <div key={link.id} role="listitem">
+                      <button
+                        type="button"
+                        className="backlink-item"
+                        onClick={() => onOpenNote(link.id)}
+                      >
+                        {link.title || t('app.untitled')}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {backlinksFailed ? (
+                <div className="backlink-error" role="status">
+                  <p className="hint">
+                    {backlinks && backlinks.length > 0
+                      ? t('note.backlinksPartial')
+                      : t('note.backlinksFailed')}
+                  </p>
                   <button
-                    key={link.id}
                     type="button"
-                    role="listitem"
-                    className="backlink-item"
-                    onClick={() => onOpenNote(link.id)}
+                    className="panel-toggle backlink-retry"
+                    onClick={() => onToggleBacklinks?.(true)}
                   >
-                    {link.title || t('app.untitled')}
+                    {t('note.backlinksRetry')}
                   </button>
-                ))
+                </div>
+              ) : (
+                backlinks?.length === 0 && <p className="hint">{t('note.backlinksEmpty')}</p>
               )}
             </div>
           )}

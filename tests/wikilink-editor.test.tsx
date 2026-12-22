@@ -195,4 +195,121 @@ describe('EditorAutocomplete popup', () => {
     editor.destroy()
     ydoc.destroy()
   })
+
+  function mountPopup(content: string, notes: { id: string; title: string }[] = []) {
+    const ydoc = new Y.Doc()
+    const host = document.createElement('div')
+    const editorEl = document.createElement('div')
+    const popupEl = document.createElement('div')
+    host.append(editorEl, popupEl)
+    document.body.appendChild(host)
+    const editor = new Editor({
+      element: editorEl,
+      extensions: [
+        StarterKit.configure({ undoRedo: false }),
+        Collaboration.configure({ document: ydoc, field: 'content' }),
+        Markdown.configure({ html: false }),
+      ],
+    })
+    const root = createRoot(popupEl)
+    roots.push(root)
+    act(() => {
+      root.render(
+        <EditorAutocomplete
+          editor={editor}
+          editable
+          notes={notes}
+          tags={[
+            { key: 'work', display: 'work', count: 3, depth: 0 },
+            { key: 'home', display: 'home', count: 2, depth: 0 },
+          ]}
+          activeNoteId="n1"
+        />
+      )
+    })
+    act(() => {
+      // As typed: a string would be parsed as markdown, and `#` is a heading.
+      editor.commands.insertContent({ type: 'text', text: content })
+    })
+    const press = (key: string) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      act(() => {
+        editor.view.dom.dispatchEvent(event)
+      })
+      return event
+    }
+    const options = () => Array.from(popupEl.querySelectorAll<HTMLElement>('[role="option"]'))
+    const selected = () =>
+      options().findIndex((option) => option.getAttribute('aria-selected') === 'true')
+    const destroy = () => {
+      editor.destroy()
+      ydoc.destroy()
+    }
+    return { editor, press, options, selected, destroy }
+  }
+
+  it('leaves Enter and Tab to the editor after a bare #', () => {
+    const { editor, press, options, selected, destroy } = mountPopup('#')
+    expect(options()).toHaveLength(2)
+    expect(selected()).toBe(-1)
+
+    // A popup that opens under a resting pointer has not been chosen from.
+    act(() => {
+      options()[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    })
+    expect(selected()).toBe(-1)
+
+    expect(press('Tab').defaultPrevented).toBe(false)
+    expect(editor.getText()).toBe('#')
+
+    // The editor's own Enter: its heading rule turns `#` into the heading it was
+    // the start of. The paragraph after it is the editor's trailing line.
+    press('Enter')
+    expect(editor.getJSON().content?.map((block) => block.type)).toEqual(['heading', 'paragraph'])
+    expect(editor.getText().trim()).toBe('')
+    expect(options()).toHaveLength(0)
+    destroy()
+  })
+
+  it('breaks the line on Enter after a # that ends some text', () => {
+    const { editor, press, options, destroy } = mountPopup('Item #')
+    expect(options()).toHaveLength(2)
+    press('Enter')
+    expect(editor.getJSON().content?.map((block) => block.type)).toEqual(['paragraph', 'paragraph'])
+    expect(editor.state.selection.$from.index(0)).toBe(1)
+    expect(editor.getText().trim()).toBe('Item #')
+    destroy()
+  })
+
+  it('still lets the arrows and Escape drive the list after a bare #', () => {
+    const picked = mountPopup('#')
+    picked.press('ArrowUp')
+    expect(picked.selected()).toBe(1)
+    picked.press('ArrowDown')
+    expect(picked.selected()).toBe(0)
+    picked.press('Enter')
+    expect(picked.editor.getText()).toBe('#work ')
+    picked.destroy()
+
+    const dismissed = mountPopup('#')
+    dismissed.press('Escape')
+    expect(dismissed.options()).toHaveLength(0)
+    expect(dismissed.editor.getText()).toBe('#')
+    dismissed.destroy()
+  })
+
+  it('accepts the first tag on Enter once a letter is typed', () => {
+    const { editor, press, destroy } = mountPopup('#w')
+    press('Enter')
+    expect(editor.getText()).toBe('#work ')
+    destroy()
+  })
+
+  it('inserts a title as text, whatever markup it looks like', () => {
+    const title = 'A &amp; *B* <b>C</b>'
+    const { editor, press, destroy } = mountPopup('[[A', [{ id: 'n2', title }])
+    press('Enter')
+    expect(editor.getText()).toBe(`[[${title}]]`)
+    destroy()
+  })
 })

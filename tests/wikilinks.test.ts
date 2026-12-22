@@ -70,7 +70,9 @@ describe('backlinks', () => {
       ['d', 'Links to [[Target]]'],
     ])
 
-    expect(findBacklinks('Target', notes, bodies, 'a')).toEqual([
+    const links = new Map(Array.from(bodies, ([id, body]) => [id, extractWikilinks(body)]))
+
+    expect(findBacklinks('Target', notes, links, 'a')).toEqual([
       { id: 'c', title: 'Source A' },
       { id: 'b', title: 'Source B' },
     ])

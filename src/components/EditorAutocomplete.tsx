@@ -36,6 +36,15 @@ interface TriggerState {
 
 const MAX_ITEMS = 8
 
+/**
+ * The option selected when the popup opens. A `#` on its own may be the start of
+ * a heading, so nothing is selected yet: Enter and Tab stay with the editor until
+ * the user types a letter or picks an option with the arrows.
+ */
+function initialIndex(trigger: AutocompleteTrigger): number {
+  return trigger.kind === 'tag' && trigger.query === '' ? -1 : 0
+}
+
 function computeTriggerState(editor: Editor): TriggerState | null {
   if (editor.isDestroyed || !editor.isEditable) return null
   const { selection } = editor.state
@@ -144,7 +153,9 @@ export function EditorAutocomplete({
       editor
         .chain()
         .focus()
-        .insertContentAt({ from: state.from, to: state.to }, item.insertText)
+        // A text node, not a string: a string is parsed as markup, and a title
+        // like `a *b* &amp; c` would come out changed.
+        .insertContentAt({ from: state.from, to: state.to }, { type: 'text', text: item.insertText })
         .run()
       setState(null)
       setSelectedIndex(0)
@@ -174,7 +185,7 @@ export function EditorAutocomplete({
         setDismissedAt(null)
       }
       setState(next)
-      setSelectedIndex(0)
+      setSelectedIndex(initialIndex(next.trigger))
     }
 
     const handleBlur = () => {
@@ -203,8 +214,9 @@ export function EditorAutocomplete({
       } else if (event.key === 'ArrowUp') {
         event.preventDefault()
         event.stopPropagation()
-        setSelectedIndex((prev) => (prev - 1 + items.length) % items.length)
+        setSelectedIndex((prev) => (prev <= 0 ? items.length : prev) - 1)
       } else if (event.key === 'Enter' || event.key === 'Tab') {
+        if (selectedIndex < 0) return
         event.preventDefault()
         event.stopPropagation()
         const chosen = items[Math.min(selectedIndex, items.length - 1)]
@@ -245,7 +257,10 @@ export function EditorAutocomplete({
             event.preventDefault()
             applyItem(item)
           }}
-          onMouseEnter={() => setSelectedIndex(index)}
+          onMouseEnter={() => {
+            // The popup can open under a resting pointer: that is not a choice.
+            if (initialIndex(state.trigger) >= 0) setSelectedIndex(index)
+          }}
         >
           <span className="editor-autocomplete-icon" aria-hidden="true">
             {item.kind === 'tag' ? (

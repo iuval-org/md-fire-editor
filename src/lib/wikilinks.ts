@@ -89,13 +89,14 @@ export interface Backlink {
 }
 
 /**
- * Finds all active notes (excluding `activeNoteId`) whose body contains a
- * `[[wikilink]]` pointing at `activeTitle`.
+ * Finds all active notes (excluding `activeNoteId`) holding a `[[wikilink]]`
+ * that points at `activeTitle`. `links` maps a note id to its link targets, as
+ * `extractWikilinks` returns them.
  */
 export function findBacklinks(
   activeTitle: string,
   notes: LinkableNote[],
-  bodies: Map<string, string>,
+  links: Map<string, string[]>,
   activeNoteId: string
 ): Backlink[] {
   const key = normalizeLinkTitle(activeTitle)
@@ -104,10 +105,8 @@ export function findBacklinks(
   const results: Backlink[] = []
   for (const note of notes) {
     if (note.id === activeNoteId || note.deletedAt) continue
-    const body = bodies.get(note.id) ?? ''
-    if (!body || !body.includes('[[')) continue
-    const links = extractWikilinks(body)
-    if (links.some((target) => normalizeLinkTitle(target) === key)) {
+    const targets = links.get(note.id) ?? []
+    if (targets.some((target) => normalizeLinkTitle(target) === key)) {
       results.push({ id: note.id, title: note.title })
     }
   }

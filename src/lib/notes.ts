@@ -321,11 +321,30 @@ export function subscribeNoteBody(
  */
 export async function fetchNoteBodies(
   noteIds: string[],
-  { onProgress, concurrency = 8 }: { onProgress?: (done: number) => void; concurrency?: number } = {}
+  options: FetchBodiesOptions = {}
 ): Promise<Map<string, string>> {
-  if (isLocalMode()) return fetchLocalBodies(noteIds)
+  const { bodies, failed } = await fetchNoteBodiesReport(noteIds, options)
+  failed.forEach((noteId) => bodies.set(noteId, ''))
+  return bodies
+}
+
+interface FetchBodiesOptions {
+  onProgress?: (done: number) => void
+  concurrency?: number
+}
+
+/**
+ * Same read, but a body that could not be fetched (offline, no access) is listed
+ * in `failed` and left out of `bodies`, so it cannot pass for an empty note.
+ */
+export async function fetchNoteBodiesReport(
+  noteIds: string[],
+  { onProgress, concurrency = 8 }: FetchBodiesOptions = {}
+): Promise<{ bodies: Map<string, string>; failed: string[] }> {
+  if (isLocalMode()) return { bodies: await fetchLocalBodies(noteIds), failed: [] }
   const bodies = new Map<string, string>()
-  if (!db) return bodies
+  const failed: string[] = []
+  if (!db) return { bodies, failed }
   const database = db
   let done = 0
 
@@ -342,14 +361,14 @@ export async function fetchNoteBodies(
           const noteSnap = await getDoc(doc(database, 'notes', noteId))
           bodies.set(noteId, (noteSnap.data()?.markdown as string) ?? '')
         } catch {
-          bodies.set(noteId, '')
+          failed.push(noteId)
         }
       })
     )
     done += slice.length
     onProgress?.(done)
   }
-  return bodies
+  return { bodies, failed }
 }
 
 // ---------- notes ----------
