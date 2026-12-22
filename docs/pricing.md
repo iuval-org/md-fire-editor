@@ -2,11 +2,14 @@
 
 **Estado**: propuesta. El cobro no está implementado; la medición y la UI sí (ver §6).
 **Modelo comercial superado**: §4 y §7 los reemplaza
-[`prepaid-usage-model.md`](prepaid-usage-model.md) (uso prepago + cuota gratuita mensual
-renovable). Este documento sigue siendo la fuente de los costos (§1-§3), de la medición
-(§6) y de las salvaguardas (§5).
+[`prepaid-usage-model.md`](prepaid-usage-model.md) §2 con el **modelo dual** (D16): cuota
+gratis diaria + suscripción $5/mes ($12 equipo hasta 5) para uso humano, y prepago por
+operación real para uso automatizado (CLI/MCP, sync realtime de escritorio), con piso de
+compra de $5. El prepago puro **no** es el modelo vigente. Este documento sigue siendo la
+fuente de los costos (§1-§3), de la medición (§6) y de las salvaguardas (§5).
 **Fecha**: 22-nov-2026. **Actualizado**: 21-dic-2026 (throttle del CRDT medido y decidido
-en 600 ms, §5.1). **Fuente de los números**: `scripts/pricing-model.mjs`
+en 600 ms, §5.1) y 21-dic-2026 (modelo dual, §2.1 costo de la cuenta gratis, §4 y §7
+superados; issue #10). **Fuente de los números**: `scripts/pricing-model.mjs`
 (reproducible con `node scripts/pricing-model.mjs`; no depende de Firebase).
 
 Este documento fija dos cosas: (1) cuánto cuesta operar la arquitectura actual en
@@ -96,6 +99,28 @@ El orden de magnitud se mantiene: un usuario intensivo cuesta **centavos**, y 10
 cuestan **decenas de dólares**, no cientos. El riesgo financiero no está en el usuario
 humano: está en el agente en bucle y en el free tier sin medidor.
 
+### 2.1 Costo de una cuenta gratis al tope
+
+La cuota diaria por cuenta (`src/lib/quota.ts`: 100 MB, 6.000 ops humanas, 700 de agente),
+cotizada a costo durante 30 días. Salida de `node scripts/pricing-model.mjs`:
+
+| Muro | Al tope | Costo/mes |
+|---|---|---|
+| Storage 100 MB con PITR + backup ($0,33/GiB-mes) | stock | $0,032 |
+| Agentes 700 ops/día (21.000 escrituras) | $0,09/100k | $0,019 |
+| Humano típico ~170 ops/día | $0,09/100k | $0,005 |
+| **Cuenta gratis con storage y agentes al tope** | | **~$0,05** |
+| Humano al tope 6.000 ops/día (en vez del típico) | $0,09/100k | $0,162 → total **~$0,21** |
+
+```text
+Cuenta gratis al tope (30 días):
+  storage 100 MB $0.032 + agentes 700/día $0.019 + humano típico 170/día $0.005 = $0.056
+  con escritura humana al tope (6.000/día, $0.162): $0.213
+```
+
+Es lo que cuesta cada MAU que no paga; el ARPU que lo cubre está en
+[`prepaid-usage-model.md`](prepaid-usage-model.md) §2.5.
+
 ---
 
 ## 3. Discrepancias entre el modelo y el código
@@ -121,17 +146,25 @@ tabla queda como registro del diagnóstico original, no como estado actual.
 
 ---
 
-## 4. Modelo comercial (decidido)
+## 4. Modelo comercial (superado: registro + §4B, §4D y §4E vigentes)
 
-> **Superado por decisiones posteriores** (ver
-> [`prepaid-usage-model.md`](prepaid-usage-model.md) D1, D3, D6 y D15): el **tiempo real pasa a
-> ser pago**, así que la «colaboración ilimitada» de §4A deja de ser gratuita; la gratuidad pasa
-> de **permanente** a **cuota diaria renovable** (100 MB + 6.000 operaciones humanas + 700 de
-> agente por día); el cobro es
-> **por día** (uso sobre la cuota + margen), no un fee mensual; y el uso humano admite además
-> una **suscripción de $5/mes** (§4E). El saldo prepago de §4B se mantiene, con mínimo de
-> recarga $5 y vencimiento a 24 meses. Lo demás de esta sección sigue siendo el registro de la
-> decisión anterior.
+> **Superado por el modelo dual** ([`prepaid-usage-model.md`](prepaid-usage-model.md) §2, D1,
+> D3, D6, D15-D18). Ni la «cuota permanente + saldo» de abajo ni el prepago puro que la
+> reemplazó en noviembre son el modelo vigente:
+>
+> - **Uso humano**: cuota gratis **diaria** (100 MB + 6.000 operaciones humanas) y, pasada,
+>   **suscripción $5/mes** individual (§4E, implementada) o **$12/mes equipo hasta 5**
+>   (§4C, implementada; D14/D18). El tiempo real es parte del uso humano: la «colaboración
+>   ilimitada» de §4A ya no es gratuita sin tope.
+> - **Uso automatizado** (CLI/MCP y sync realtime de escritorio): 700 ops de agente gratis por
+>   día y después **saldo prepago** por operación real, cobrado **por día** a tarifario.
+> - **Piso de compra $5** (D17): packs $5/$20, sin pack de $1 (§4B), vencimiento 24 meses.
+> - Por qué: el humano intensivo cuesta $0,18/mes y a tarifario pagaría ~$1/mes; con
+>   suscripción el ARPU es $5 y $500/mes piden ~2.500 MAU en vez de >10.000 (§2.5 del otro
+>   documento).
+>
+> Siguen vigentes de esta sección: §4B (margen neto por pack), §4D (proveedor) y §4E
+> (suscripción). §4A y §4C quedan como registro de la decisión anterior.
 
 **Decisión:** cuota gratuita permanente + saldo prepago con top-up. La edición humana no
 se cobra; se cobra el volumen (agentes, storage extra, historial). Ver §6 para lo que ya
@@ -202,22 +235,26 @@ taxímetro mientras se escribe no es un producto, es una planilla. Por eso el **
 tiene una segunda puerta: **$5/mes**, mensual, cancelable, sin tiers (D15 de
 [`prepaid-usage-model.md`](prepaid-usage-model.md)).
 
-- **Qué cubre:** escritura humana sin tope diario ni débito, presencia/tiempo real,
-  colaboración y sync de escritorio.
-- **Qué no cubre:** operaciones de agente (siguen en prepago por operación real) y storage
-  (los 100 MB siguen igual: son válvula antabuso, no gancho comercial).
+- **Qué cubre:** escritura humana sin tope diario ni débito, presencia/tiempo real y
+  colaboración.
+- **Qué no cubre:** operaciones de agente y sync realtime de escritorio (siguen en prepago
+  por operación real, D16) ni storage (los 100 MB siguen igual: son válvula antabuso, no
+  gancho comercial).
 - **Estados:** activa, en gracia (pago fallido, con acceso), cancelada (con acceso hasta
   `currentPeriodEnd`) y vencida. Al vencer **degrada a la cuota gratuita**, nunca a «sin
   acceso»: leer y exportar sobreviven y no se borra nada (D9/D10).
 - **Precio de referencia:** Obsidian Sync, $4–5/mes por usuario. El costo real de la cuenta
-  intensa es ≤ $0,20/mes (§2 del diseño), así que el margen del plan es > 90 % aun pagando el
-  fee del MoR.
+  intensa es $0,18/mes (§2), así que el margen bruto del plan es **96 %**; neto del fee del
+  MoR ($4,25) quedan $4,07 por usuario, 81 % del precio.
+- **Plan de equipo:** $12/mes hasta 5 personas (D14/D18, §4C: seats, tope en reglas,
+  checkout recurrente y atribución), mismo alcance por miembro.
 - **Mecánica de cobro:** producto recurrente en Polar junto a los packs de saldo. El webhook
   `subscription.*` escribe `profiles/{uid}.subscription` y el Custom Claim; el proxy no cobra
   ni consume cuota para escritura humana mientras el plan esté vigente, con un techo
   antiabuso de 600 operaciones/minuto.
-- **Compatibilidad:** es una opción, no un reemplazo. La cuota gratuita y el saldo prepago
-  siguen siendo el camino por defecto y el único camino de los agentes.
+- **Lugar en el modelo:** es la puerta paga del uso humano (D16), no un extra opcional. La
+  cuota gratuita sigue siendo la entrada; el saldo prepago es el único camino de la
+  automatización y una segunda opción para el excedente humano sin plan.
 
 ---
 
@@ -359,16 +396,33 @@ se agregó después y el gating flat se retiró. Queda:
 
 ## 7. Plan sugerido (orden)
 
-> **Superado** por [`prepaid-usage-model.md`](prepaid-usage-model.md) §7: el orden cambia —
-> la medición server-side (el proxy) va **antes** que la cuota, y el corte en reglas se
-> retira hasta que exista degradación a borrador local durable.
+> **Superado.** Primero por [`prepaid-usage-model.md`](prepaid-usage-model.md) §7 (el proxy
+> mide antes de cobrar y el corte en reglas se retira hasta que exista degradación a borrador
+> local durable) y después por el modelo dual (D16). La lista original queda en §7.2 como
+> registro; el orden vigente es el de §7.1.
+
+### 7.1 Orden de construcción vigente (modelo dual)
+
+| # | Paso | Qué | Estado |
+|---|---|---|---|
+| 1 | **Datos** | No perder texto: cola CRDT persistida, `storage.persist()`, borrador local durable (E0) | lo de datos, hecho; faltan los estados y mensajes de corte |
+| 2 | **Cuota humana** | Cuota diaria con `humanOps` separado de `agentOps`, medida y cortada por el proxy (E1-E3) | hecho en el proxy; el corte duro espera `config/proxy.enforced` |
+| 3 | **Suscripción** | Plan individual $5/mes (D15) y plan de equipo $12 hasta 5 personas (D14/D18) | ambos hechos |
+| 4 | **Checkout** | MoR (Polar) para el plan y para los packs $5/$20 de la automatización (E6) | código hecho; faltan las claves del MoR |
+| 5 | **Analítica** | MAU, conversión a plan, ARPU y churn, contra la tabla de `prepaid-usage-model.md` §2.5 | pendiente |
+
+La automatización (agentes por el proxy, E4; sync realtime de escritorio, D4) va en paralelo
+y no bloquea el ingreso humano: su cobro ya existe (saldo + tarifario).
+
+### 7.2 Lista original (registro)
 
 1. ~~**Completar el medidor**~~ (hecho): borrados, bucket mensual, costo con deletes +
    storage + PITR/backup + egress, y desglose en el diálogo.
 2. ~~**Rate limit del agente**~~ (hecho): ventana por minuto y presupuesto por corrida.
 3. ~~**Metering de agentes**~~ (hecho): el store REST cuenta operaciones y la CLI/MCP
    vuelcan al bucket mensual.
-4. ~~**Decidir el modelo comercial**~~ (hecho): free tier + créditos prepagos.
+4. ~~**Decidir el modelo comercial**~~ (hecho): free tier + créditos prepagos. Después
+   superado por el modelo dual (§7.1).
 5. ~~**Cuota free tier**~~ (hecho): 100 MB, 6.000 operaciones humanas y 700 de agente
 diarias, con aviso en el
    diálogo y corte en la CLI/MCP. Las cuentas admin no tienen tope.
