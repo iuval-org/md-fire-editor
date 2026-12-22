@@ -5,7 +5,7 @@
  * - Keys mirror the surface that shows the text, not the Spanish original.
  * - Values are plain strings; `{name}` marks a placeholder passed as a param.
  * - Counts use `plural(count, { one, many, other })`, never a hand-written "s"
- *   suffix. `many` is the exact-million form of French and Spanish ("1 000 000
+ *   suffix. `many` is the exact-million form of French, Italian and Spanish ("1 000 000
  *   de notes"); English repeats `other` there.
  * - Keep values free of markup; components wrap them in `<strong>`/`<code>`.
  */
