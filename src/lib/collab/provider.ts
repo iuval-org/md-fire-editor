@@ -29,7 +29,33 @@ const REMOTE_ORIGIN = Symbol('firestore-remote')
 
 // Transport tuning. See docs/sync-algorithms.md §9 for the reasoning.
 const BLOCK_VERSION = 1
-const FLUSH_MS = 350 // trailing throttle: bounded latency while typing
+/**
+ * Trailing throttle: bounded latency while typing, and the one constant the
+ * cost of a typing session is proportional to. It was 350 ms until the bench
+ * measured 350 / 500 / 600 through the real transport (`npm run bench:sync`,
+ * table in `docs/pricing.md` §5.1): the first remote edit went 468 → 719 ms
+ * while a typing session wrote 39 % fewer blocks, and the local echo is
+ * immediate either way, so the collaborator's view is the only thing moving.
+ */
+export const DEFAULT_FLUSH_MS = 600
+/**
+ * A positive number of milliseconds for the throttle, or the default when the
+ * override is absent or unusable (`""`, `"0"`, `"350ms"`, `-1`). A bench value
+ * that silently produced `NaN` would fire flushes as fast as the timer allows
+ * and report a latency that belongs to nothing.
+ */
+export function flushMsFrom(raw: unknown): number {
+  if (raw === undefined || raw === null || raw === '') return DEFAULT_FLUSH_MS
+  const value = Number(raw)
+  return Number.isFinite(value) && value > 0 ? value : DEFAULT_FLUSH_MS
+}
+/**
+ * The throttle in effect. `VITE_SYNC_FLUSH_MS` lets the sync bench measure
+ * another value through the real transport instead of editing the source
+ * (`VITE_SYNC_FLUSH_MS=600 npm run bench:sync`); no shipped build sets it, so
+ * production always runs `DEFAULT_FLUSH_MS`.
+ */
+export const FLUSH_MS = flushMsFrom(import.meta.env.VITE_SYNC_FLUSH_MS)
 const MAX_INFLIGHT = 2 // backpressure, like Google Docs' wait-for-ack
 const MAX_BLOCK_CHARS = 600_000 // base64 chars; keeps the doc far below 1 MiB
 const COMPACT_MIN_BLOCKS = 40
@@ -483,7 +509,7 @@ export class FirestoreYjsProvider {
     this.queuedBytes += update.byteLength
     this.syncPendingWrites()
     // The durable copy trails the flush: while the connection is healthy the
-    // queue empties in 350 ms and this timer never fires.
+    // queue empties within one `FLUSH_MS` and this timer never fires.
     this.schedulePersist()
     // Trailing throttle: the first edit arms the timer, later edits join it.
     // While a rejection holds the queue, arming it would only burn timers.
@@ -632,7 +658,8 @@ export class FirestoreYjsProvider {
   /**
    * A rejection that asking again cannot fix. The batch stays queued, but
    * nothing is sent until `retry()` — after a top-up, a quota renewal or a
-   * permission fix. This is what stops the 350 ms hammer on `402`/`403`.
+   * permission fix. This is what stops the retry-every-throttle hammer on
+   * `402`/`403`.
    */
   private halt(err: unknown): void {
     const failure = classifyTransportError(err)

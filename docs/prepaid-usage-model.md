@@ -4,7 +4,8 @@
 confirmadas; **el cobro es diario** (23-nov-2026); E7 y el bootstrap admin están hechos; E0
 está parcial. Reemplaza el modelo comercial de [`pricing.md`](pricing.md) §4 y el orden de
 [`pricing.md`](pricing.md) §7.
-**Fecha**: 22-nov-2026. **Actualizado**: 23-nov-2026 (cobro diario, no fee mensual).
+**Fecha**: 22-nov-2026. **Actualizado**: 23-nov-2026 (cobro diario, no fee mensual) y
+21-dic-2026 (throttle del CRDT en 600 ms, medido en `pricing.md` §5.1).
 **Fuente de los números de costo**: [`pricing.md`](pricing.md) §1-§2 y
 `node scripts/pricing-model.mjs`. Los números de este documento son derivados de esos.
 
@@ -20,7 +21,7 @@ producto; las demás son consecuencias que se derivan de ellas y que el diseño 
 
 | # | Decisión | Consecuencia |
 |---|---|---|
-| **D1** | El tiempo real es **pago**. | El modo gratuito no tiene presencia ni bloques a 350 ms. |
+| **D1** | El tiempo real es **pago**. | El modo gratuito no tiene presencia. Los bloques realtime quedan en **600 ms** para todos: se midió 350 / 500 / 600 y 600 no cruza el umbral de flujo (`pricing.md` §5.1), así que no hay razón para darle un valor mejor a quien paga. |
 | **D2** | Se construye **lo que sea necesario** para que el prepago sea real (proxy propio). | El cliente deja de escribir datos de usuario directo en Firestore. |
 | **D3** | Cada cuenta paga **su uso real por encima de la cuota diaria**, más el margen de la app. Se cobra **por día**, no con un fee mensual. | El storage deja de ser un regalo sin techo y pasa a ser exacto y atribuible. |
 | **D4** | El **sync de escritorio es realtime, bidireccional y prepago**. | El motor de escritorio pasa de poll cada 15 s a suscriptor metered del mismo canal. |
@@ -54,13 +55,17 @@ Ninguna de estas es una opinión; están verificadas en el árbol.
 
 ### 1.1 Los números que obligan a decidir
 
-- La cuota gratuita de Firestore es **del proyecto, por día**: 20.000 escrituras. Con
-  2,86 escrituras/s (`provider.ts:25`) y ~7.000 escrituras por media hora de tipeo
-  intenso, son **~2,8 medias horas de tipeo por día para todos los usuarios juntos**.
+- La cuota gratuita de Firestore es **del proyecto, por día**: 20.000 escrituras. Con el
+  throttle en **600 ms** (`DEFAULT_FLUSH_MS`, medido en `pricing.md` §5.1) media hora de
+  tipeo intenso son 3.000 bloques + 75 manifiestos de compactación = **~3.100 escrituras**,
+  así que el free tier cubre **~6,5 medias horas de tipeo por día para todos los usuarios
+  juntos** (~4,8 tipeadores intensos completos). Con los 350 ms de antes eran ~3,8 medias
+  horas (~3,2 tipeadores): un 42 % menos de capacidad, por la misma cuenta.
 - En colaboración las **lecturas** se agotan antes: cada bloque escrito es 1 lectura por
   listener.
-- Costo medido: **100 DAU ≈ $23,22/mes**; **1.000 usuarios intensos ≈ $513/mes**
-  (`comercial-review.md`).
+- Costo medido: **100 DAU ≈ $14,72/mes** a 600 ms ($23,22 a 350 ms, `node
+  scripts/pricing-model.mjs`); **1.000 usuarios intensos ≈ $513/mes** en el escenario de 44 h
+  de `comercial-review.md`, cuyas escrituras caen ~42 % con el throttle nuevo.
 - Storage es un **stock que no decae**: 250 MB con PITR+backup son ~$0,081/mes por cuenta,
   para siempre, y a ~2 KB por nota son ~125.000 notas → **ese muro no se toca nunca**. No
   sirve como disparador de conversión; sirve como válvula antabuso.
@@ -321,7 +326,12 @@ nota, con su `id` y su `etag`, no un borrador suelto) ni la cola CRDT.
 
 - Modo liviano (gratis): sin presencia, debounce de bloque 1.200-2.000 ms, sin compactación
   del cliente.
-- Modo live (saldo): presencia, 350 ms, cursores, compactación server-side.
+- Modo live (saldo): presencia, 600 ms, cursores, compactación server-side.
+
+> **Hoy hay un solo valor**: 600 ms para todos, medido en `pricing.md` §5.1. La división de
+> arriba es el diseño de D1 y no está implementada; el ticket #5 midió 350 / 500 / 600 y
+> concluyó que 600 no cruza el umbral de flujo, así que no hay urgencia en separar los modos
+> (y el adaptativo pediría una señal de cuota antes del primer flush, que hoy no existe).
 
 ### 5.2 Sync de escritorio (D4)
 

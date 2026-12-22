@@ -82,11 +82,12 @@ profiles/{uid}                    nombre visible de cada persona
 Cada bloque lleva el **hash SHA-256** de su contenido y se verifica antes de aplicarlo; el
 manifiesto separa metadatos de contenido, así que entrar a una nota es **1 lectura del
 manifiesto + snapshot + una cola corta**, no replay de toda la bitácora. Los edits se emiten
-con **throttle de 350 ms** (no debounce: el otro cliente ve el cambio aunque sigas tipeando) y
-con **backpressure** de 2 escrituras en vuelo. La compactación dispara por cantidad de bloques,
+con **throttle de 600 ms** (no debounce: el otro cliente ve el cambio aunque sigas tipeando) y
+con **backpressure** de 2 escrituras en vuelo. El valor salió de medir 350 / 500 / 600 ms
+(`docs/pricing.md` §5.1). La compactación dispara por cantidad de bloques,
 por bytes o por inactividad, y poda **exactamente** los ids que entraron en el snapshot.
 
-- Cada cliente tiene un `Y.Doc`. Los edits locales se agrupan (throttle 350 ms) en un
+- Cada cliente tiene un `Y.Doc`. Los edits locales se agrupan (throttle 600 ms) en un
   **bloque** con hash y `jid` monotónico, y se agregan a `updates`.
 - `onSnapshot` entrega los updates de los demás y se aplican al mismo `Y.Doc`.
   Yjs es idempotente y conmutativo, así que el orden de llegada no importa y
@@ -206,9 +207,9 @@ de abrir un issue público.
    30 s), así que los primeros requests van sin token. En *monitor* eso sólo
    cuesta cobertura; en *enforced* se rechazan.
 2. Plan **Blaze** + backups/PITR de Firestore.
-3. Definir un presupuesto de alertas: cada sesión de tipeo escribe hasta ~3 updates/s
-   mientras se escribe (throttle de 350 ms). Con uso intensivo conviene subir `FLUSH_MS`
-   en `src/lib/collab/provider.ts` o mover el transporte a RTDB.
+3. Definir un presupuesto de alertas: cada sesión de tipeo escribe ~1,7 updates/s mientras
+   se escribe (throttle de 600 ms, ya decidido por medición: `docs/pricing.md` §5.1). Con uso
+   intensivo el siguiente escalón es mover el transporte a RTDB.
 
 ## Agentes de IA
 

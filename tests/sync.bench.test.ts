@@ -62,7 +62,14 @@ afterAll(async () => {
 
 describe('sync cost', () => {
   it('measures a typing session and a cold join', async () => {
-    const { FirestoreYjsProvider } = await import('../src/lib/collab/provider')
+    const { FirestoreYjsProvider, FLUSH_MS, DEFAULT_FLUSH_MS } = await import(
+      '../src/lib/collab/provider'
+    )
+    // The throttle is what the numbers are a function of, so a run that did not
+    // actually get the requested value must fail instead of reporting a latency
+    // that belongs to a different constant (`docs/pricing.md` §5.1).
+    const requested = Number(process.env.VITE_SYNC_FLUSH_MS)
+    expect(FLUSH_MS).toBe(requested > 0 ? requested : DEFAULT_FLUSH_MS)
 
     const aliceFs = env.authenticatedContext(OWNER).firestore()
     const bobFs = env.authenticatedContext('bench-bob').firestore()
@@ -119,6 +126,7 @@ describe('sync cost', () => {
     const coldMs = Date.now() - coldStart
 
     const report = {
+      flushMs: FLUSH_MS,
       typingSeconds: Number((typingMs / 1000).toFixed(1)),
       firstRemoteEditMs: firstRemoteAt,
       blocksWritten: alice.stats.blocksWritten + bob.stats.blocksWritten,

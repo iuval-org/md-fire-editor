@@ -49,7 +49,7 @@ export class ProxyRejection extends ProxyError {
 
   constructor(message: string, state: QuotaState, renewsAt: string | null = null) {
     // `402` es el status del muro: es lo que hace que `isRetryable` no reintente
-    // la misma escritura cada 350 ms.
+    // la misma escritura en cada throttle.
     super(message, 402)
     this.name = 'ProxyRejection'
     this.state = state
