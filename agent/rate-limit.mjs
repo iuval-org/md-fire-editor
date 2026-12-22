@@ -10,6 +10,8 @@
 // sin recompilar: FIREMD_AGENT_RATE_LIMIT (operaciones/minuto) y
 // FIREMD_REQUEST_BUDGET (requests por corrida).
 
+import { t } from './i18n.mjs'
+
 export class RateLimitError extends Error {
   constructor(message, retryAfterMs = 0) {
     super(message)
@@ -24,15 +26,15 @@ export function createRateLimiter({ limit = 60, windowMs = 60_000, now = Date.no
   return {
     limit,
     charge(n = 1) {
-      const t = now()
-      if (t - start >= windowMs) {
-        start = t
+      const at = now()
+      if (at - start >= windowMs) {
+        start = at
         count = 0
       }
       if (count + n > limit) {
-        const retryAfterMs = Math.max(0, start + windowMs - t)
+        const retryAfterMs = Math.max(0, start + windowMs - at)
         throw new RateLimitError(
-          `límite de ${limit} operaciones por minuto; reintentá en ${Math.ceil(retryAfterMs / 1000)} s`,
+          t('core.rateLimited', { limit, seconds: Math.ceil(retryAfterMs / 1000) }),
           retryAfterMs
         )
       }
@@ -52,7 +54,7 @@ export function createBudget({ limit = 2000 } = {}) {
     charge(n = 1) {
       if (used + n > limit) {
         throw new RateLimitError(
-          `presupuesto de ${limit} requests agotado; subí FIREMD_REQUEST_BUDGET si la operación es legítima`
+          t('core.requestBudgetExhausted', { limit })
         )
       }
       used += n

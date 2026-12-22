@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing'
+import { t as agentT } from '../agent/i18n.mjs'
 
 const PROJECT_ID = 'demo-firemd'
 const OWNER = 'owner-uid'
@@ -200,7 +201,7 @@ describe('vault push', () => {
     writeFileSync(join(dir, 'Suelta.md'), '# Suelta\n')
 
     const result = await vault.push(db, { dir })
-    expect(result.errors.join(' ')).toMatch(/creá la nota desde la app/)
+    expect(result.errors.join(' ')).toContain(agentT('cli.vault.createFromApp', { file: 'Suelta.md' }))
     expect(readdirSync(dir)).toContain('Suelta.md')
   })
 })

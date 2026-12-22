@@ -122,7 +122,15 @@ describe('CLI and MCP surface (agent/)', () => {
   })
 
   it('has no inline Spanish copy left in agent source files', () => {
-    for (const file of ['agent/cli.mjs', 'agent/mcp.mjs', 'agent/agents.mjs']) {
+    for (const file of [
+      'agent/cli.mjs',
+      'agent/mcp.mjs',
+      'agent/agents.mjs',
+      'agent/core.mjs',
+      'agent/auth.mjs',
+      'agent/vault.mjs',
+      'agent/rate-limit.mjs',
+    ]) {
       const code = stripLineComments(read(file))
       expect(findSpanishLeaks(code), file).toEqual([])
     }

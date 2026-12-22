@@ -13,7 +13,7 @@ Every surface that renders copy a person reads is in scope:
 | Surface | Files | Mechanism | Default |
 |---|---|---|---|
 | Web app | `src/` (`src/i18n/index.ts`, `src/i18n/en.ts`, lazy `src/i18n/es.ts`) | Typed TS runtime (`t()`, `useT()`, `plural()`), lazy `import()` per non-default locale | `en` (only `en` in boot chunk) |
-| CLI | `agent/cli.mjs`, `agent/agents.mjs`, `agent/core.mjs`, `agent/auth.mjs` | Zero-dependency `agent/i18n.mjs` catalogue shipped in `CLI_FILES` | `en` (`FIREMD_LANG` override) |
+| CLI | `agent/cli.mjs`, `agent/agents.mjs`, `agent/core.mjs`, `agent/auth.mjs`, `agent/vault.mjs`, `agent/rate-limit.mjs` | Zero-dependency `agent/i18n.mjs` catalogue shipped in `CLI_FILES` | `en` (`FIREMD_LANG` override) |
 | MCP server | `agent/mcp.mjs` | Shared `agent/i18n.mjs` catalogue; tool descriptions stay one line | `en` (headless contract; `FIREMD_LANG` override) |
 | Desktop (Rust) | `desktop/src/{lib,auth,backend,commands,engine,error,sync}.rs` | `desktop/src/i18n.rs` + `include_str!("../locales/en.json")` (zero extra crates) | `en` (`FIREMD_LANG` override) |
 | Desktop WebView UI | `desktop/ui/index.html`, `desktop/ui/app.js` | Static HTML (`lang="en"`) + English JS labels | `en` |

@@ -142,7 +142,7 @@ export function openBrowser(url) {
     // ENOENT llega como evento, no como excepción: sin este listener el proceso
     // se cae con un 'error' no manejado. Mejor imprimir la dirección.
     child.on('error', () => {
-      process.stderr.write(`no pude abrir el navegador; abrí esta dirección:\n${url}\n`)
+      process.stderr.write(t('auth.openBrowserFailed', { url }))
     })
     child.unref()
     return true
@@ -258,7 +258,7 @@ export async function loginWithBrowser({ site = siteUrl(), timeout = LOGIN_TIMEO
   const port = server.address().port
   const url = `${site}/?desktop=${port}&state=${nonce}&client=cli`
   const opened = openBrowser(url)
-  if (!opened) process.stderr.write(`abrí esta dirección en el navegador:\n${url}\n`)
+  if (!opened) process.stderr.write(t('auth.openBrowserManual', { url }))
 
   const handshake = await waitForHandshake(server, nonce, timeout)
 
@@ -340,7 +340,7 @@ export async function idToken({ force = false } = {}) {
 
   const creds = await readCredentials()
   if (!creds?.refreshToken) {
-    throw new Error('no estás logueado: corré `firemd login`')
+    throw new Error(t('cli.whoami.notLoggedIn'))
   }
 
   if (!force && creds.idToken && creds.expiresAt - 60_000 > Date.now()) return creds.idToken
@@ -376,7 +376,7 @@ export async function whoami() {
 /** Guarda id y nombre de esta sesión en las credenciales (`firemd name`). */
 export async function saveAgentSession({ id, name } = {}) {
   const creds = await readCredentials()
-  if (!creds) throw new Error('auth: no estás logueado')
+  if (!creds) throw new Error(t('auth.noCredentials'))
   const next = {
     ...creds,
     agentId: id ?? creds.agentId ?? null,
