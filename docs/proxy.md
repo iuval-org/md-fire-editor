@@ -37,7 +37,7 @@ Todas las rutas salvo el health check y el webhook piden
 | `POST` | `/v1/notes/{noteId}/body` | `{ opId, body }` | recibo de la operación |
 | `POST` | `/v1/notes/{noteId}/compact` | `{ opId, compact: { blockIds, manifest } }` | recibo (hasta 400 borrados por mensaje) |
 | `DELETE` | `/v1/notes/{noteId}` | — | `{ ok, id, kind: "delete", idempotent, deleted, freedBytes }` |
-| `POST` | `/v1/billing/checkout` | `{ amountUsd, successUrl? }` ($1 a $100) | `{ url, id, amountUsd }` |
+| `POST` | `/v1/billing/checkout` | `{ amountUsd, successUrl? }` ($5 a $100, `MIN_TOP_UP_USD`) | `{ url, id, amountUsd }` |
 | `POST` | `/v1/billing/portal` | `{ returnUrl? }` | `{ url, id }` (portal de Polar: tarjeta, comprobantes y cancelar el plan) |
 | `POST` | `/v1/billing/subscribe` | `{ successUrl? }` | `{ url, id }` (checkout del plan de $5/mes, D15) |
 | `POST` | `/v1/billing/webhook` | evento del MoR (crudo) | `{ ok, idempotent }` |
