@@ -3865,6 +3865,17 @@ body.tree-dragging .root-drop {
     padding: 8px 12px;
   }
 
+  /* A width to wrap at: with a zero basis the actions never wrapped, and two
+     long labels (German) squeezed the sentence into a one-word column. */
+  .quota-band-text {
+    flex-basis: 220px;
+  }
+
+  .quota-band-actions {
+    flex-wrap: wrap;
+    margin-left: auto;
+  }
+
   .sidebar.open {
     transform: translateX(0);
     visibility: visible;
