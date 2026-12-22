@@ -111,6 +111,7 @@ import { FREE_TIER } from './lib/quota'
 import { requestTopUp } from './lib/credits'
 import { subscribeAllowance, type ServerAllowance } from './lib/allowance'
 import {
+  fetchAccount,
   proxyEnabled,
   startCheckout,
   startPortal,
@@ -126,7 +127,7 @@ import {
 } from './lib/subscription'
 import { auth } from './firebase'
 import { heaviestNote } from './lib/quotaWall'
-import { retryAllSessions } from './lib/collab/noteSession'
+import { retryAllSessions, setAllSessionsMode } from './lib/collab/noteSession'
 import { GuestDraftDialog } from './components/GuestDraftDialog'
 import { SignInRequiredDialog } from './components/SignInRequiredDialog'
 import { clearGuestDraft, readGuestDraft, isMigratable, guestDraftTitle, type GuestDraft } from './lib/guestDraft'
@@ -587,6 +588,31 @@ function AppTree() {
   // opens instead of using two of the startup listeners.
   /** The settings section on screen, or null when the dialog is closed. */
   const settingsTab = dialog.kind === 'settings' ? dialog.tab : null
+  const syncCollabMode = useCallback(async () => {
+    if (!proxyEnabled) return
+    try {
+      const account = await fetchAccount()
+      const mode =
+        account.mode ??
+        (account.admin || account.subscribed || account.balanceUsd > 0 ? 'live' : 'free')
+      setAllSessionsMode(mode)
+    } catch {
+      // Keep the safe default (`free`) until the account endpoint answers.
+    }
+  }, [])
+
+  // Decide collab mode from `/v1/account` (D1): start in lightweight free mode
+  // so free sessions make zero presence writes before the server responds.
+  useEffect(() => {
+    if (!proxyEnabled) {
+      setAllSessionsMode('live')
+      return
+    }
+    setAllSessionsMode('free')
+    if (!user) return
+    void syncCollabMode()
+  }, [user, syncCollabMode])
+
   const usageOpen = settingsTab === 'usage'
   useEffect(() => {
     if (!user) {
@@ -2076,8 +2102,9 @@ function AppTree() {
       `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`
     )
     retryAllSessions()
+    void syncCollabMode()
     setNotice(t('notice.topUpDone'))
-  }, [t])
+  }, [t, syncCollabMode])
 
   /**
    * El MoR de la suscripción devuelve al comprador con `?sub=ok` (D15). El claim
@@ -2095,10 +2122,10 @@ function AppTree() {
       '',
       `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`
     )
-    void auth?.currentUser?.getIdToken(true).catch(() => undefined)
+    void auth?.currentUser?.getIdToken(true).then(() => syncCollabMode()).catch(() => undefined)
     retryAllSessions()
     setNotice(t('notice.subscribed'))
-  }, [t])
+  }, [t, syncCollabMode])
 
   /**
    * A top-up made on another device lands in `credits`, which is only watched
