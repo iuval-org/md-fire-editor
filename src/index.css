@@ -3659,6 +3659,174 @@ body.tree-dragging .root-drop {
   padding: 0 2px;
 }
 
+/* clickable [[wikilinks]] inside the editor */
+.md-editor-content .wikilink-pill {
+  color: light-dark(var(--color-accent-ink), var(--color-accent-ink-dark));
+  background: light-dark(color-mix(in oklab, var(--color-accent) 8%, transparent), color-mix(in oklab, var(--color-accent-dark) 14%, transparent));
+  border-bottom: 1px solid light-dark(color-mix(in oklab, var(--color-accent) 40%, transparent), color-mix(in oklab, var(--color-accent-dark) 45%, transparent));
+  border-radius: 4px;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.md-editor-content .wikilink-pill:hover {
+  background: light-dark(color-mix(in oklab, var(--color-accent) 16%, transparent), color-mix(in oklab, var(--color-accent-dark) 22%, transparent));
+}
+
+/* inline autocomplete popup for [[wikilinks]] and #tags */
+.editor-autocomplete {
+  position: absolute;
+  z-index: 40;
+  min-width: 200px;
+  max-width: 300px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: var(--radius-panel, 8px);
+  border: 1px solid light-dark(var(--color-border), var(--color-border-dark));
+  background: light-dark(var(--color-surface), var(--color-surface-dark));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+
+.editor-autocomplete-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  color: light-dark(var(--color-ink), var(--color-ink-dark));
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.editor-autocomplete-item.is-active,
+.editor-autocomplete-item:hover {
+  background: light-dark(color-mix(in oklab, var(--color-accent) 12%, transparent), color-mix(in oklab, var(--color-accent-dark) 18%, transparent));
+}
+
+.editor-autocomplete-icon {
+  display: inline-flex;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+  flex: none;
+}
+
+.editor-autocomplete-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-autocomplete-meta {
+  font-size: 11px;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+  flex: none;
+}
+
+/* collapsible backlinks under note panels */
+.backlink-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 10px 18px;
+}
+
+.backlink-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  color: light-dark(var(--color-accent-ink), var(--color-accent-ink-dark));
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.backlink-item:hover {
+  background: light-dark(color-mix(in oklab, var(--color-accent) 9%, transparent), color-mix(in oklab, var(--color-accent-dark) 14%, transparent));
+}
+
+/* sidebar trash button */
+.sidebar-trash-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: calc(100% - 16px);
+  margin: 4px 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sidebar-trash-btn:hover {
+  color: light-dark(var(--color-ink), var(--color-ink-dark));
+  background: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.06));
+}
+
+.sidebar-trash-btn > span:first-of-type {
+  flex: 1;
+}
+
+/* trash modal rows */
+.trash-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow-y: auto;
+  margin: 8px 0 12px;
+}
+
+.trash-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid light-dark(var(--color-border), var(--color-border-dark));
+  border-radius: var(--radius-control);
+}
+
+.trash-row-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.trash-row-title {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trash-row-meta {
+  font-size: 11.5px;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+}
+
+.trash-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
 /* collapsed panels under the note title */
 .panel-row {
   display: flex;

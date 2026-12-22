@@ -25,6 +25,8 @@ import {
   createLocalNote,
   deleteLocalFolder,
   deleteLocalNote,
+  restoreLocalNote,
+  trashLocalNote,
   fetchLocalBodies,
   getLocalFolder,
   importLocalNotes,
@@ -80,6 +82,8 @@ export interface Note extends Acl {
   /** Position inside its folder when the folder sorts manually. */
   order: number
   version: number
+  /** When set, the note is in Trash and scheduled for permanent purge after 30 days. */
+  deletedAt?: Timestampish | null
   createdAt?: Timestampish | null
   updatedAt?: Timestampish | null
 }
@@ -152,6 +156,7 @@ export function toNote(id: string, data: Record<string, unknown>): Note {
     tags: (data.tags as string[]) ?? [],
     order: (data.order as number) ?? 0,
     version: (data.version as number) ?? 0,
+    deletedAt: (data.deletedAt as Timestampish | null) ?? null,
     createdAt: (data.createdAt as Timestampish) ?? null,
     updatedAt: (data.updatedAt as Timestampish) ?? null,
   }
@@ -660,6 +665,71 @@ export async function moveNoteTo(note: Note, target: Folder | null): Promise<voi
     ...acl,
     updatedAt: serverTimestamp(),
   })
+}
+
+export const TRASH_RETENTION_DAYS = 30
+export const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000
+
+/** True when the note is soft-deleted and lives in Trash. */
+export function isTrashed(note: Pick<Note, 'deletedAt'>): boolean {
+  return Boolean(note.deletedAt?.seconds)
+}
+
+/** True when a trashed note has exceeded the 30-day retention window. */
+export function isExpiredTrash(note: Pick<Note, 'deletedAt'>, nowMs = Date.now()): boolean {
+  const seconds = note.deletedAt?.seconds
+  if (!seconds) return false
+  return nowMs - seconds * 1000 >= TRASH_RETENTION_MS
+}
+
+/** Whole days remaining before a trashed note is auto-purged (0 if expired). */
+export function daysUntilPurge(note: Pick<Note, 'deletedAt'>, nowMs = Date.now()): number {
+  const seconds = note.deletedAt?.seconds
+  if (!seconds) return TRASH_RETENTION_DAYS
+  const remainingMs = seconds * 1000 + TRASH_RETENTION_MS - nowMs
+  return Math.max(0, Math.ceil(remainingMs / (24 * 60 * 60 * 1000)))
+}
+
+/** Soft-delete a note by moving it to Trash (retains body and storageBytes until purged). */
+export async function trashNote(noteId: string): Promise<void> {
+  if (isLocalMode()) return trashLocalNote(noteId)
+  if (!db) return
+  await updateDoc(doc(db, 'notes', noteId), {
+    deletedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  })
+}
+
+/** Restore a soft-deleted note from Trash back to the workspace. */
+export async function restoreNote(noteId: string): Promise<void> {
+  if (isLocalMode()) return restoreLocalNote(noteId)
+  if (!db) return
+  await updateDoc(doc(db, 'notes', noteId), {
+    deletedAt: deleteField(),
+    updatedAt: serverTimestamp(),
+  })
+}
+
+/**
+ * Permanently purges notes that have been in Trash longer than 30 days.
+ * Routes through `deleteNote` so `allowance/{uid}.storageBytes` is decremented.
+ */
+export async function purgeExpiredTrash(
+  notes: Note[],
+  remove: (noteId: string) => Promise<void> = deleteNote,
+  nowMs = Date.now()
+): Promise<string[]> {
+  const expired = notes.filter((note) => isExpiredTrash(note, nowMs))
+  const purged: string[] = []
+  for (const note of expired) {
+    try {
+      await remove(note.id)
+      purged.push(note.id)
+    } catch {
+      // Leave it in Trash for the next pass (e.g. offline or permission error).
+    }
+  }
+  return purged
 }
 
 export async function deleteNote(noteId: string): Promise<void> {

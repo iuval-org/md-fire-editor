@@ -222,11 +222,12 @@ service cloud.firestore {
       return d.keys().hasOnly([
           'ownerId', 'folderId', 'aclSource', 'memberIds', 'roles', 'access',
           'title', 'markdown', 'markdownBytes', 'tags', 'order', 'version', 'kind',
-          'createdAt', 'updatedAt'
+          'deletedAt', 'createdAt', 'updatedAt'
         ])
         // A canvas stores JSON Canvas in the same body field; the kind decides
         // how the client renders it. Absent on notes written before canvases.
         && (!d.keys().hasAny(['kind']) || d.kind in ['note', 'canvas'])
+        && (!d.keys().hasAny(['deletedAt']) || d.deletedAt == null || isTimestamp(d.deletedAt))
         && isString(d.ownerId)
         // Notes created before folders existed omit both fields: treat as 'own'.
         && (!d.keys().hasAny(['folderId']) || d.folderId == null || isString(d.folderId))

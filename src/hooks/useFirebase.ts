@@ -6,6 +6,10 @@ import {
   createNote,
   deleteFolder,
   deleteNote,
+  isTrashed,
+  purgeExpiredTrash,
+  restoreNote,
+  trashNote,
   migrateLegacyNotes,
   migrateNoteBodies,
   MIGRATION_FLAG,
@@ -264,6 +268,25 @@ export function useWorkspace(uid: string | undefined) {
     setPendingFolders((prev) => prev.filter((folder) => folder.id !== folderId))
   }, [])
 
+  const purgedOnce = useRef(new Set<string>())
+  useEffect(() => {
+    if (!uid || notes.length === 0) return
+    const candidates = notes.filter(
+      (note) => note.ownerId === uid && isTrashed(note) && !purgedOnce.current.has(note.id)
+    )
+    if (candidates.length === 0) return
+    candidates.forEach((note) => purgedOnce.current.add(note.id))
+    void purgeExpiredTrash(candidates).catch(() => undefined)
+  }, [notes, uid])
+
+  const moveNoteToTrash = useCallback(async (noteId: string) => {
+    await trashNote(noteId)
+  }, [])
+
+  const restoreNoteFromTrash = useCallback(async (noteId: string) => {
+    await restoreNote(noteId)
+  }, [])
+
   const removeNote = useCallback(async (noteId: string) => {
     await deleteNote(noteId)
   }, [])
@@ -292,6 +315,8 @@ export function useWorkspace(uid: string | undefined) {
     addOptimisticFolder,
     dropOptimisticFolder,
     reserveFolderId,
+    moveNoteToTrash,
+    restoreNoteFromTrash,
     removeNote,
     removeFolder,
   }
