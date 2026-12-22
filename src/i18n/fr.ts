@@ -94,6 +94,9 @@ export const fr: Messages = {
     dismiss: 'Fermer',
     bell: 'Avis : {text}',
     splitLimit: 'Nombre maximal de volets atteint ({max})',
+    exportDone: 'Notes exportées : {count} dans {file}, prêt à ouvrir dans Obsidian.',
+    exportDoneMissing:
+      'Notes exportées : {count} dans {file}. Pièces jointes absentes du fichier : {missing}. Ces liens pointent toujours vers le cloud ; exportez à nouveau pour réessayer.',
     exportFailed: 'Impossible d’exporter le vault. Vérifiez la connexion.',
     orderNeedsManual: 'Réglez le tri du dossier sur « Manuel » pour déplacer des notes.',
     orderNeedsManualFolder: 'Réglez le tri de la liste sur « Manuel » pour déplacer des dossiers.',
@@ -111,7 +114,8 @@ export const fr: Messages = {
     importDone: 'Notes importées : {count}.',
     importDoneSkipped: 'Notes importées : {count}. Éléments ignorés : {details}.',
     importSkippedSystem: 'fichiers système macOS ({count})',
-    importSkippedAttachments: 'pièces jointes, car les images ne sont pas encore stockées ({count})',
+    importSkippedAttachments: 'pièces jointes de plus de 10 Mo, non prises en charge ou liées à aucune note ({count})',
+    importFailedAttachments: 'pièces jointes non envoyées ou non liées ({count})',
     importSkippedLarge: 'notes de plus de 250 Ko ({count})',
     importSkippedFailed: 'échecs d’enregistrement ({count})',
     migrateStart: 'Migration des contenus ({count})…',
@@ -339,6 +343,8 @@ export const fr: Messages = {
     corruptBlockFromPeer: 'Une modification corrompue venant d’un autre appareil a été écartée',
     blockHashMismatch: 'Une modification qui ne correspond pas à sa signature a été écartée',
     signInFailed: 'Impossible de se connecter avec Google.',
+    attachmentTooLarge: '« {name} » dépasse la limite de 10 Mo par pièce jointe.',
+    attachmentUploadFailed: 'Impossible d’envoyer « {name} ». Vérifiez la connexion et réessayez.',
     noPermissionEdit: 'Vous n’avez pas l’autorisation de modifier cette note',
     quotaExhausted:
       'Vous avez atteint la limite gratuite du jour. Elle se renouvelle à 00:00 UTC, ou vous pouvez ajouter 1 $US de crédit. Votre texte reste enregistré sur cet appareil.',

@@ -102,6 +102,9 @@ export const de: Messages = {
     dismiss: 'Ausblenden',
     bell: 'Hinweis: {text}',
     splitLimit: 'Maximale Anzahl an Bereichen erreicht ({max})',
+    exportDone: 'Exportierte Notizen: {count} in {file}, bereit zum Öffnen in Obsidian.',
+    exportDoneMissing:
+      'Exportierte Notizen: {count} in {file}. In der Datei fehlende Anhänge: {missing}. Diese Links verweisen weiterhin auf die Cloud; exportiere erneut, um es noch einmal zu versuchen.',
     exportFailed: 'Der Vault konnte nicht exportiert werden. Prüfe die Verbindung.',
     orderNeedsManual: 'Stelle die Sortierung des Ordners auf „Manuell“, um Notizen zu verschieben.',
     orderNeedsManualFolder: 'Stelle die Sortierung der Liste auf „Manuell“, um Ordner zu verschieben.',
@@ -119,7 +122,8 @@ export const de: Messages = {
     importDone: 'Importierte Notizen: {count}.',
     importDoneSkipped: 'Importierte Notizen: {count}. Übersprungen: {details}.',
     importSkippedSystem: 'macOS-Systemdateien ({count})',
-    importSkippedAttachments: 'Anhänge ({count}; Bilder werden noch nicht gespeichert)',
+    importSkippedAttachments: 'Anhänge ({count}; über 10 MB, nicht unterstützt oder in keiner Notiz verlinkt)',
+    importFailedAttachments: 'Anhänge nicht hochgeladen oder verlinkt ({count})',
     importSkippedLarge: 'Notizen über 250 KB ({count})',
     importSkippedFailed: 'nicht gespeichert ({count})',
     migrateStart: 'Notiztexte werden migriert ({count})…',
@@ -342,6 +346,8 @@ export const de: Messages = {
     corruptBlockFromPeer: 'Eine beschädigte Änderung von einem anderen Gerät wurde verworfen',
     blockHashMismatch: 'Eine Änderung, die nicht zu ihrer Signatur passt, wurde verworfen',
     signInFailed: 'Die Anmeldung mit Google ist fehlgeschlagen.',
+    attachmentTooLarge: '„{name}“ überschreitet das Limit von 10 MB pro Anhang.',
+    attachmentUploadFailed: '„{name}“ konnte nicht hochgeladen werden. Prüfe die Verbindung und versuche es erneut.',
     noPermissionEdit: 'Du hast keine Berechtigung, diese Notiz zu bearbeiten',
     quotaExhausted:
       'Du hast das kostenlose Limit für heute erreicht. Es erneuert sich um 00:00 UTC, oder du lädst 1 $ Guthaben auf. Dein Text bleibt auf diesem Gerät gespeichert.',

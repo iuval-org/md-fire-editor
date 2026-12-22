@@ -29,12 +29,17 @@ vi.mock('../src/firebase', () => ({
 import {
   attachmentMarkdown,
   buildAttachmentLinkMap,
+  collectExportAttachments,
   findReferencedAttachments,
+  importNoteAttachments,
   isAttachmentPath,
   isImagePath,
   openProxyAttachment,
+  uploadErrorMessage,
 } from '../src/lib/attachments'
 import { rewriteAttachmentLinks } from '../src/lib/vault'
+import { ProxyError, ProxyRejection } from '../src/lib/quotaWall'
+import { t } from '../src/i18n/index.ts'
 
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4])
 const PDF_BYTES = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n')
@@ -637,6 +642,316 @@ describe('markdown, canvas, and link helpers', () => {
     )
     expect(rewritten).toBe(
       '![a](/api/v1/notes/n1/attachments/aaa) ![b](/api/v1/notes/n1/attachments/bbb) ![unique.png](/api/v1/notes/n1/attachments/ccc) ![[image.png]]'
+    )
+  })
+})
+
+describe('the ID token only travels to our proxy', () => {
+  const hash = 'c'.repeat(64)
+  const path = `/v1/notes/n1/attachments/${hash}`
+  const foreign = [
+    `https://attacker.example${path}`,
+    `https://attacker.example/api${path}`,
+    `//attacker.example${path}`,
+    `https://proxy.example@attacker.example${path}`,
+    `https://proxy.example.attacker.example${path}`,
+    `http://proxy.example${path}`,
+    `https://proxy.example:8443${path}`,
+  ]
+
+  async function withProxyBase(run: (lib: typeof import('../src/lib/attachments')) => Promise<void>) {
+    vi.resetModules()
+    vi.stubEnv('VITE_PROXY_URL', 'https://proxy.example')
+    mockAuthState.currentUser = { getIdToken: async () => 'secret-token' }
+    try {
+      await run(await import('../src/lib/attachments'))
+    } finally {
+      mockAuthState.currentUser = null
+      vi.unstubAllEnvs()
+      vi.restoreAllMocks()
+      vi.resetModules()
+    }
+  }
+
+  it('never fetches a foreign origin with the Authorization header', async () => {
+    await withProxyBase(async (lib) => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('x'))
+      for (const src of foreign) {
+        expect(lib.isProxyAttachmentUrl(src), src).toBe(false)
+        // An outside image is an ordinary <img src>, not something we fetch.
+        expect(await lib.resolveAttachmentObjectUrl(src)).toBe(src)
+        expect(await lib.openProxyAttachment(src)).toBe(false)
+        await expect(lib.downloadAttachmentBytes(src)).rejects.toThrow()
+      }
+      expect(fetchSpy).not.toHaveBeenCalled()
+    })
+  })
+
+  it('still authenticates relative and same-origin absolute URLs', async () => {
+    await withProxyBase(async (lib) => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('x'))
+      for (const src of [path, `/api${path}`, `https://proxy.example${path}`]) {
+        expect(await lib.downloadAttachmentBytes(src)).toHaveLength(1)
+      }
+      for (const [url, init] of fetchSpy.mock.calls) {
+        expect(url).toBe(`https://proxy.example${path}`)
+        expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer secret-token')
+      }
+    })
+  })
+})
+
+describe('CLI pull never overwrites unpushed attachments', () => {
+  const remote = Buffer.from('REMOTE-BYTES')
+  const remoteHash = sha256Hex(remote)
+  const rel = join('attachments', 'foto.png')
+  type Entry = { hash: string; noteIds?: string[]; noteId?: string }
+
+  async function pullOver(local: Buffer | null, prev: Entry | null, listOk = true) {
+    const dir = await mkdtemp(join(tmpdir(), 'firemd-cli-guard-'))
+    try {
+      await mkdir(join(dir, 'attachments'), { recursive: true })
+      if (local) await writeFile(join(dir, rel), local)
+      const fetchFn = async (url: string) => {
+        if (!url.endsWith('/attachments')) return new Response(remote)
+        if (!listOk) return new Response('', { status: 500 })
+        return new Response(JSON.stringify({ attachments: [{ name: 'foto.png', hash: remoteHash }] }))
+      }
+      const nextManifest = { version: 1, files: {}, attachments: {} as Record<string, Entry> }
+      const res = await pullAttachments(
+        { proxyUrl: 'https://proxy.example', idToken: 'tok' },
+        {
+          dir,
+          notes: ['n1'],
+          manifest: { version: 1, files: {}, attachments: prev ? { [rel]: prev } : {} },
+          nextManifest,
+          fetchFn,
+        }
+      )
+      const { readFile } = await import('node:fs/promises')
+      const after = await readFile(join(dir, rel)).catch(() => null)
+      return { res, after: after?.toString(), entry: nextManifest.attachments[rel] }
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+
+  const edit = Buffer.from('LOCAL-EDIT-NOT-PUSHED')
+  const old = Buffer.from('OLD-REMOTE')
+
+  it('keeps and reports a local file the manifest does not know', async () => {
+    const { res, after, entry } = await pullOver(edit, null)
+    expect(after).toBe('LOCAL-EDIT-NOT-PUSHED')
+    expect(res).toMatchObject({ written: 0, skippedLocal: 1, conflicts: [rel] })
+    // No entry: the next push still sees it as new.
+    expect(entry).toBeUndefined()
+  })
+
+  it('keeps and reports a local edit when the cloud changed too', async () => {
+    const prev = { hash: sha256Hex(old), noteIds: ['n1'] }
+    const { res, after, entry } = await pullOver(edit, prev)
+    expect(after).toBe('LOCAL-EDIT-NOT-PUSHED')
+    expect(res).toMatchObject({ written: 0, skippedLocal: 1, conflicts: [rel] })
+    expect(entry).toEqual(prev)
+  })
+
+  it('keeps a local edit without a conflict when the cloud did not move', async () => {
+    const { res, after } = await pullOver(edit, { hash: remoteHash, noteIds: ['n1'] })
+    expect(after).toBe('LOCAL-EDIT-NOT-PUSHED')
+    expect(res).toMatchObject({ written: 0, skippedLocal: 1, conflicts: [] })
+  })
+
+  it('updates an untouched file, restores a missing one and adopts an equal one', async () => {
+    const updated = await pullOver(old, { hash: sha256Hex(old), noteIds: ['n1'] })
+    expect(updated.after).toBe('REMOTE-BYTES')
+    expect(updated.res).toMatchObject({ written: 1, conflicts: [] })
+    expect((await pullOver(null, { hash: remoteHash, noteIds: ['n1'] })).res.written).toBe(1)
+    const adopted = await pullOver(remote, null)
+    expect(adopted.res).toMatchObject({ written: 0, skipped: 1, conflicts: [] })
+    expect(adopted.entry).toMatchObject({ hash: remoteHash, noteIds: ['n1'] })
+  })
+
+  it('remembers an attachment when its note could not be listed', async () => {
+    const prev = { hash: sha256Hex(old), noteIds: ['n1'] }
+    const { res, entry } = await pullOver(old, prev, false)
+    expect(res.errors).toHaveLength(1)
+    expect(entry).toEqual(prev)
+  })
+})
+
+describe('upload race and download headers (proxy)', () => {
+  const png = { senderUid: 'owner', bytes: PNG_BYTES, name: 'a.png', contentType: 'image/png' }
+
+  it('a failed blob write leaves nothing for a concurrent identical upload to dangle on', async () => {
+    const store = seedBase()
+    const blobStore = createMemoryBlobStore()
+    const realPut = blobStore.put
+    let failFirst: (error: Error) => void = () => undefined
+    let calls = 0
+    blobStore.put = (...args: Parameters<typeof realPut>) =>
+      calls++ === 0
+        ? new Promise<void>((_, reject) => {
+            failFirst = reject
+          })
+        : realPut(...args)
+
+    const first = uploadAttachmentOperation(store, blobStore, { ...png, noteId: 'n1' })
+    await vi.waitFor(() => expect(calls).toBe(1))
+    const second = await uploadAttachmentOperation(store, blobStore, { ...png, noteId: 'n2' })
+    failFirst(new Error('gcs down'))
+    await expect(first).rejects.toThrow('gcs down')
+
+    expect(second.ok).toBe(true)
+    const read = await getAttachmentOperation(store, blobStore, {
+      senderUid: 'owner',
+      noteId: 'n2',
+      hash: second.hash,
+    })
+    expect(read.ok).toBe(true)
+    expect((await listAttachmentsOperation(store, { senderUid: 'owner', noteId: 'n1' })).attachments).toEqual([])
+    expect((await store.readDoc('allowance/owner')).storageBytes).toBe(PNG_BYTES.length)
+  })
+
+  it('charges once when two identical uploads both store the blob', async () => {
+    const store = seedBase()
+    const blobStore = createMemoryBlobStore()
+    const both = await Promise.all(
+      ['n1', 'n2'].map((noteId) => uploadAttachmentOperation(store, blobStore, { ...png, noteId }))
+    )
+    expect(both.every((result) => result.ok)).toBe(true)
+    expect((await store.readDoc('allowance/owner')).storageBytes).toBe(PNG_BYTES.length)
+  })
+
+  it('sandboxes every attachment and only shows bitmaps inline', async () => {
+    const store = seedBase()
+    const blobStore = createMemoryBlobStore()
+    const handler = createProxyHandler({
+      store,
+      blobStore,
+      verifyIdToken: async (token: string) => ({ uid: token }),
+    })
+    const disposition = async (bytes: Buffer, name: string, contentType: string) => {
+      const up = await uploadAttachmentOperation(store, blobStore, {
+        senderUid: 'owner',
+        noteId: 'n1',
+        bytes,
+        name,
+        contentType,
+      })
+      const res = await invokeHandler(handler, {
+        method: 'GET',
+        url: up.url,
+        headers: { Authorization: 'Bearer owner' },
+      })
+      expect(res.headers['content-security-policy']).toContain('sandbox')
+      return res.headers['content-disposition']
+    }
+    expect(await disposition(PNG_BYTES, 'a.png', 'image/png')).toBe("inline; filename*=UTF-8''a.png")
+    expect(await disposition(PDF_BYTES, 'año (1).pdf', 'application/pdf')).toBe(
+      "attachment; filename*=UTF-8''a%C3%B1o%20%281%29.pdf"
+    )
+    expect(await disposition(Buffer.from('<svg/>'), 'x.svg', 'image/svg+xml')).toMatch(/^attachment;/)
+  })
+})
+
+describe('export and import say what they could not do', () => {
+  const hash = (char: string) => char.repeat(64)
+  const url = (note: string, char: string) => `/api/v1/notes/${note}/attachments/${hash(char)}`
+  const meta = (note: string, char: string, name: string) => ({
+    hash: hash(char),
+    name,
+    contentType: 'image/png',
+    bytes: 1,
+    url: url(note, char),
+  })
+
+  it('counts failed listings and downloads, and links the rest', async () => {
+    const result = await collectExportAttachments(
+      [
+        { id: 'n1', markdown: '' },
+        { id: 'n2', markdown: `![](${url('n2', 'd')}) ![](${url('n2', 'e')})` },
+        { id: 'n3', markdown: '' },
+      ],
+      {
+        list: async (id) => {
+          if (id === 'n2') throw new Error('500')
+          return id === 'n1'
+            ? [meta('n1', 'a', 'foto (1).png'), meta('n1', 'b', 'rota.png')]
+            : [meta('n3', 'a', 'foto (1).png'), meta('n3', 'c', 'foto (1).png')]
+        },
+        download: async (src) => (src === url('n1', 'b') ? null : new Uint8Array([1])),
+      }
+    )
+    expect(result.missing).toBe(3)
+    expect(result.attachments.map((att) => att.path)).toEqual([
+      'attachments/foto (1).png',
+      'attachments/foto (1)-cccccccc.png',
+    ])
+    // The link survives Markdown, and the importer finds the file through it.
+    const exported = rewriteAttachmentLinks(`![x](${url('n1', 'a')})`, result.links)
+    expect(exported).toBe('![x](attachments/foto%20%281%29.png)')
+    const reimported = result.attachments.map(({ path }) => ({ path, name: path.split('/').pop()! }))
+    expect(findReferencedAttachments(exported, reimported)).toEqual([reimported[0]])
+  })
+
+  it('an unreadable listing is an error, not an empty list', async () => {
+    vi.resetModules()
+    vi.stubEnv('VITE_PROXY_URL', '/api')
+    mockAuthState.currentUser = { getIdToken: async () => 'tok' }
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 500 }))
+    try {
+      const lib = await import('../src/lib/attachments')
+      await expect(lib.listNoteAttachments('n1')).rejects.toThrow()
+    } finally {
+      mockAuthState.currentUser = null
+      vi.unstubAllEnvs()
+      vi.restoreAllMocks()
+      vi.resetModules()
+    }
+  })
+
+  const files = [
+    { path: 'a.png', name: 'a.png', contentType: 'image/png', bytes: new Uint8Array([1]) },
+    { path: 'b.png', name: 'b.png', contentType: 'image/png', bytes: new Uint8Array([2]) },
+  ]
+  const importing = (over: Partial<Parameters<typeof importNoteAttachments>[0]>) =>
+    importNoteAttachments({
+      noteId: 'n1',
+      markdown: '![[a.png]] ![[b.png]]',
+      referenced: files,
+      all: files,
+      read: (async function* () {
+        yield* files
+      })(),
+      rewrite: rewriteAttachmentLinks,
+      save: async () => undefined,
+      upload: async (_note, file) => meta('n1', file.name === 'a.png' ? 'a' : 'b', file.name ?? ''),
+      ...over,
+    })
+
+  it('reports a refused upload with the wall that refused it', async () => {
+    let saved = ''
+    const result = await importing({
+      save: async (markdown) => void (saved = markdown),
+      upload: async (_note, file) => {
+        if (file.name === 'b.png') throw new ProxyRejection('storage wall', 'storage-over')
+        return meta('n1', 'a', 'a.png')
+      },
+    })
+    expect(result).toEqual({ failed: ['b.png'], wall: 'storage wall' })
+    expect(saved).toBe(`![a.png](${url('n1', 'a')}) ![[b.png]]`)
+  })
+
+  it('reports files whose links could not be saved', async () => {
+    const result = await importing({ save: async () => Promise.reject(new Error('offline')) })
+    expect(result.failed.sort()).toEqual(['a.png', 'b.png'])
+  })
+
+  it('names the reason an upload failed', () => {
+    expect(uploadErrorMessage(new ProxyRejection('storage wall', 'storage-over'), 'a.png')).toBe('storage wall')
+    expect(uploadErrorMessage(new ProxyError('x', 413), 'a.png')).toBe(t('error.attachmentTooLarge', { name: 'a.png' }))
+    expect(uploadErrorMessage(new TypeError('fetch'), 'a.png')).toBe(
+      t('error.attachmentUploadFailed', { name: 'a.png' })
     )
   })
 })

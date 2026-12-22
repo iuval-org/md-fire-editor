@@ -38,11 +38,16 @@ export function createMemoryStore(seed = {}) {
     },
     async runTransaction(fn) {
       const view = new Map([...docs].map(([path, data]) => [path, structuredClone(data)]))
+      // Igual que Firestore: una lectura después de una escritura es un error. Sin
+      // esto el core pasaba los tests con un orden que en producción falla.
+      let wrote = false
       const tx = {
         async get(path) {
+          if (wrote) throw new Error(`transacción: lectura de ${path} después de una escritura`)
           return view.has(path) ? structuredClone(view.get(path)) : null
         },
         set(path, data, opts) {
+          wrote = true
           const entries = Object.entries(data).filter(([, value]) => value !== DELETE_FIELD)
           if (opts?.merge) {
             const next = { ...structuredClone(view.get(path) ?? {}) }
@@ -53,6 +58,7 @@ export function createMemoryStore(seed = {}) {
           view.set(path, Object.fromEntries(entries.map(([key, value]) => [key, structuredClone(value)])))
         },
         delete(path) {
+          wrote = true
           view.delete(path)
         },
         newId() {

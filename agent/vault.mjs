@@ -139,13 +139,22 @@ function dedupedAttachmentPath(baseName, hash, claimedByHash) {
 export async function pullAttachments(db, { dir, notes, manifest, nextManifest, fetchFn = fetch }) {
   const proxyUrl = (db?.proxyUrl ?? process.env.FIREMD_PROXY_URL ?? '').replace(/\/+$/, '')
   const token = db?.idToken ?? null
-  if (!proxyUrl || !token || !notes.length) return { written: 0, skipped: 0, errors: [] }
+  nextManifest.attachments = nextManifest.attachments ?? {}
+  if (!proxyUrl || !token || !notes.length) {
+    // Nothing was looked at, so nothing is forgotten.
+    nextManifest.attachments = { ...manifest.attachments, ...nextManifest.attachments }
+    return { written: 0, skipped: 0, skippedLocal: 0, conflicts: [], errors: [] }
+  }
 
   const target = resolve(dir)
-  nextManifest.attachments = nextManifest.attachments ?? {}
   let written = 0
   let skipped = 0
   const errors = []
+  /** Files with local bytes the cloud does not have: left alone for `push`. */
+  const local = new Set()
+  /** The subset where the cloud also has something else under that name. */
+  const conflicts = new Set()
+  const unlisted = new Set()
   const claimedByHash = new Map()
   const headers = { Authorization: `Bearer ${token}` }
 
@@ -155,10 +164,12 @@ export async function pullAttachments(db, { dir, notes, manifest, nextManifest, 
       res = await fetchFn(`${proxyUrl}/v1/notes/${encodeURIComponent(noteId)}/attachments`, { headers })
     } catch (err) {
       errors.push(`${noteId}: ${err?.message ?? 'list attachments failed'}`)
+      unlisted.add(noteId)
       continue
     }
     if (!res?.ok) {
-      errors.push(`${noteId}: ${res?.statusText ?? 'list attachments failed'}`)
+      errors.push(`${noteId}: ${res?.statusText || 'list attachments failed'}`)
+      unlisted.add(noteId)
       continue
     }
     const data = await res.json().catch(() => ({}))
@@ -184,17 +195,39 @@ export async function pullAttachments(db, { dir, notes, manifest, nextManifest, 
       }
 
       const prev = manifest.attachments?.[relPath]
-      if (prev?.hash === att.hash) {
-        try {
-          await stat(full)
-          const noteIds = new Set(Array.isArray(prev.noteIds) ? prev.noteIds : prev.noteId ? [prev.noteId] : [])
-          noteIds.add(noteId)
-          nextManifest.attachments[relPath] = { ...prev, noteIds: [...noteIds].sort() }
-          skipped++
+      const withNote = (entry) => {
+        const ids = Array.isArray(entry.noteIds) ? entry.noteIds : entry.noteId ? [entry.noteId] : []
+        return { ...entry, noteIds: [...new Set([...ids, noteId])].sort() }
+      }
+      let localHash = null
+      try {
+        localHash = sha256Hex(await readFile(full))
+      } catch (err) {
+        if (err?.code !== 'ENOENT') {
+          // It is there and we cannot tell what it holds: do not write over it.
+          errors.push(`${relPath}: ${err?.message ?? 'read failed'}`)
+          if (prev) nextManifest.attachments[relPath] = prev
           continue
-        } catch {
-          // Missing locally: re-download.
         }
+      }
+
+      if (localHash === att.hash) {
+        const info = await stat(full)
+        nextManifest.attachments[relPath] = withNote(
+          prev?.hash === att.hash
+            ? prev
+            : { noteId, hash: att.hash, path: relPath, bytes: info.size, mtime: info.mtimeMs }
+        )
+        skipped++
+        continue
+      }
+      if (localHash !== null && localHash !== prev?.hash) {
+        // Unpushed local bytes. The previous entry (if any) stays as it was, so
+        // the next push still sees a change; the cloud copy keeps its own hash.
+        if (prev) nextManifest.attachments[relPath] = prev
+        local.add(relPath)
+        if (prev?.hash !== att.hash) conflicts.add(relPath)
+        continue
       }
 
       let dl
@@ -202,10 +235,12 @@ export async function pullAttachments(db, { dir, notes, manifest, nextManifest, 
         dl = await fetchFn(`${proxyUrl}/v1/notes/${encodeURIComponent(noteId)}/attachments/${att.hash}`, { headers })
       } catch (err) {
         errors.push(`${relPath}: ${err?.message ?? 'download failed'}`)
+        if (prev) nextManifest.attachments[relPath] = prev
         continue
       }
       if (!dl?.ok) {
-        errors.push(`${relPath}: ${dl?.statusText ?? 'download failed'}`)
+        errors.push(`${relPath}: ${dl?.statusText || 'download failed'}`)
+        if (prev) nextManifest.attachments[relPath] = prev
         continue
       }
       try {
@@ -227,7 +262,16 @@ export async function pullAttachments(db, { dir, notes, manifest, nextManifest, 
       }
     }
   }
-  return { written, skipped, errors }
+
+  // A note we could not list says nothing about its attachments. Forgetting them
+  // would turn every untouched file into a "local edit" on the next pull.
+  for (const [relPath, entry] of Object.entries(manifest.attachments ?? {})) {
+    const ids = entry?.noteIds ?? [entry?.noteId]
+    if (!nextManifest.attachments[relPath] && ids.some((id) => unlisted.has(id))) {
+      nextManifest.attachments[relPath] = entry
+    }
+  }
+  return { written, skipped, skippedLocal: local.size, conflicts: [...conflicts], errors }
 }
 
 function attachmentTargetKeys(raw) {

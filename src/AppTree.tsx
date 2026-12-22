@@ -44,14 +44,12 @@ import {
   rewriteAttachmentLinks,
   streamVaultAttachments,
   streamVaultNotes,
-  type VaultAttachment,
 } from './lib/vault'
 import {
-  buildAttachmentLinkMap,
-  downloadAttachmentBytes,
+  collectExportAttachments,
   findReferencedAttachments,
-  listNoteAttachments,
-  uploadAttachment,
+  importNoteAttachments,
+  isAttachmentPath,
 } from './lib/attachments'
 import {
   EMPTY_CANVAS_JSON,
@@ -1040,42 +1038,25 @@ function AppTree() {
         notes.map((note) => note.id),
         { onProgress: (done) => setNotice(`Preparando… ${done}/${notes.length} notas`) }
       )
-      const exportedAttachments: VaultAttachment[] = []
-      const seenAttachmentPaths = new Set<string>()
-      const urlToPath = new Map<string, string>()
-      if (proxyEnabled) {
-        for (const note of notes) {
-          const list = await listNoteAttachments(note.id).catch(() => [])
-          for (const att of list) {
-            if (urlToPath.has(att.url)) continue
-            const bytes = await downloadAttachmentBytes(att.url).catch(() => null)
-            if (!bytes) continue
-            let path = `attachments/${safeFileName(att.name, att.hash.slice(0, 12))}`
-            if (seenAttachmentPaths.has(path.toLowerCase())) {
-              const dot = path.lastIndexOf('.')
-              path =
-                dot > 0
-                  ? `${path.slice(0, dot)}-${att.hash.slice(0, 8)}${path.slice(dot)}`
-                  : `${path}-${att.hash.slice(0, 8)}`
-            }
-            seenAttachmentPaths.add(path.toLowerCase())
-            urlToPath.set(att.url, path)
-            exportedAttachments.push({
-              path,
-              name: att.name,
-              contentType: att.contentType,
-              bytes,
-            })
-          }
-        }
-      }
-      const withBodies = notes.map((note) => {
-        const raw = bodies.get(note.id) ?? note.markdown ?? ''
-        return { ...note, markdown: rewriteAttachmentLinks(raw, urlToPath) }
-      })
-      const vault = buildVault(withBodies, folders, new Date(), exportedAttachments)
+      const complete = notes.map((note) => ({
+        ...note,
+        markdown: bodies.get(note.id) ?? note.markdown ?? '',
+      }))
+      const exported = proxyEnabled ? await collectExportAttachments(complete) : null
+      const withBodies = exported
+        ? complete.map((note) => ({
+            ...note,
+            markdown: rewriteAttachmentLinks(note.markdown, exported.links),
+          }))
+        : complete
+      const vault = buildVault(withBodies, folders, new Date(), exported?.attachments)
       download(vault.blob, vault.fileName, 'application/zip')
-      setNotice(`Exportadas ${vault.notes} notas en ${vault.fileName} (listo para abrir en Obsidian).`)
+      const summary = { count: vault.notes, file: vault.fileName }
+      setNotice(
+        exported && exported.missing > 0
+          ? t('notice.exportDoneMissing', { ...summary, missing: exported.missing })
+          : t('notice.exportDone', summary)
+      )
       track('export', user?.uid, { kind: 'vault' })
     } catch {
       setNotice(t('notice.exportFailed'))
@@ -1132,6 +1113,9 @@ function AppTree() {
       let imported = 0
       let failedNotes = 0
       let skippedAttachments = 0
+      let failedAttachments = 0
+      /** The plan wall's own sentence, if one refused an upload. */
+      let wall: string | null = null
       let skippedJunk = 0
       let skippedLarge = 0
 
@@ -1221,80 +1205,66 @@ function AppTree() {
             // notes it holds, so the bar has a total before the first write.
             progress.total += plan.notes.length - 1
             publishProgress()
-            const bufferedNotes: { title: string; markdown: string; folder: string | null; kind: NoteKind }[] = []
+            const linkedAttachments = new Set<string>()
+            const failedPaths = new Set<string>()
             let streamed = 0
+            // One note at a time, and its own files with it: neither every body
+            // nor every image of the vault is ever in memory together.
             for await (const entry of streamVaultNotes(zipBytes, plan)) {
-              bufferedNotes.push({
-                title: entry.title,
-                markdown: entry.markdown,
-                folder: entry.folder,
-                kind: entry.kind ?? 'note',
-              })
               streamed += 1
+              const kind = entry.kind ?? 'note'
+              const referenced = proxyEnabled
+                ? findReferencedAttachments(entry.markdown, plan.attachments)
+                : []
+              if (referenced.length === 0) {
+                await pushNote(entry.title, entry.markdown, entry.folder, kind)
+                continue
+              }
+              for (const att of referenced) linkedAttachments.add(att.path)
+              // An attachment hangs from a note that already exists, so this one
+              // is written on its own instead of waiting in the queue.
+              const folder = await resolveImportFolder(entry.folder)
+              const { created, failed } = await importNotes(uid, [
+                toNewNoteInput(entry.title, entry.markdown, folder, kind),
+              ])
+              imported += created.length
+              failedNotes += failed
+              if (!first && created.length > 0) first = created[0]
+              const noteId = created[0]
+              if (noteId) {
+                const maxChars = kind === 'canvas' ? MAX_CANVAS_CHARS : 250_000
+                const result = await importNoteAttachments({
+                  noteId,
+                  markdown: entry.markdown,
+                  referenced,
+                  all: plan.attachments,
+                  read: streamVaultAttachments(
+                    zipBytes,
+                    plan,
+                    new Set(referenced.map((att) => att.source))
+                  ),
+                  rewrite: rewriteAttachmentLinks,
+                  save: (markdown) =>
+                    saveNoteContent(noteId, { markdown: markdown.slice(0, maxChars), maxChars }),
+                })
+                for (const path of result.failed) failedPaths.add(path)
+                wall ??= result.wall
+              }
+              progress.done += 1
+              publishProgress()
             }
-            if (proxyEnabled && plan.attachments.length > 0 && bufferedNotes.length > 0) {
-              const vaultAttachments: VaultAttachment[] = []
-              for await (const att of streamVaultAttachments(zipBytes, plan)) {
-                vaultAttachments.push(att)
-              }
-              // Commit any earlier queued notes so this vault's notes never share
-              // a closure variable (`first`) with unrelated files in the picker.
-              await flush()
-              const failedAttachmentPaths = new Set<string>()
-              for (const n of bufferedNotes) {
-                const referenced = findReferencedAttachments(n.markdown, vaultAttachments)
-                if (referenced.length === 0) {
-                  await pushNote(n.title, n.markdown, n.folder, n.kind)
-                  continue
-                }
-                const folder = await resolveImportFolder(n.folder)
-                const { created, failed } = await importNotes(uid, [
-                  toNewNoteInput(n.title, n.markdown, folder, n.kind),
-                ])
-                imported += created.length
-                if (failed > 0) failedNotes += failed
-                if (!first && created.length > 0) first = created[0]
-                progress.done += 1
-                publishProgress()
-                const noteId = created[0]
-                if (!noteId) continue
-                const uploadedForNote: { path: string; name: string; url: string }[] = []
-                for (const att of referenced) {
-                  try {
-                    const blob = new Blob([new Uint8Array(att.bytes)], { type: att.contentType })
-                    const uploaded = await uploadAttachment(
-                      noteId,
-                      Object.assign(blob, { name: att.name })
-                    )
-                    uploadedForNote.push({ path: att.path, name: att.name, url: uploaded.url })
-                  } catch {
-                    failedAttachmentPaths.add(att.path)
-                  }
-                }
-                const linkMap = buildAttachmentLinkMap(uploadedForNote, vaultAttachments)
-                if (linkMap.size > 0) {
-                  const updated = rewriteAttachmentLinks(n.markdown, linkMap)
-                  if (updated !== n.markdown) {
-                    await saveNoteContent(noteId, { markdown: updated }).catch(() => undefined)
-                  }
-                }
-              }
-              skippedAttachments += failedAttachmentPaths.size
-            } else {
-              for (const n of bufferedNotes) {
-                await pushNote(n.title, n.markdown, n.folder, n.kind)
-              }
-              if (!proxyEnabled && plan.attachments.length > 0) {
-                skippedAttachments += plan.attachments.length
-              }
-            }
+            failedAttachments += failedPaths.size
+            skippedAttachments += plan.attachments.length - linkedAttachments.size
             // Notes the second pass dropped (AppleDouble bodies) are already in
             // the total, so settle them instead of stopping one short.
             progress.done += plan.notes.length - streamed
             publishProgress()
             skippedAttachments += plan.skipped.filter((s) => s.reason === 'attachment').length
             skippedJunk += plan.skipped.filter((s) => s.reason === 'junk').length
-            skippedLarge += plan.skipped.filter((s) => s.reason === 'too-large').length
+            const large = plan.skipped.filter((s) => s.reason === 'too-large')
+            const largeAttachments = large.filter((s) => isAttachmentPath(s.path)).length
+            skippedAttachments += largeAttachments
+            skippedLarge += large.length - largeAttachments
             continue
           }
 
@@ -1329,11 +1299,13 @@ function AppTree() {
         details.push(t('notice.importSkippedLarge', { count: skippedLarge }))
       if (failedNotes > 0)
         details.push(t('notice.importSkippedFailed', { count: failedNotes }))
-      setNotice(
+      if (failedAttachments > 0)
+        details.push(t('notice.importFailedAttachments', { count: failedAttachments }))
+      const summary =
         details.length > 0
           ? t('notice.importDoneSkipped', { count: imported, details: details.join(', ') })
           : t('notice.importDone', { count: imported })
-      )
+      setNotice(wall ? `${summary} ${wall}` : summary)
       if (first) selectNote(first)
     },
     [addFolder, allowImportExport, folders, foldersById, importProgress, rootSort, selectNote, t, uid]

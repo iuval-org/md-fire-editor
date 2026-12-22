@@ -29,6 +29,9 @@ use crate::vault::{
     AttachmentManifestEntry, Manifest, ManifestEntry,
 };
 
+/// 10 MB por adjunto, igual que `server/src/attachments.mjs`.
+const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct PullReport {
     pub written: usize,
@@ -218,11 +221,14 @@ pub fn pull(backend: &dyn Backend, dir: &Path, prune: bool) -> Result<PullReport
 
     // Sincronización de adjuntos binarios (imágenes, PDFs) desde la nube.
     let mut claimed_attachments: BTreeMap<String, String> = BTreeMap::new();
+    let mut unlisted: BTreeSet<String> = BTreeSet::new();
+    let mut kept_local: BTreeSet<String> = BTreeSet::new();
     for note in &notes {
         let mut atts = match backend.list_attachments(&note.id) {
             Ok(atts) => atts,
             Err(error) => {
                 report.errors.push(format!("{}: {error}", note.id));
+                unlisted.insert(note.id.clone());
                 continue;
             }
         };
@@ -244,26 +250,57 @@ pub fn pull(backend: &dyn Backend, dir: &Path, prune: bool) -> Result<PullReport
                 }
             }
 
-            if let Some(prev) = manifest.attachments.get(&rel) {
-                if full.exists() {
-                    if let Ok(local_bytes) = fs::read(&full) {
-                        let local_sha = bytes_sha256_hex(&local_bytes);
-                        if local_sha != prev.hash {
-                            // Hay cambios locales sin subir: no pisar el archivo.
-                            report.skipped_local += 1;
-                            next.attachments.insert(rel, prev.clone());
-                            continue;
-                        }
-                        if prev.hash == att.hash {
-                            let mut entry = prev.clone();
-                            if !entry.note_ids.contains(&note.id) {
-                                entry.note_ids.push(note.id.clone());
-                                entry.note_ids.sort();
-                            }
-                            next.attachments.insert(rel, entry);
-                            continue;
+            // Lo que hay en disco manda sobre la descarga: sólo se escribe si el
+            // archivo no existe o si es, byte a byte, el que se bajó la última vez.
+            let prev = manifest.attachments.get(&rel);
+            let local_sha = match fs::read(&full) {
+                Ok(bytes) => Some((bytes_sha256_hex(&bytes), bytes.len())),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => {
+                    // Está y no se puede leer: no hay forma de saber qué se pisaría.
+                    report.errors.push(format!("{rel}: {error}"));
+                    if let Some(prev) = prev {
+                        next.attachments.insert(rel, prev.clone());
+                    }
+                    continue;
+                }
+            };
+            if let Some((sha, len)) = local_sha {
+                if sha == att.hash {
+                    let mut entry = match prev {
+                        Some(prev) if prev.hash == att.hash => prev.clone(),
+                        // El mismo contenido sin entrada: se adopta sin bajarlo.
+                        _ => AttachmentManifestEntry {
+                            note_id: note.id.clone(),
+                            note_ids: Vec::new(),
+                            hash: att.hash.clone(),
+                            path: rel.clone(),
+                            bytes: len,
+                            mtime: file_mtime_ms(&full),
+                        },
+                    };
+                    if !entry.note_ids.contains(&note.id) {
+                        entry.note_ids.push(note.id.clone());
+                        entry.note_ids.sort();
+                    }
+                    next.attachments.insert(rel, entry);
+                    continue;
+                }
+                if prev.map(|prev| prev.hash != sha).unwrap_or(true) {
+                    // Hay bytes locales sin subir: no pisar el archivo. La entrada
+                    // anterior queda como estaba, así el push todavía ve el cambio.
+                    if kept_local.insert(rel.clone()) {
+                        report.skipped_local += 1;
+                        if prev.map(|prev| prev.hash != att.hash).unwrap_or(true) {
+                            report.warnings.push(format!(
+                                "{rel}: tiene cambios locales sin subir y la nube guarda otra versión; no se tocó"
+                            ));
                         }
                     }
+                    if let Some(prev) = prev {
+                        next.attachments.insert(rel, prev.clone());
+                    }
+                    continue;
                 }
             }
 
@@ -273,10 +310,16 @@ pub fn pull(backend: &dyn Backend, dir: &Path, prune: bool) -> Result<PullReport
                     report
                         .errors
                         .push(format!("{rel}: adjunto no encontrado en la nube"));
+                    if let Some(prev) = prev {
+                        next.attachments.insert(rel, prev.clone());
+                    }
                     continue;
                 }
                 Err(error) => {
                     report.errors.push(format!("{rel}: {error}"));
+                    if let Some(prev) = prev {
+                        next.attachments.insert(rel, prev.clone());
+                    }
                     continue;
                 }
             };
@@ -301,6 +344,16 @@ pub fn pull(backend: &dyn Backend, dir: &Path, prune: bool) -> Result<PullReport
                     mtime: file_mtime_ms(&full),
                 },
             );
+        }
+    }
+
+    // Una nota que no se pudo listar no dice nada de sus adjuntos: olvidarlos
+    // convertiría cada archivo intacto en un «cambio local» en el próximo pull.
+    for (rel, entry) in &manifest.attachments {
+        let known = unlisted.contains(&entry.note_id)
+            || entry.note_ids.iter().any(|id| unlisted.contains(id));
+        if known && !next.attachments.contains_key(rel) {
+            next.attachments.insert(rel.clone(), entry.clone());
         }
     }
 
@@ -476,8 +529,11 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
         for rel in list_attachments(dir)? {
             let full = dir.join(from_slash(&rel));
             let bytes = match fs::read(&full) {
-                Ok(bytes) if !bytes.is_empty() && bytes.len() <= 10 * 1024 * 1024 => bytes,
-                _ => continue,
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    report.errors.push(format!("{rel}: {error}"));
+                    continue;
+                }
             };
             let normalized = rel.replace('\\', "/");
             let name = normalized.rsplit('/').next().unwrap_or(&normalized);
@@ -487,6 +543,16 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
                 .map(|(id, _)| id.clone())
                 .collect();
             if target_ids.is_empty() {
+                continue;
+            }
+            // Sólo se avisa de los que alguna nota usa: el ciclo corre cada pocos
+            // segundos y un PDF suelto en la carpeta no es un error.
+            if bytes.is_empty() || bytes.len() > MAX_ATTACHMENT_BYTES {
+                report.errors.push(if bytes.is_empty() {
+                    format!("{rel}: el adjunto está vacío; no se subió")
+                } else {
+                    format!("{rel}: supera los 10 MB por adjunto; no se subió")
+                });
                 continue;
             }
             let target_vec: Vec<String> = target_ids.into_iter().collect();
@@ -1219,6 +1285,65 @@ mod tests {
             !report.errors.is_empty(),
             "los errores de descarga deben quedar en PullReport.errors"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pull_no_pisa_un_adjunto_local_que_no_esta_en_el_manifiesto() {
+        let dir = temp_dir("pull-att-no-prev");
+        let mut backend = FakeBackend::new();
+        backend.add_folder("f1", "Trabajo", None);
+        let id = backend.add_note(Some("f1"), "Nota", "![img](foto.png)\n");
+        let remote = b"remote-bytes".to_vec();
+        let hash = bytes_sha256_hex(&remote);
+        backend.attachments.borrow_mut().insert(
+            (id.clone(), hash.clone()),
+            ("foto.png".into(), "image/png".into(), remote.clone()),
+        );
+
+        let full = dir.join("attachments/foto.png");
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(&full, b"local-not-pushed").unwrap();
+
+        let report = pull(&backend, &dir, false).unwrap();
+        assert_eq!(fs::read(&full).unwrap(), b"local-not-pushed");
+        assert_eq!(report.skipped_local, 1);
+        assert!(report.warnings.iter().any(|w| w.contains("attachments/foto.png")));
+        assert!(!read_manifest(&dir).attachments.contains_key("attachments/foto.png"));
+
+        // El push lo sube como otro contenido: el de la nube sigue estando.
+        push(&backend, &dir).unwrap();
+        assert_eq!(backend.list_attachments(&id).unwrap().len(), 2);
+
+        // El mismo contenido sin entrada se adopta en vez de avisar.
+        let other = temp_dir("pull-att-adopt");
+        let same = other.join("attachments/foto.png");
+        fs::create_dir_all(same.parent().unwrap()).unwrap();
+        fs::write(&same, &remote).unwrap();
+        backend.attachments.borrow_mut().retain(|(_, h), _| *h == hash);
+        *backend.fail_download.borrow_mut() = true;
+        let report = pull(&backend, &other, false).unwrap();
+        assert!(report.errors.is_empty() && report.warnings.is_empty());
+        assert_eq!(read_manifest(&other).attachments["attachments/foto.png"].hash, hash);
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn push_avisa_de_un_adjunto_de_mas_de_10_mb() {
+        let dir = temp_dir("push-att-large");
+        let mut backend = FakeBackend::new();
+        backend.add_folder("f1", "Trabajo", None);
+        backend.add_note(Some("f1"), "Nota", "![img](grande.png)\n");
+        pull(&backend, &dir, false).unwrap();
+        fs::create_dir_all(dir.join("attachments")).unwrap();
+        fs::write(dir.join("attachments/grande.png"), vec![1u8; MAX_ATTACHMENT_BYTES + 1]).unwrap();
+        fs::write(dir.join("attachments/suelto.pdf"), vec![1u8; MAX_ATTACHMENT_BYTES + 1]).unwrap();
+
+        let report = push(&backend, &dir).unwrap();
+        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+        assert!(report.errors[0].contains("grande.png"));
         let _ = fs::remove_dir_all(&dir);
     }
 

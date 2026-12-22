@@ -189,7 +189,15 @@ export async function uploadAttachmentOperation(store, blobStore, input) {
   const hash = sha256Hex(buffer)
   const size = buffer.length
 
-  const txResult = await store.runTransaction(async (tx) => {
+  // The bytes go up before anything is written about them. Metadata first meant
+  // a window where a concurrent identical upload deduplicated against a blob
+  // that did not exist yet: if that write then failed, the second note kept a
+  // charged attachment that answered 404. Now metadata implies a stored blob, so
+  // a failed write has nothing to roll back. The first pass only asks whether
+  // the upload would be accepted; the second one commits it, re-checking all of
+  // it. (A refusal between the two leaves an uncharged object, never a note
+  // pointing at nothing, and the same upload retried reuses it.)
+  const commit = (stored) => store.runTransaction(async (tx) => {
     const note = await tx.get(docPath.note(noteId))
     if (!note) return failure(404, 'note-not-found')
 
@@ -254,6 +262,9 @@ export async function uploadAttachmentOperation(store, blobStore, input) {
       })
     }
 
+    // Nothing written: the caller stores the blob and comes back.
+    if (!stored) return { ok: true, needsUpload: true, ownerUid: payerUid }
+
     const storageBytes = storageNow + size
     tx.set(metaPath, {
       ownerUid: payerUid,
@@ -290,31 +301,18 @@ export async function uploadAttachmentOperation(store, blobStore, input) {
     }
   })
 
+  let txResult = await commit(false)
+  if (txResult.ok && txResult.needsUpload) {
+    const path = blobPathFor(txResult.ownerUid, hash)
+    await blobStore.put(path, buffer, mime)
+    txResult = await commit(true)
+    // Deleting the last note that used these bytes removes the object after its
+    // own commit, which can land between the two lines above.
+    if (txResult.ok && !(await blobStore.exists(path))) await blobStore.put(path, buffer, mime)
+  }
   if (!txResult.ok) return txResult
 
-  const { ownerUid, needsUpload, ...publicResult } = txResult
-  if (needsUpload) {
-    try {
-      await blobStore.put(blobPathFor(ownerUid, hash), buffer, mime)
-    } catch (err) {
-      // Roll back metadata & storageBytes if the blob write failed so we never
-      // charge for bytes that are not stored.
-      await store.runTransaction(async (tx) => {
-        const metaPath = docPath.attachmentMeta(ownerUid, hash)
-        const linkPath = docPath.noteAttachment(noteId, hash)
-        tx.delete(linkPath)
-        const meta = await tx.get(metaPath)
-        if (meta && Number(meta.refCount ?? 1) <= 1) {
-          tx.delete(metaPath)
-          const allowance = (await tx.get(docPath.allowance(ownerUid))) ?? {}
-          const current = Math.max(0, Number(allowance.storageBytes ?? 0))
-          tx.set(docPath.allowance(ownerUid), { storageBytes: Math.max(0, current - size) }, { merge: true })
-        }
-      }).catch(() => undefined)
-      throw err
-    }
-  }
-
+  const { ownerUid: _owner, needsUpload: _pending, ...publicResult } = txResult
   return publicResult
 }
 
@@ -419,19 +417,20 @@ export async function deleteAttachmentOperation(store, blobStore, input) {
     }
 
     const ownerUid = link.ownerUid ?? payerOf(note)
-    tx.delete(linkPath)
-
     if (!ownerUid) {
+      tx.delete(linkPath)
       return { ok: true, hash, idempotent: false, deleted: true, freedBytes: 0, deleteBlob: null }
     }
 
     const metaPath = docPath.attachmentMeta(ownerUid, hash)
+    // Firestore rejects a read that follows a write: every `get` goes first.
     const meta = await tx.get(metaPath)
+    const allowance = (await tx.get(docPath.allowance(ownerUid))) ?? {}
     const refCount = Math.max(0, Number(meta?.refCount ?? 1)) - 1
+    tx.delete(linkPath)
     if (refCount <= 0 && meta) {
       const freedBytes = Math.max(0, Number(meta.bytes ?? link.bytes ?? 0))
       tx.delete(metaPath)
-      const allowance = (await tx.get(docPath.allowance(ownerUid))) ?? {}
       const storageBefore = Math.max(0, Number(allowance.storageBytes ?? 0))
       tx.set(docPath.allowance(ownerUid), { storageBytes: Math.max(0, storageBefore - freedBytes) }, { merge: true })
       return {

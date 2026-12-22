@@ -20,6 +20,26 @@ import { TEAM_MAX_SEATS, TEAM_PRICE_USD } from './teams.mjs'
 
 const MAX_BODY_BYTES = 1024 * 1024
 
+/** Lo único que el navegador puede mostrar desde este origen: mapas de bits. */
+const INLINE_ATTACHMENT_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/bmp',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+])
+
+/** `filename*` (RFC 5987): `encodeURIComponent` deja pasar cuatro que no van. */
+function encodeFileName(name) {
+  return encodeURIComponent(String(name).toWellFormed()).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+  )
+}
+
 const CORS_HEADERS = {
   'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Op-Id, X-Attachment-Name',
@@ -234,13 +254,18 @@ export function createProxyHandler({
             sendOperation(res, result, cors)
             return
           }
-          const isSvg = result.contentType === 'image/svg+xml'
+          // Bytes ajenos servidos desde el origen de la API: sólo las imágenes de
+          // mapa de bits se muestran en la pestaña. Un PDF o un SVG pueden llevar
+          // código, así que se descargan, y nada de esto corre con este origen.
+          // La app no lo nota: baja los adjuntos con `fetch` y abre un `blob:`.
+          const inline = INLINE_ATTACHMENT_TYPES.has(result.contentType)
           res.writeHead(200, {
             'Content-Type': result.contentType,
             'Content-Length': result.bytes.length,
             'Cache-Control': 'private, max-age=31536000, immutable',
             'X-Content-Type-Options': 'nosniff',
-            ...(isSvg ? { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" } : {}),
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeFileName(result.name)}`,
             ...(cors ? CORS_HEADERS : {}),
           })
           res.end(result.bytes)

@@ -18,9 +18,11 @@ import {
   isSupportedAttachmentFile,
   openProxyAttachment,
   uploadAttachment,
+  uploadErrorMessage,
 } from '../lib/attachments'
 import { proxyEnabled } from '../lib/proxy'
 import { EditorToolbar } from './EditorToolbar'
+import { UploadNotice } from './UploadNotice'
 
 /** The editor's own markdown serialiser (tiptap-markdown). */
 type MarkdownStorage = { markdown: { getMarkdown(): string } }
@@ -163,6 +165,7 @@ export function CollaborativeEditor({
     [session, userInfo, placeholder]
   )
 
+  const [uploadErrors, setUploadErrors] = useState<string[]>([])
   const editableRef = useRef(editable)
   const localRef = useRef(local)
   const noteIdRef = useRef(note.id)
@@ -177,6 +180,7 @@ export function CollaborativeEditor({
       if (!editableRef.current || localRef.current || !proxyEnabled) return false
       const supported = files.filter(isSupportedAttachmentFile)
       if (supported.length === 0) return false
+      setUploadErrors([])
       for (const file of supported) {
         void uploadAttachment(noteIdRef.current, file)
           .then((att) => {
@@ -194,8 +198,10 @@ export function CollaborativeEditor({
               }).run()
             }
           })
-          .catch(() => {
-            /* Upload errors (e.g. quota wall) leave the note untouched. */
+          .catch((error: unknown) => {
+            // The note is untouched; what the person needs is the reason.
+            const message = uploadErrorMessage(error, file.name)
+            setUploadErrors((prev) => (prev.includes(message) ? prev : [...prev, message]))
           })
       }
       return true
@@ -367,6 +373,7 @@ export function CollaborativeEditor({
       {!editable && (
         <p className="readonly-note">{t('editor.readOnly')}</p>
       )}
+      <UploadNotice messages={uploadErrors} onDismiss={() => setUploadErrors([])} />
       <EditorContent editor={editor} />
       {isMobile && editable && editor && <EditorToolbar editor={editor} visible={focused} />}
     </div>

@@ -98,6 +98,9 @@ export const pt: Messages = {
     dismiss: 'Dispensar',
     bell: 'Aviso: {text}',
     splitLimit: 'Limite de painéis atingido ({max})',
+    exportDone: 'Notas exportadas: {count} em {file}, pronto para abrir no Obsidian.',
+    exportDoneMissing:
+      'Notas exportadas: {count} em {file}. Anexos que faltam no arquivo: {missing}. Esses links ainda apontam para a nuvem; exporte de novo para tentar outra vez.',
     exportFailed: 'Não foi possível exportar o cofre. Verifique a conexão.',
     orderNeedsManual: 'Mude a ordem da pasta para “Manual” para mover notas.',
     orderNeedsManualFolder: 'Mude a ordem da lista para “Manual” para mover pastas.',
@@ -114,7 +117,8 @@ export const pt: Messages = {
     importDone: 'Notas importadas: {count}.',
     importDoneSkipped: 'Notas importadas: {count}. Itens ignorados: {details}.',
     importSkippedSystem: 'arquivos de sistema do macOS ({count})',
-    importSkippedAttachments: 'anexos ({count}; imagens ainda não são salvas)',
+    importSkippedAttachments: 'anexos ({count}; com mais de 10\u00a0MB, incompatíveis ou sem link em uma nota)',
+    importFailedAttachments: 'anexos não enviados ou não vinculados ({count})',
     importSkippedLarge: 'notas com mais de 250\u00a0KB ({count})',
     importSkippedFailed: 'falhas ao salvar ({count})',
     migrateStart: 'Migrando corpos de notas: {count}…',
@@ -337,6 +341,8 @@ export const pt: Messages = {
     corruptBlockFromPeer: 'Uma alteração corrompida de outro dispositivo foi descartada',
     blockHashMismatch: 'Uma alteração que não corresponde à sua assinatura foi descartada',
     signInFailed: 'Não foi possível entrar com o Google.',
+    attachmentTooLarge: '“{name}” passa do limite de 10\u00a0MB por anexo.',
+    attachmentUploadFailed: 'Não foi possível enviar “{name}”. Verifique a conexão e tente de novo.',
     noPermissionEdit: 'Você não tem permissão para editar esta nota',
     quotaExhausted:
       'Você atingiu o limite gratuito de hoje. Ele se renova às 00:00 UTC, ou você pode adicionar US$\u00a01 de saldo. Seu texto continua salvo neste dispositivo.',

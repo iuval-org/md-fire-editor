@@ -36,6 +36,8 @@ async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
 export interface UnzipOptions {
   maxEntries?: number
   maxBytes?: number
+  /** Skip an entry without inflating it (`false`). It costs nothing to pass over. */
+  want?: (path: string) => boolean
 }
 
 export interface ZipEntryInfo {
@@ -54,7 +56,9 @@ function* centralEntries(
   input: Uint8Array,
   { maxEntries = 2000, maxBytes = 80 * 1024 * 1024 }: UnzipOptions
 ): Generator<CentralEntry> {
-  const bytes = new Uint8Array(input)
+  // A view, not a copy: an import reads the same archive once per note with
+  // attachments, and copying a whole vault each time is what this avoids.
+  const bytes = input
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const eocd = findEocd(view)
   if (eocd === -1) throw new Error(t('error.zipInvalid'))
@@ -120,11 +124,12 @@ export async function* unzipEach(
   input: Uint8Array,
   options: UnzipOptions = {}
 ): AsyncGenerator<ZipFileEntry> {
-  const { maxBytes = 80 * 1024 * 1024 } = options
-  const bytes = new Uint8Array(input)
+  const { maxBytes = 80 * 1024 * 1024, want } = options
+  const bytes = input
   let total = 0
 
   for (const entry of centralEntries(input, options)) {
+    if (want && !want(entry.path)) continue
     const raw = bytes.subarray(entry.dataStart, entry.dataStart + entry.compressedSize)
     let content: Uint8Array
     if (entry.method === 0) {

@@ -806,8 +806,10 @@ export async function deleteNoteOperation(store, input) {
           const refCount = Math.max(0, Number(meta.refCount ?? 1)) - 1
           if (refCount <= 0) {
             const bytes = Math.max(0, Number(meta.bytes ?? link.bytes ?? 0))
-            tx.delete(metaPath)
+            // La lectura va antes del borrado: Firestore rechaza un `get` después
+            // de una escritura y el `catch` de abajo se tragaba ese error.
             const allowance = (await tx.get(docPath.allowance(ownerUid))) ?? {}
+            tx.delete(metaPath)
             const before = Math.max(0, Number(allowance.storageBytes ?? 0))
             tx.set(docPath.allowance(ownerUid), { storageBytes: Math.max(0, before - bytes) }, { merge: true })
             return { ownerUid, hash: link.hash, bytes }

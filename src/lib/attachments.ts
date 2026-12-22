@@ -1,10 +1,12 @@
 import { auth } from '../firebase'
 import { proxyEnabled } from './proxy'
-import { ProxyError, ProxyRejection, isQuotaState } from './quotaWall'
+import { ProxyError, ProxyRejection, isProxyRejection, isQuotaState } from './quotaWall'
 import { t } from '../i18n/index.ts'
+import { MAX_ATTACHMENT_BYTES, isImagePath, mimeForPath } from './attachmentTypes'
+import { safeFileName } from './export'
+import type { VaultAttachment } from './vault'
 
-/** 10 MB per attachment (mirrors `server/src/attachments.mjs`). */
-export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+export * from './attachmentTypes'
 
 const base = ((import.meta.env.VITE_PROXY_URL as string | undefined) ?? '').replace(/\/+$/, '')
 
@@ -19,79 +21,40 @@ export interface AttachmentMeta {
   storageLimit?: number
 }
 
-export const ATTACHMENT_EXTENSIONS = new Set([
-  'png',
-  'jpg',
-  'jpeg',
-  'gif',
-  'webp',
-  'avif',
-  'svg',
-  'bmp',
-  'ico',
-  'pdf',
-])
+const PROXY_ATTACHMENT_PATH = /^(?:\/api)?\/v1\/notes\/[^/]+\/attachments\/[0-9a-f]{64}$/
 
-const IMAGE_EXTENSIONS = new Set([
-  'png',
-  'jpg',
-  'jpeg',
-  'gif',
-  'webp',
-  'avif',
-  'svg',
-  'bmp',
-  'ico',
-])
-
-export const EXTENSION_TO_MIME: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  avif: 'image/avif',
-  svg: 'image/svg+xml',
-  bmp: 'image/bmp',
-  ico: 'image/x-icon',
-  pdf: 'application/pdf',
+/** The only origin that may receive the reader's ID token. */
+function proxyOrigin(): string | null {
+  const page = typeof location === 'undefined' ? undefined : location.href
+  try {
+    return new URL(base || '/', page).origin
+  } catch {
+    return null
+  }
 }
 
-export function extensionOf(path: string): string {
-  const name = path.split('/').pop() ?? path
-  const dot = name.lastIndexOf('.')
-  if (dot <= 0) return ''
-  return name.slice(dot + 1).toLowerCase()
-}
-
-export function isAttachmentPath(path: string): boolean {
-  return ATTACHMENT_EXTENSIONS.has(extensionOf(path))
-}
-
-export function isImagePath(path: string): boolean {
-  return IMAGE_EXTENSIONS.has(extensionOf(path))
-}
-
-export function mimeForPath(path: string): string {
-  return EXTENSION_TO_MIME[extensionOf(path)] ?? 'application/octet-stream'
-}
-
-export function isSupportedAttachmentFile(file: { name?: string; type?: string }): boolean {
-  if (file.type?.startsWith('image/') || file.type === 'application/pdf') return true
-  if (file.name && isAttachmentPath(file.name)) return true
-  return false
-}
-
-export function isImageFile(file: { name?: string; type?: string }): boolean {
-  if (file.type?.startsWith('image/')) return true
-  if (file.name && isImagePath(file.name)) return true
-  return false
-}
-
-const PROXY_ATTACHMENT_URL = /^(?:https?:\/\/[^/]+)?(?:\/api)?\/v1\/notes\/([^/]+)\/attachments\/([0-9a-f]{64})$/
-
+/**
+ * True only for attachments served by *our* proxy: a root-relative path, or an
+ * absolute URL on the configured origin. A note body is written by other people,
+ * so a look-alike URL on any other host is an ordinary external link and must
+ * never be fetched with the reader's token.
+ */
 export function isProxyAttachmentUrl(src: string): boolean {
-  return PROXY_ATTACHMENT_URL.test(src)
+  if (PROXY_ATTACHMENT_PATH.test(src)) return true
+  if (!/^https?:\/\//i.test(src)) return false
+  try {
+    const url = new URL(src)
+    return (
+      url.origin === proxyOrigin() &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      PROXY_ATTACHMENT_PATH.test(url.pathname)
+    )
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -171,6 +134,12 @@ async function authHeader(): Promise<string> {
   return `Bearer ${token}`
 }
 
+/** The single authenticated read. Refuses anything that is not our proxy. */
+async function fetchProxyAttachment(src: string): Promise<Response> {
+  if (!isProxyAttachmentUrl(src)) throw new Error('not a proxy attachment URL')
+  return fetch(apiUrlFor(src), { headers: { Authorization: await authHeader() } })
+}
+
 export async function uploadAttachment(
   noteId: string,
   file: Blob & { name?: string }
@@ -179,6 +148,8 @@ export async function uploadAttachment(
     throw new ProxyError('Attachments require the proxy server', 503)
   }
   const name = file.name || (file.type?.startsWith('image/') ? `image.${file.type.split('/')[1] || 'png'}` : 'attachment')
+  // The server refuses it anyway: do not send 40 MB up a phone line to learn that.
+  if (file.size > MAX_ATTACHMENT_BYTES) throw new ProxyError('attachment-too-large', 413)
   const contentType = file.type || mimeForPath(name)
   const response = await fetch(
     `${base}/v1/notes/${encodeURIComponent(noteId)}/attachments`,
@@ -220,15 +191,15 @@ export async function listNoteAttachments(noteId: string): Promise<AttachmentMet
       headers: { Authorization: await authHeader() },
     }
   )
-  if (!response.ok) return []
+  // An empty list and a failed one are different facts: an export that treats
+  // them alike drops files without saying so.
+  if (!response.ok) throw new ProxyError(`proxy ${response.status}`, response.status)
   const data = (await response.json()) as { attachments?: AttachmentMeta[] }
   return data.attachments ?? []
 }
 
 export async function downloadAttachmentBytes(url: string): Promise<Uint8Array | null> {
-  const response = await fetch(apiUrlFor(url), {
-    headers: { Authorization: await authHeader() },
-  })
+  const response = await fetchProxyAttachment(url)
   if (!response.ok) return null
   return new Uint8Array(await response.arrayBuffer())
 }
@@ -256,9 +227,7 @@ export async function resolveAttachmentObjectUrl(src: string): Promise<string | 
   const cached = blobUrlCache.get(src)
   if (cached) return cached
   try {
-    const response = await fetch(apiUrlFor(src), {
-      headers: { Authorization: await authHeader() },
-    })
+    const response = await fetchProxyAttachment(src)
     if (!response.ok) return null
     const blob = await response.blob()
     const objectUrl = URL.createObjectURL(blob)
@@ -293,6 +262,139 @@ export function buildAttachmentLinkMap(
   return linkMap
 }
 
+/** A path as a Markdown link target: spaces and parentheses would end the link. */
+function markdownTarget(path: string): string {
+  return encodeURI(path).replace(/[()?#]/g, (char) => `%${char.charCodeAt(0).toString(16)}`)
+}
+
+export interface ExportedAttachments {
+  attachments: VaultAttachment[]
+  /** Proxy URL → link target inside the exported vault. */
+  links: Map<string, string>
+  /** Attachments the ZIP is missing, so the export can say so. */
+  missing: number
+}
+
+/**
+ * Downloads every attachment of `notes` for a vault export. A failure never
+ * aborts the export, but it is counted: the note keeps its live link and the
+ * reader has to know the file is not in the ZIP.
+ */
+export async function collectExportAttachments(
+  notes: ReadonlyArray<{ id: string; markdown: string }>,
+  io: {
+    list: (noteId: string) => Promise<AttachmentMeta[]>
+    download: (url: string) => Promise<Uint8Array | null>
+  } = { list: listNoteAttachments, download: downloadAttachmentBytes }
+): Promise<ExportedAttachments> {
+  const attachments: VaultAttachment[] = []
+  const links = new Map<string, string>()
+  const hashByPath = new Map<string, string>()
+  let missing = 0
+
+  for (const note of notes) {
+    let list: AttachmentMeta[]
+    try {
+      list = await io.list(note.id)
+    } catch {
+      // Unknown how many it had: count the ones its text links, at least one.
+      const linked = note.markdown.match(/\/v1\/notes\/[^/\s)]+\/attachments\/[0-9a-f]{64}/g)
+      missing += Math.max(1, new Set(linked).size)
+      continue
+    }
+    for (const att of list) {
+      if (links.has(att.url)) continue
+      let path = `attachments/${safeFileName(att.name, att.hash.slice(0, 12))}`
+      const taken = hashByPath.get(path.toLowerCase())
+      if (taken !== undefined && taken !== att.hash) {
+        const dot = path.lastIndexOf('.')
+        const suffix = `-${att.hash.slice(0, 8)}`
+        path =
+          dot > 'attachments/'.length
+            ? `${path.slice(0, dot)}${suffix}${path.slice(dot)}`
+            : `${path}${suffix}`
+      }
+      // The same file linked from two notes is stored once.
+      if (hashByPath.get(path.toLowerCase()) !== att.hash) {
+        const bytes = await io.download(att.url).catch(() => null)
+        if (!bytes) {
+          missing += 1
+          continue
+        }
+        hashByPath.set(path.toLowerCase(), att.hash)
+        attachments.push({ path, name: att.name, contentType: att.contentType, bytes })
+      }
+      links.set(att.url, markdownTarget(path))
+    }
+  }
+  return { attachments, links, missing }
+}
+
+export interface ImportedAttachments {
+  /** Vault paths of the files the note still lacks (or still links locally). */
+  failed: string[]
+  /** The plan wall's sentence, when that is why an upload was refused. */
+  wall: string | null
+}
+
+/**
+ * Uploads the attachments a just-imported note references and points its
+ * markdown at them. Nothing here throws: every file that did not make it all the
+ * way — not read, not uploaded, or uploaded but not linked because the rewrite
+ * could not be saved — comes back in `failed`.
+ */
+export async function importNoteAttachments(input: {
+  noteId: string
+  markdown: string
+  referenced: ReadonlyArray<{ path: string; name: string }>
+  /** Every attachment in the vault: a repeated basename is ambiguous. */
+  all: ReadonlyArray<{ path: string; name: string }>
+  read: AsyncIterable<VaultAttachment>
+  rewrite: (markdown: string, links: Map<string, string>) => string
+  save: (markdown: string) => Promise<void>
+  upload?: typeof uploadAttachment
+}): Promise<ImportedAttachments> {
+  const { noteId, markdown, referenced, all, read, rewrite, save, upload = uploadAttachment } = input
+  const uploaded: { path: string; name: string; url: string }[] = []
+  let wall: string | null = null
+  try {
+    for await (const att of read) {
+      try {
+        const blob = new Blob([new Uint8Array(att.bytes)], { type: att.contentType })
+        const { url } = await upload(noteId, Object.assign(blob, { name: att.name }))
+        uploaded.push({ path: att.path, name: att.name, url })
+      } catch (error) {
+        if (isProxyRejection(error)) wall = error.message
+      }
+    }
+  } catch {
+    // The archive itself could not be read: what is left counts as failed.
+  }
+  const done = new Set(uploaded.map((att) => att.path))
+  const failed = referenced.filter((att) => !done.has(att.path)).map((att) => att.path)
+  const next = rewrite(markdown, buildAttachmentLinkMap(uploaded, all))
+  if (next !== markdown) {
+    try {
+      await save(next)
+    } catch (error) {
+      if (isProxyRejection(error)) wall = error.message
+      failed.push(...done)
+    }
+  }
+  return { failed, wall }
+}
+
+/** Why an upload did not happen, in words the person can act on. */
+export function uploadErrorMessage(error: unknown, fileName: string): string {
+  // The walls and the permission refusal already carry their own sentence.
+  if (isProxyRejection(error)) return error.message
+  if (error instanceof ProxyError) {
+    if (error.status === 403) return error.message
+    if (error.status === 413) return t('error.attachmentTooLarge', { name: fileName })
+  }
+  return t('error.attachmentUploadFailed', { name: fileName })
+}
+
 const SAFE_OPEN_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -307,9 +409,7 @@ const SAFE_OPEN_TYPES = new Set([
 export async function openProxyAttachment(src: string): Promise<boolean> {
   if (!isProxyAttachmentUrl(src)) return false
   try {
-    const response = await fetch(apiUrlFor(src), {
-      headers: { Authorization: await authHeader() },
-    })
+    const response = await fetchProxyAttachment(src)
     if (!response.ok) return false
     const blob = await response.blob()
     const rawType = (blob.type || response.headers?.get?.('content-type') || '').split(';')[0].trim().toLowerCase()
