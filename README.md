@@ -9,9 +9,10 @@ que una persona y gasta pocos tokens.
 - **Para quién:** equipos técnicos de 2 a 5, devs que conectan Claude o Cursor a sus notas,
   freelancers con documentación viva compartida con clientes.
 - **Precios:** cuota gratis diaria (100 MB, 6.000 acciones de escritura y 700 operaciones de
-  agente por día) y saldo prepago en packs de $5 y $20, que es lo que paga el uso de agentes.
-  Están planeadas una suscripción individual de $5/mes (#7) y una de equipo de $12/mes hasta 5
-  personas (#8); todavía no se venden. Modelo y números en
+  agente por día), saldo prepago en packs de $5 y $20, que es lo que paga el uso de agentes, y la
+  suscripción individual de $5/mes (#7), ya a la venta, que levanta el tope diario de escritura
+  humana, colaboración y sync. La suscripción de equipo de $12/mes hasta 5 personas (#8) está
+  planeada y todavía no se vende. Modelo y números en
   [`docs/prepaid-usage-model.md`](docs/prepaid-usage-model.md) y
   [`docs/pricing.md`](docs/pricing.md).
 - **Privacidad:** **sin cifrado de extremo a extremo (E2EE), por diseño**: las reglas de carpeta
@@ -69,7 +70,8 @@ precios en [`docs/pricing.md`](docs/pricing.md) (números reproducibles con
 `node scripts/pricing-model.mjs`).
 
 El modelo comercial vigente —uso prepago, cuota gratuita diaria que se renueva, el cargo por día
-sobre el uso que pasa la cuota, el proxy que mide y debita, y qué pasa cuando se termina la
+sobre el uso que pasa la cuota, la suscripción individual de $5/mes para uso humano (D15), el
+proxy que mide y debita, y qué pasa cuando se termina la
 cuota— está en
 [`docs/prepaid-usage-model.md`](docs/prepaid-usage-model.md). Ese documento reemplaza el
 modelo de precios de `pricing.md` §4 y §7. El proxy que lo implementa (API, datos que escribe,

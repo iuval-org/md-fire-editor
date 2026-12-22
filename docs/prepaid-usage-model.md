@@ -2,10 +2,12 @@
 
 **Estado**: decisiones confirmadas; implementación en curso. D1, D6, D8 y D12 están
 confirmadas; **el cobro es diario** (23-nov-2026); E7 y el bootstrap admin están hechos; E0
-está parcial. Reemplaza el modelo comercial de [`pricing.md`](pricing.md) §4 y el orden de
-[`pricing.md`](pricing.md) §7.
-**Fecha**: 22-nov-2026. **Actualizado**: 23-nov-2026 (cobro diario, no fee mensual) y
-21-dic-2026 (throttle del CRDT en 600 ms, medido en `pricing.md` §5.1).
+está parcial; **D15 (suscripción individual de $5/mes) está implementada** en el proxy, el
+webhook y la UI (ver §2.6 y §3.6). Reemplaza el modelo comercial de [`pricing.md`](pricing.md)
+§4 y el orden de [`pricing.md`](pricing.md) §7.
+**Fecha**: 22-nov-2026. **Actualizado**: 23-nov-2026 (cobro diario, no fee mensual),
+24-nov-2026 (D15: uso humano por suscripción, agentes prepago) y 21-dic-2026 (throttle del
+CRDT en 600 ms, medido en `pricing.md` §5.1).
 **Fuente de los números de costo**: [`pricing.md`](pricing.md) §1-§2 y
 `node scripts/pricing-model.mjs`. Los números de este documento son derivados de esos.
 
@@ -34,6 +36,7 @@ producto; las demás son consecuencias que se derivan de ellas y que el diseño 
 | **D11** | Las **cuentas admin no pagan** ni tienen tope. El admin se marca en `admins/{uid}`, que sólo escribe el Admin SDK (`node scripts/set-admin.mjs <email>`). | `freeTierStatus()` y `agentOpsAllowed()` reciben `admin`; el proxy no debita. |
 | **D12** | El proxy corre en **Cloud Run**. | Se reusa el stack actual (Node/TypeScript), y la decisión es reversible. |
 | **D13** | **No hay cuentas legacy**: la app no está en producción. Se migra todo al modelo nuevo. | `entitlements` se elimina; no hay datos que preservar. |
+| **D15** | El **uso humano** puede pagarse con una **suscripción individual de $5/mes**; los **agentes siguen en prepago** por operación real. | El precio de referencia del mercado es Obsidian Sync ($4–5/mes por usuario). Un plan, mensual y cancelable; **no** es un tier ni un "incluye X": apaga la cuota y el saldo **solo** para escribir, colaborar y sincronizar. |
 
 ---
 
@@ -182,6 +185,54 @@ escribieran al tope humano, ≈ **$1.900/mes**. A ~$1,50 de ingreso por cuenta p
 El negocio depende de que la cuota gratuita sea barata y de que el uso pago sea fácil de
 activar, no de que "el free tier se sostenga solo".
 
+### 2.6 Suscripción individual ($5/mes, D15)
+
+El prepago puro funciona para agentes y automatizaciones, pero es antinatural para humanos:
+obliga a recargar a mano y a vigilar un taxímetro mientras se escribe. La suscripción cubre
+**uso humano**; los **agentes siguen en prepago por operación real**, donde el consumo es
+variable y legítimo. Precio de referencia del mercado: Obsidian Sync, $4–5/mes por usuario.
+
+| | Sin plan | Con plan ($5/mes) |
+|---|---|---|
+| Escritura humana (`humanOps`) | 6.000/día y después saldo | **sin tope diario, sin débito** |
+| Presencia y tiempo real | pago por uso (D1) | incluido |
+| Colaboración | cuota/saldo del dueño (D7) | incluida |
+| Sync de escritorio (D4) | saldo | incluido |
+| Operaciones de agente | 700/día y después saldo | **igual**: prepago, tarifario intacto |
+| Storage | 100 MB | **igual**: 100 MB (es válvula antabuso, no gancho) |
+
+**Un solo plan**, mensual y cancelable (`SUBSCRIPTION_PRICE_USD = 5`). No hay tiers: la
+suscripción no "incluye X" operaciones, apaga el medidor humano mientras esté activa.
+
+Estados (los cuatro se evalúan contra `currentPeriodEnd`, que manda el proveedor en
+absoluto — nunca se calcula sumando un mes de nuestro lado):
+
+| Estado | Qué pasó | Acceso |
+|---|---|---|
+| `active` | pagando | sí, hasta `currentPeriodEnd` |
+| `grace` | el último pago falló | sí, hasta `currentPeriodEnd` (el MoR reintenta) |
+| `cancelled` | canceló | sí, **hasta `currentPeriodEnd`**; después cae |
+| `expired` | terminó o se revocó | no: **degradación a la cuota gratuita**, nunca "sin acceso" (D9/D10) |
+
+**Dónde vive el entitlement.** `profiles/{uid}.subscription` = `{ status, currentPeriodEnd,
+provider, subscriptionId, cancelAtPeriodEnd, eventAt, updatedAt }`, escrito solo por el
+webhook del MoR en una transacción con una marca de idempotencia
+(`subscriptionEvents/{provider}_{eventId}`). Además viaja como **Custom Claim**
+(`subscription`, `subscriptionUntil` en segundos epoch) para que el proxy lo lea del token ya
+verificado **sin una lectura por operación**. El claim es absoluto: un token sin refrescar
+caduca solo y no puede dar acceso de más. Un webhook duplicado no duplica el período, y uno
+viejo que llega tarde no pisa el estado nuevo (`eventAt` fuera de orden se descarta).
+
+**Techo antiabuso.** Las operaciones cubiertas tienen un límite por minuto
+(`SUBSCRIBED_OPS_PER_MINUTE = 600`; un humano a 600 ms escribe ~100 bloques/min). Al cruzarlo
+la operación **no se rechaza**: deja de estar cubierta y se cobra con la cuota y el saldo
+como cualquier otra. El conteo es en memoria del proceso (no cuesta escrituras) y por eso es
+aproximado entre instancias de Cloud Run: corta un bucle, no factura.
+
+**Qué no cambia.** El muro de storage sigue igual (100 MB, es antabuso), las lecturas de los
+datos propios nunca se cobran (D9), y **nada se borra** al vencer. Los agentes CLI/MCP no
+miran la suscripción: su tarifario y su tope de 700/día son los mismos.
+
 ---
 
 ## 3. Arquitectura: el punto único de control
@@ -253,6 +304,8 @@ remitente.
 | `credits/{uid}/ledger/{id}` | solo servidor | entrada inmutable: cargo/recarga, motivo, `opId` |
 | `credits/{uid}/topups/{id}` | el usuario (solicitud) | `amountUsd`, `status: pending` |
 | `usage/{uid}/days/{YYYY-MM-DD}` | el cliente y el medidor de agentes | `humanOps`, `agentOps`, `writes`, `reads`, `deletes`, `storageBytes`: transparencia, nunca cobro |
+| `profiles/{uid}` | el cliente (nombre) y **solo el proxy** (`subscription`) | `name` y el entitlement del plan (D15) |
+| `subscriptionEvents/{provider}_{eventId}` | solo proxy | marca de idempotencia del webhook de suscripción |
 
 `credits` es de solo lectura para el dueño (`firestore.rules`: el saldo lo escribe el servidor
 con el Admin SDK). El débito ya lo hace el proxy.
@@ -263,9 +316,10 @@ con el Admin SDK). El débito ya lo hace el proxy.
 1. ACL: ¿puede este uid escribir este documento? (proxy, cacheado por doc)
 2. Pagador: dueño del documento o remitente, según D7
 3. Idempotencia: ¿opId ya aplicado? → responder ok sin cobrar
-4. Cuota: ¿humanOps + costo ≤ cuota gratuita? → aplicar, sumar, NO debitar
-5. Saldo: ¿balanceUsd ≥ costo? → aplicar, debitar, escribir ledger
-6. Ninguno: rechazar con estado explícito (free-exhausted | pay-exhausted)
+4. Suscripción: ¿el pagador tiene plan activo y está bajo el techo por minuto? → aplicar, NO debitar (D15)
+5. Cuota: ¿humanOps + costo ≤ cuota gratuita? → aplicar, sumar, NO debitar
+6. Saldo: ¿balanceUsd ≥ costo? → aplicar, debitar, escribir ledger
+7. Ninguno: rechazar con estado explícito (free-exhausted | pay-exhausted)
             + reservar el cobro de la última operación en vuelo (nunca negativo)
 ```
 
@@ -279,6 +333,7 @@ vuelo y se corta en la siguiente.
 | Estado | Disparador | Qué puede hacer el usuario | UI |
 |---|---|---|---|
 | `free` | dentro de la cuota | todo, en modo liviano | barra discreta en el diálogo de uso |
+| `subscribed` | plan activo (D15) | todo, sin tope diario ni débito humano | «Plan activo hasta {fecha}» + gestión/cancelación |
 | `free-exhausted` | `humanOps` al tope, día en curso | lectura cloud + escritura local | «Llegaste al tope de hoy. Se renueva a las 00:00 UTC **o** cargá $1.» |
 | `low` | saldo < $1 | todo | aviso de saldo bajo + botón de recarga |
 | `pay-exhausted` | saldo 0 | lectura cloud + escritura local | «Sin saldo» + export + cargar |
@@ -427,6 +482,8 @@ Un solo escenario end-to-end, en este orden. Es el criterio de aceptación de E1
 | 5 | Segundo usuario abre el link y escribe | se debita la cuota/saldo **del dueño**; el invitado no ve muro |
 | 6 | Cliente directo intenta escribir una nota | falla: `allow write: if false`. Solo el proxy escribe |
 | 7 | Un agente en bucle hace 700 tool calls | se corta en `agentOps` sin tocar `humanOps` ni el saldo humano |
+| 8 | Una cuenta con plan escribe 1 h seguida | `humanOps` no se mueve ni hay débito; el agente de la misma cuenta sigue pagando prepago |
+| 9 | El webhook de suscripción se entrega dos veces | el período queda en el mismo instante; no se duplica ni se extiende |
 
 Sin el 6, la cuota es una sugerencia. Sin el 2 y el 3, se pierden datos.
 
@@ -445,6 +502,12 @@ Sin el 6, la cuota es una sugerencia. Sin el 2 y el 3, se pierden datos.
   el ingreso depende de que el uso pago se active. Es más justo y más difícil de proyectar.
 - **Dependencia del MoR** para cada compra manual: el checkout tiene que ofrecer montos
   arbitrarios y packs; no hay mandato de tarjeta que lo haga desatendido.
+- **El plan mensual reintroduce un cargo fijo** que D3/D5 habían retirado. Se acepta porque
+  es una opción más (el prepago y la cuota gratis siguen), no la única puerta; el riesgo es
+  venderlo como si fuera obligatorio.
+- **El claim tarda hasta una hora** en llegar al proxy si el cliente no refresca el token (la
+  app lo fuerza al volver del checkout). Mientras tanto el plan no cobra de menos: cae en la
+  cuota gratuita, nunca en un rechazo.
 
 ---
 

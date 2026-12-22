@@ -10,6 +10,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { CREDIT_PACKS } from '../src/lib/credits'
+import { SUBSCRIPTION_PRICE_USD } from '../src/lib/subscription'
 import { MAX_TOP_UP_USD, MIN_TOP_UP_USD } from '../src/lib/usage'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -70,6 +71,13 @@ describe('the structured data search engines read', () => {
       expect(prepaid?.highPrice, file).toBe(String(MAX_TOP_UP_USD))
       expect(prepaid?.offerCount, file).toBe(CREDIT_PACKS.length)
       expect(prepaid?.priceCurrency, file).toBe('USD')
+      // El plan mensual (D15) también es una oferta del producto: si cambia el
+      // precio en `subscription.ts`, el resultado de búsqueda no puede mentir.
+      const plan = offers.find((offer) => offer.name === 'Monthly plan')
+      expect(plan, file).toBeDefined()
+      expect(plan?.price, file).toBe(SUBSCRIPTION_PRICE_USD.toFixed(2))
+      expect(plan?.priceCurrency, file).toBe('USD')
+      expect(plan?.priceSpecification?.billingDuration, file).toBe('P1M')
     }
   })
 

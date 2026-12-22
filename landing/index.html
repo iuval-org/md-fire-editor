@@ -28,6 +28,20 @@
         "offers": [
       { "@type": "Offer", "name": "Free daily quota", "price": "0", "priceCurrency": "USD" },
       {
+        "@type": "Offer",
+        "name": "Monthly plan",
+        "price": "5.00",
+        "priceCurrency": "USD",
+        "priceSpecification": {
+          "@type": "UnitPriceSpecification",
+          "price": "5.00",
+          "priceCurrency": "USD",
+          "billingDuration": "P1M",
+          "billingIncrement": 1,
+          "unitCode": "MON"
+        }
+      },
+      {
         "@type": "AggregateOffer",
         "name": "Prepaid credits",
         "lowPrice": "5",
@@ -412,9 +426,10 @@
             unit at published prices.
           </p>
           <p>
-            <strong>Subscriptions, coming next.</strong> An individual plan at 5 US dollars a month
-            and a team plan at 12 US dollars a month for up to 5 people, covering human writing,
-            collaboration and sync. They are not on sale yet; today there is no subscription to buy.
+            <strong>5 US dollars a month, if you write every day.</strong> The individual plan
+            lifts the daily cap with unlimited human writing, collaboration and sync, billed
+            monthly and cancellable any time; agents stay prepaid and per operation. A team plan at
+            12 US dollars a month for up to 5 people is planned and not on sale yet.
           </p>
           <p>
             The details, including the per-unit tariff, are on the

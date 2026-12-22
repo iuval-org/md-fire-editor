@@ -205,3 +205,121 @@ describe('diálogo de uso', () => {
     expect(host.querySelector('.usage-alert')).toBeNull()
   })
 })
+
+describe('plan mensual en el diálogo de uso', () => {
+  const PERIOD_END = '2026-12-23T10:00:00.000Z'
+  const dateLabel = new Date(PERIOD_END).toLocaleDateString('en-US', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })
+
+  it('sin proxy explica el plan en vez de ofrecer un botón muerto', () => {
+    const { host } = mount()
+    clickTab(host, 'Balance')
+    expect(host.textContent).toContain('$5.00 / month')
+    expect(host.textContent).toContain('Subscriptions open once card payments are enabled')
+    expect(host.textContent).not.toContain('Subscribe for')
+  })
+
+  it('ofrece el plan de $5 a quien no lo tiene', async () => {
+    const onSubscribe = vi.fn(async () => undefined)
+    const { host } = mount({ onSubscribe })
+    clickTab(host, 'Balance')
+
+    const button = [...host.querySelectorAll('button')].find((el) =>
+      el.textContent?.includes('Subscribe for $5.00/month')
+    )
+    expect(button).toBeTruthy()
+    act(() => button!.click())
+    expect(onSubscribe).toHaveBeenCalled()
+  })
+
+  it('con plan activo dice hasta cuándo y deja gestionarlo', async () => {
+    const onManageSubscription = vi.fn(async () => undefined)
+    const { host } = mount({
+      subscription: { status: 'active', currentPeriodEnd: PERIOD_END },
+      onSubscribe: async () => undefined,
+      onManageSubscription,
+    })
+    clickTab(host, 'Balance')
+
+    expect(host.textContent).toContain(`Active until ${dateLabel}`)
+    expect(host.textContent).toContain('Active')
+    expect(host.textContent).toContain('Renews every month')
+    // El badge del héroe deja de decir «Prepaid».
+    expect(host.querySelector('.usage-badge')?.textContent).toBe('Plan')
+    // No se ofrece comprar dos veces.
+    expect(host.textContent).not.toContain('Subscribe for')
+
+    const manage = [...host.querySelectorAll('button')].find((el) =>
+      el.textContent?.includes('Manage subscription')
+    )!
+    act(() => manage.click())
+    expect(onManageSubscription).toHaveBeenCalled()
+  })
+
+  it('cancelada conserva el acceso hasta el fin del período', () => {
+    const { host } = mount({
+      subscription: { status: 'cancelled', currentPeriodEnd: PERIOD_END, cancelAtPeriodEnd: true },
+    })
+    clickTab(host, 'Balance')
+    expect(host.textContent).toContain('Cancelled')
+    expect(host.textContent).toContain(`Active until ${dateLabel}`)
+    expect(host.textContent).toContain('drops to the free daily quota')
+  })
+
+  it('en gracia avisa del pago fallido y mantiene el acceso', () => {
+    const { host } = mount({
+      subscription: { status: 'grace', currentPeriodEnd: PERIOD_END },
+    })
+    clickTab(host, 'Balance')
+    expect(host.textContent).toContain('Payment failed')
+    expect(host.textContent).toContain(`stays active until ${dateLabel}`)
+  })
+
+  it('vencida vuelve a ofrecer el plan y dice qué pasó', () => {
+    const onSubscribe = vi.fn(async () => undefined)
+    const { host } = mount({
+      subscription: { status: 'cancelled', currentPeriodEnd: '2026-11-01T00:00:00.000Z' },
+      onSubscribe,
+      onManageSubscription: async () => undefined,
+    })
+    clickTab(host, 'Balance')
+
+    expect(host.textContent).toContain('Ended')
+    expect(host.textContent).toContain('free daily quota again')
+    expect(host.textContent).toContain('When the plan ends nothing is deleted')
+    expect(host.textContent).toContain('Subscribe for $5.00/month')
+    // Vencida no hay nada que gestionar.
+    expect(host.textContent).not.toContain('Manage subscription')
+  })
+})
+
+describe('el plan no deja ver un cargo que nadie debitó', () => {
+  const heavy: UsageTotals = {
+    ...usage,
+    writes: 20_000,
+    humanOps: 20_000,
+    deletes: 3_000,
+  }
+
+  it('sin plan, el uso sobre la cuota se muestra como cargo', () => {
+    const { host } = mount({ usage: heavy })
+    expect(host.querySelector('.usage-hero-value')?.textContent).toBe('$0.073')
+  })
+
+  it('con plan activo el cargo es cero y la escritura no tiene tope', () => {
+    const { host } = mount({
+      usage: heavy,
+      subscription: { status: 'active', currentPeriodEnd: '2026-12-23T10:00:00.000Z' },
+    })
+    expect(host.querySelector('.usage-hero-value')?.textContent).toBe('$0.00')
+    const meters = [...host.querySelectorAll<HTMLElement>('.quota-card')]
+    // El medidor humano dice «No limit»; el de agentes sigue con su tope.
+    expect(meters[1].textContent).toContain('No limit')
+    expect(meters[2].textContent).toContain(
+      FREE_TIER.agentOpsPerDay.toLocaleString('en-US')
+    )
+  })
+})

@@ -1,6 +1,6 @@
 // Router del proxy: sin framework, sin dependencias, testeable con objetos
 // request/response falsos o con el servidor HTTP real.
-import { creditTopUp } from './billing.mjs'
+import { applySubscriptionEvent, creditTopUp } from './billing.mjs'
 import {
   MAX_TOP_UP_USD,
   MIN_TOP_UP_USD,
@@ -106,6 +106,10 @@ export function createProxyHandler({
   allowedOrigins = [],
   logger = console,
   quota,
+  /** Escribe el Custom Claim del entitlement (D15); inyectable para tests. */
+  setClaim = null,
+  /** Techo antiabuso de las operaciones cubiertas por el plan. */
+  subscriptionLimiter = null,
 } = {}) {
   if (!store) throw new Error('createProxyHandler: falta store')
   if (typeof verifyIdToken !== 'function') throw new Error('createProxyHandler: falta verifyIdToken')
@@ -156,7 +160,12 @@ export function createProxyHandler({
           json(res, 200, { ok: true, ignored: true, event: event.eventName }, cors)
           return
         }
-        const result = await creditTopUp(store, { ...event, now: now() })
+        // Dos familias de evento: la recarga acredita saldo y la suscripción
+        // mantiene el entitlement (D15). Una transacción distinta cada una.
+        const result =
+          event.kind === 'subscription'
+            ? await applySubscriptionEvent(store, event, { now: now(), setClaim })
+            : await creditTopUp(store, { ...event, now: now() })
         json(res, 200, result, cors)
         return
       }
@@ -188,6 +197,10 @@ export function createProxyHandler({
           payload: opPayload,
           now: now(),
           quota,
+          // El claim de la suscripción viaja en el token verificado: el proxy
+          // no gasta una lectura por operación para saber si el plan está activo.
+          claims: identity.claims ?? null,
+          subscriptionLimiter,
         })
         sendOperation(res, result, cors)
         return
@@ -203,6 +216,23 @@ export function createProxyHandler({
         const session = await checkout.createPortalSession({
           uid: identity.uid,
           returnUrl: safeReturnUrl(payload.returnUrl, allowedOrigins),
+        })
+        json(res, 200, session, cors)
+        return
+      }
+
+      if (path === '/v1/billing/subscribe') {
+        if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        if (!checkout) throw new HttpError(503, 'checkout-not-configured')
+        if (checkout.subscriptionEnabled === false) {
+          throw new HttpError(503, 'subscription-not-configured')
+        }
+        const payload = parseJson(await readBody(req))
+        await checkout.ensureCustomer?.({ uid: identity.uid, email: identity.email })
+        const session = await checkout.createSubscriptionSession({
+          uid: identity.uid,
+          email: identity.email,
+          successUrl: safeReturnUrl(payload.successUrl, allowedOrigins),
         })
         json(res, 200, session, cors)
         return

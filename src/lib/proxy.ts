@@ -26,7 +26,7 @@ const base = ((import.meta.env.VITE_PROXY_URL as string | undefined) ?? '').repl
 
 export const proxyEnabled = base !== ''
 
-export type AccountState = 'free' | 'paid' | 'low' | QuotaState | 'admin'
+export type AccountState = 'free' | 'paid' | 'low' | 'subscribed' | QuotaState | 'admin'
 
 export interface Allowance {
   day: string
@@ -43,7 +43,18 @@ export interface Receipt {
   chargeUsd: number
   balanceUsd: number
   state: AccountState
+  /** D15: la operación la cubrió el plan mensual, no la cuota ni el saldo. */
+  subscribed?: boolean
   allowance: Allowance
+}
+
+export interface SubscriptionInfo {
+  status: 'active' | 'grace' | 'cancelled' | 'expired'
+  active: boolean
+  currentPeriodEnd: string | null
+  provider: string
+  cancelAtPeriodEnd: boolean
+  priceUsd: number
 }
 
 export interface Account {
@@ -56,6 +67,9 @@ export interface Account {
   storageLimit: number
   balanceUsd: number
   admin: boolean
+  /** D15: plan mensual activo (uso humano sin tope diario). */
+  subscribed?: boolean
+  subscription?: SubscriptionInfo | null
   state: AccountState
 }
 
@@ -181,11 +195,23 @@ export function deleteRemoteNote(noteId: string): Promise<DeleteReceipt> {
 }
 
 /** Sesión de checkout del MoR para cargar saldo (E6). */
-/** Portal de Polar: ahí el usuario guarda la tarjeta que usa la recarga automática. */
+/** Portal de Polar: ahí el usuario guarda la tarjeta, ve comprobantes y cancela el plan. */
 export function startPortal(): Promise<{ url: string; id: string }> {
   return call<{ url: string; id: string }>('/v1/billing/portal', {
     method: 'POST',
     body: JSON.stringify({ returnUrl: `${location.origin}/?portal=ok` }),
+  })
+}
+
+/**
+ * Checkout de la suscripción de $5/mes (D15). El entitlement lo escribe el
+ * webhook del MoR: al volver, la app refresca el token para que el proxy vea el
+ * claim sin esperar la hora que tarda Firebase en rotarlo.
+ */
+export function startSubscription(): Promise<{ url: string; id: string }> {
+  return call<{ url: string; id: string }>('/v1/billing/subscribe', {
+    method: 'POST',
+    body: JSON.stringify({ successUrl: `${location.origin}/?sub=ok` }),
   })
 }
 

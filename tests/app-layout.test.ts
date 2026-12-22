@@ -89,10 +89,10 @@ describe('the explanation page at /info/', () => {
     }
     expect(landing).toMatch(/Free daily quota/)
     expect(landing).toMatch(/packs of 5 or 20\s+US dollars/)
-    expect(landing).toMatch(/5 US dollars a month/)
-    expect(landing).toMatch(/12 US dollars a month/)
-    // Subscriptions are planned (#7, #8), not on sale: the page must say so.
-    expect(landing).toMatch(/not on sale yet/)
+    // #7 está a la venta y #8 no: la página tiene que decir cuál es cuál.
+    expect(landing).toMatch(/5 US dollars a month[^.]*\./)
+    expect(landing).toMatch(/team plan at\s+12 US dollars a month[^.]*not on sale yet/)
+    expect(landing).not.toMatch(/no subscription to buy/) // #7 ya se vende
     expect(landing).toMatch(/not end-to-end encrypted/)
   })
 
