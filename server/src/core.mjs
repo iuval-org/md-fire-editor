@@ -500,10 +500,6 @@ async function subscriptionCovers(tx, { senderUid, payerUid, claims, now, limite
 // ---------- la operación ----------
 
 /**
- * Ejecuta (y cobra) una operación sobre una nota, dentro de una única
- * transacción: si el cobro se rechaza, la escritura no ocurre.
- */
-/**
  * Identidad de agente verificada por el servidor. Los claims del ID token
  * (`claims.agent === true` o proveedor `anonymous`) mandan sobre cualquier
  * header o campo del payload. Fuera de eso, solo `actor: 'human'` (la marca de
@@ -518,6 +514,10 @@ export function isAgentIdentity({ actor = 'human', claims = null } = {}) {
   )
 }
 
+/**
+ * Ejecuta (y cobra) una operación sobre una nota, dentro de una única
+ * transacción: si el cobro se rechaza, la escritura no ocurre.
+ */
 export async function executeNoteOperation(store, input) {
   const {
     senderUid,

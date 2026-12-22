@@ -17,7 +17,7 @@ import {
   runTransaction,
 } from 'firebase/firestore'
 import { createProxyHandler } from '../../server/src/http.mjs'
-import { DELETE_FIELD } from '../../server/src/core.mjs'
+import { DELETE_FIELD, UPDATE_TIME } from '../../server/src/core.mjs'
 
 function toWebFirestore(value: unknown): unknown {
   if (value === DELETE_FIELD) return deleteField()
@@ -66,7 +66,18 @@ export async function startEmulatorProxy(env: RulesTestEnvironment) {
           fn({
             async get(path: string) {
               const snap = await t.get(doc(db, path))
-              return snap.exists() ? snap.data() : null
+              if (!snap.exists()) return null
+              const data = snap.data()
+              // Como el store real (server/src/firestore.mjs): el updateTime
+              // del documento es lo que compara expectedUpdateTime. Sin él, el
+              // proxy falla cerrado y el CLI recibe E_ETAG.
+              if (snap.updateTime) {
+                Object.defineProperty(data, UPDATE_TIME, {
+                  value: snap.updateTime,
+                  enumerable: false,
+                })
+              }
+              return data
             },
             set(path: string, data: Record<string, unknown>, opts?: { merge?: boolean }) {
               const payload = toWebFirestore(data) as Record<string, unknown>
