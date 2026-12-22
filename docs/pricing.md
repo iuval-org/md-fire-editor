@@ -121,13 +121,14 @@ tabla queda como registro del diagnóstico original, no como estado actual.
 ## 4. Modelo comercial (decidido)
 
 > **Superado por decisiones posteriores** (ver
-> [`prepaid-usage-model.md`](prepaid-usage-model.md) D1, D3 y D6): el **tiempo real pasa a ser
-> pago**, así que la «colaboración ilimitada» de §4A deja de ser gratuita; la gratuidad pasa
+> [`prepaid-usage-model.md`](prepaid-usage-model.md) D1, D3, D6 y D15): el **tiempo real pasa a
+> ser pago**, así que la «colaboración ilimitada» de §4A deja de ser gratuita; la gratuidad pasa
 > de **permanente** a **cuota diaria renovable** (100 MB + 6.000 operaciones humanas + 700 de
-> agente por día); y el cobro es
-> **por día** (uso sobre la cuota + margen), no un fee mensual. El saldo prepago de §4B se
-> mantiene, con mínimo de recarga $5 y vencimiento a 24 meses. Lo demás de esta sección sigue
-> siendo el registro de la decisión anterior.
+> agente por día); el cobro es
+> **por día** (uso sobre la cuota + margen), no un fee mensual; y el uso humano admite además
+> una **suscripción de $5/mes** (§4E). El saldo prepago de §4B se mantiene, con mínimo de
+> recarga $1 y vencimiento a 24 meses. Lo demás de esta sección sigue siendo el registro de la
+> decisión anterior.
 
 **Decisión:** cuota gratuita permanente + saldo prepago con top-up. La edición humana no
 se cobra; se cobra el volumen (agentes, storage extra, historial). Ver §6 para lo que ya
@@ -171,6 +172,30 @@ Stripe no opera desde Uruguay. Opciones: Merchant of Record (Paddle / Lemon Sque
 Polar, ~5 % + $0,50, resuelve IVA) o MercadoPago / dLocal local. El mínimo de $2 es
 caro: en $2 el fee se lleva 18 % (Stripe) a 30 % (MoR). Empujar packs de $5/$10 y
 aceptar $2 como mínimo configurable.
+
+### E. Suscripción individual ($5/mes) — D15
+
+El prepago puro es correcto para agentes y hostil para humanos: recargar a mano y mirar un
+taxímetro mientras se escribe no es un producto, es una planilla. Por eso el **uso humano**
+tiene una segunda puerta: **$5/mes**, mensual, cancelable, sin tiers (D15 de
+[`prepaid-usage-model.md`](prepaid-usage-model.md)).
+
+- **Qué cubre:** escritura humana sin tope diario ni débito, presencia/tiempo real,
+  colaboración y sync de escritorio.
+- **Qué no cubre:** operaciones de agente (siguen en prepago por operación real) y storage
+  (los 100 MB siguen igual: son válvula antabuso, no gancho comercial).
+- **Estados:** activa, en gracia (pago fallido, con acceso), cancelada (con acceso hasta
+  `currentPeriodEnd`) y vencida. Al vencer **degrada a la cuota gratuita**, nunca a «sin
+  acceso»: leer y exportar sobreviven y no se borra nada (D9/D10).
+- **Precio de referencia:** Obsidian Sync, $4–5/mes por usuario. El costo real de la cuenta
+  intensa es ≤ $0,20/mes (§2 del diseño), así que el margen del plan es > 90 % aun pagando el
+  fee del MoR.
+- **Mecánica de cobro:** producto recurrente en Polar junto a los packs de saldo. El webhook
+  `subscription.*` escribe `profiles/{uid}.subscription` y el Custom Claim; el proxy no cobra
+  ni consume cuota para escritura humana mientras el plan esté vigente, con un techo
+  antiabuso de 600 operaciones/minuto.
+- **Compatibilidad:** es una opción, no un reemplazo. La cuota gratuita y el saldo prepago
+  siguen siendo el camino por defecto y el único camino de los agentes.
 
 ---
 

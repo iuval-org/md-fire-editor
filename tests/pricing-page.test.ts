@@ -8,6 +8,7 @@ import {
   REFUND_WINDOW_DAYS,
 } from '../src/lib/credits'
 import { FREE_TIER } from '../src/lib/quota'
+import { SUBSCRIPTION_PRICE_USD } from '../src/lib/subscription'
 import {
   CREDIT_EXPIRY_MONTHS,
   LOW_BALANCE_USD,
@@ -108,6 +109,24 @@ describe('pricing page: the numbers are the ones we charge', () => {
     expect(page).toContain(`under $${LOW_BALANCE_USD.toFixed(2)}`)
     expect(page).toContain(`$${MIN_TOP_UP_USD}–$${CREDIT_PACKS.at(-1)}`)
     expect(page).toContain(`expires ${CREDIT_EXPIRY_MONTHS} months after purchase`)
+  })
+
+  it('publishes the monthly plan and stops claiming there is no subscription', () => {
+    // D15: el uso humano se puede pagar con $5/mes. La página decía «no
+    // subscription» y «prepaid only»; esa promesa ya no es cierta.
+    expect(page).toContain(`${money(SUBSCRIPTION_PRICE_USD)}<span class="pricesmall"> / month</span>`)
+    expect(page).toContain('Billed monthly through Polar, cancellable any time')
+    expect(page).toContain('Agents stay prepaid')
+    expect(page).not.toContain('There is no monthly fee and no plan to cancel')
+    expect(page).not.toContain('no recurring subscription')
+    expect(page).not.toContain('Prepaid only.')
+  })
+
+  it('states what happens when the plan ends', () => {
+    // El corte nunca es «sin acceso» (D9/D10): la página tiene que decirlo.
+    expect(page).toContain('Nothing is deleted when it ends')
+    expect(page).toContain('you drop to the free daily quota')
+    expect(page).toContain('Cancelling the plan never cuts you off')
   })
 
   it('publishes the free tier the app grants, one limit per use', () => {

@@ -1,4 +1,4 @@
-# Proxy prepago (Cloud Run) — E1, E2, E3, E6
+# Proxy prepago (Cloud Run) — E1, E2, E3, E6 y D15
 
 El proxy es el **punto único de control** de [`prepaid-usage-model.md`](prepaid-usage-model.md):
 recibe las escrituras del canal caliente, resuelve el ACL, cuenta la operación,
@@ -19,6 +19,7 @@ Código: `server/` (JS ESM, sin framework). Tests: `tests/proxy-core.test.ts`,
 | **E2** cerrar escrituras directas | **hecho, apagado** | Interruptor `config/proxy.enforced` en las rules: bloques y `body` update. Se prende después del despliegue. |
 | **E3** cuota + débito + libro | **hecho** | `allowance/{uid}/days/{d}`, débito del saldo, libro inmutable, idempotencia por `opId`, reserva por operación (nunca negativo) y aviso de saldo bajo en el cliente. |
 | **E6** checkout MoR | **hecho (Polar)** | Checkout con precio ad-hoc por pack, webhook `order.paid` con Standard Webhooks, packs $1/$5/$20 y vencimiento a 24 meses. |
+| **D15** suscripción $5/mes | **hecho** | Producto recurrente, webhook `subscription.*`, entitlement en `profiles/{uid}.subscription` + Custom Claim, y escritura humana sin cuota ni débito (con techo antiabuso). Los agentes siguen en prepago. |
 | E4 agents/MCP por el proxy | pendiente | Hoy los agentes escriben por REST con su propio token. |
 | **E5** storage exacto + compactación server-side | **parcial** | El stock se mueve en cada `body` y en cada `DELETE` de nota; la compactación (manifest + borrados) ya la escribe el proxy, cobrando los borrados. Falta el cargo mensual por MB extra. |
 | E7 retirar `usage`/copy | pendiente | `usage` sigue siendo el contador de transparencia del cliente. |
@@ -37,7 +38,8 @@ Todas las rutas salvo el health check y el webhook piden
 | `POST` | `/v1/notes/{noteId}/compact` | `{ opId, compact: { blockIds, manifest } }` | recibo (hasta 400 borrados por mensaje) |
 | `DELETE` | `/v1/notes/{noteId}` | — | `{ ok, id, kind: "delete", idempotent, deleted, freedBytes }` |
 | `POST` | `/v1/billing/checkout` | `{ amountUsd, successUrl? }` ($1 a $100) | `{ url, id, amountUsd }` |
-| `POST` | `/v1/billing/portal` | `{ returnUrl? }` | `{ url, id }` (portal de Polar para guardar la tarjeta) |
+| `POST` | `/v1/billing/portal` | `{ returnUrl? }` | `{ url, id }` (portal de Polar: tarjeta, comprobantes y cancelar el plan) |
+| `POST` | `/v1/billing/subscribe` | `{ successUrl? }` | `{ url, id }` (checkout del plan de $5/mes, D15) |
 | `POST` | `/v1/billing/webhook` | evento del MoR (crudo) | `{ ok, idempotent }` |
 
 Recibo:
@@ -50,6 +52,7 @@ Recibo:
   "idempotent": false,
   "chargeUsd": 0,
   "balanceUsd": 5,
+  "subscribed": false,
   "state": "free",
   "allowance": { "day": "2026-11-23", "humanOps": 1, "opsUsed": 1, "writes": 1, "deletes": 0,
                  "quota": 6000, "remaining": 5999, "renewsAt": "2026-11-24T00:00:00.000Z" }
@@ -63,6 +66,10 @@ Rechazos (no escriben nada, `402`):
 | `no-funds` | `free-exhausted` | tope diario y nunca hubo saldo |
 | `no-funds` | `pay-exhausted` | tope diario y el saldo se terminó |
 | `storage-over` | `storage-over` | la escritura cruza los 100 MB |
+
+Con el plan activo (D15) la escritura humana no se rechaza por cuota ni por saldo: el recibo
+llega con `subscribed: true` y `state: "subscribed"`, y `allowance.humanOps` no se mueve. El
+muro de storage sí sigue aplicando (es antabuso, no facturación).
 
 `403 forbidden` = el ACL de la nota (o de su carpeta) no le da escritura al
 remitente; `404 note-not-found`; `400` = payload inválido (no se cobra).
@@ -97,13 +104,18 @@ lo sanea el cliente y las etiquetas de Obsidian aceptan unicode y mayúsculas.
 2. **Pagador = `note.ownerId`**, no el remitente (D7: el invitado gasta la cuota
    y el saldo del dueño).
 3. Idempotencia: el `opId` es el id del bloque; un reenvío no vuelve a cobrar.
-4. Cuota: 6.000 operaciones de **escritura humana**/día UTC. Un op que cruza el tope se
+4. Suscripción: si el **pagador** tiene plan activo (D15) y está bajo el techo
+   antiabuso de 600 operaciones/minuto, se aplica sin consumir cuota ni saldo. El
+   entitlement se lee del claim del token verificado (`subscriptionUntil`), así que
+   esta decisión no cuesta una lectura; para un invitado se lee una vez
+   `profiles/{dueño}` porque paga el dueño (D7). Sin plan, se sigue al paso 5.
+5. Cuota: 6.000 operaciones de **escritura humana**/día UTC. Un op que cruza el tope se
    cobra solo por la parte que cruza. Las 700 operaciones de agente/día son otro contador
    (`agentOps`, en `usage/{uid}/days`): las mide la CLI/MCP y no pasan por el proxy.
-5. Saldo: se debita en la **misma transacción** que aplica la escritura
+6. Saldo: se debita en la **misma transacción** que aplica la escritura
    (no hay camino donde se cobre sin escribir ni se escriba sin cobrar).
-6. Sin cuota ni saldo: rechazo con estado explícito; nunca saldo negativo.
-7. Aviso de saldo bajo: si `balanceUsd` queda bajo $1 el recibo trae `state: 'low'`
+7. Sin cuota ni saldo: rechazo con estado explícito; nunca saldo negativo.
+8. Aviso de saldo bajo: si `balanceUsd` queda bajo $1 el recibo trae `state: 'low'`
    y el cliente muestra el aviso. No hay cobro automático: la recarga la pide el
    usuario.
 
@@ -132,7 +144,9 @@ llega el webhook `order.paid`, con el mismo `creditTopUp` idempotente por
 | `credits/{uid}` | `balanceUsd`, `totalToppedUpUsd`, `expiresAt` (24 meses) |
 | `credits/{uid}/ledger/{id}` | asiento inmutable: `usage` (−) o `topup` (+) |
 | `proxyOps/{uid}_{opId}` | recibo de idempotencia de `body` |
-| `payments/{provider}_{eventId}` | idempotencia del webhook |
+| `payments/{provider}_{eventId}` | idempotencia del webhook de `order.paid` |
+| `profiles/{uid}` | `subscription` (D15): lo escribe solo el webhook; el cliente puede cambiar `name` y nunca ese campo (rules) |
+| `subscriptionEvents/{provider}_{eventId}` | idempotencia del webhook de suscripción |
 
 Desvío documentado respecto de §3.5: el stock de storage vive en
 `allowance/{uid}`, no repetido por día — un stock por día no significa nada y se
@@ -197,10 +211,13 @@ Variables:
 | `POLAR_ACCESS_TOKEN` | OAT de Polar (`polar_oat_…`), scope `checkouts:write` (E6) |
 | `POLAR_CUSTOM_PRODUCT_ID` | producto "Firemd Credits" con precio libre (`custom`, mínimo $1) |
 | `POLAR_PRODUCT_1/5/20` | opcional: un producto por pack, si algún día se vuelve a precios fijos |
+| `POLAR_SUBSCRIPTION_PRODUCT` | producto **recurrente** mensual de $5 (D15). Sin él, `/v1/billing/subscribe` responde 503 |
 | `POLAR_WEBHOOK_SECRET` | secreto del endpoint (`whsec_…`), firma Standard Webhooks |
 | `POLAR_SERVER` | `production` (default) o `sandbox` |
 
-La service account necesita `roles/datastore.user` y `roles/firebaseauth.viewer`.
+La service account necesita `roles/datastore.user` y `roles/firebaseauth.viewer`, y para
+escribir el Custom Claim del plan (`setCustomUserClaims`) también
+`roles/firebaseauth.admin`.
 
 ### 5.1 Provisionar el MoR (Polar)
 
@@ -212,10 +229,15 @@ polar auth login --production
 # Un producto con precio libre: el monto lo elige el usuario en la app
 polar products create --name "Firemd Credits" --visibility private \
   --prices '[{"amount_type":"custom","minimum_amount":100,"maximum_amount":10000,"preset_amount":500}]' --json
-# Webhook: solo order.paid, formato raw, a la ruta del proxy
+# Producto recurrente del plan de $5/mes (D15): mensual y cancelable
+polar products create --name "FireMD Plan" --visibility private \
+  --prices '[{"amount_type":"fixed","price_amount":500,"recurring_interval":"month"}]' --json
+# Webhook: saldo y suscripción, formato raw, a la ruta del proxy
 polar webhooks create_webhook_endpoint \
   --url https://firemd-proxy-XXX.southamerica-east1.run.app/v1/billing/webhook \
-  --name "FireMD proxy" --format raw --events order.paid --json   # imprime el whsec_
+  --name "FireMD proxy" --format raw \
+  --events order.paid subscription.created subscription.active subscription.updated \
+         subscription.canceled subscription.revoked subscription.past_due --json  # imprime el whsec_
 # Token de la organización para el proxy
 polar auth token --scope checkouts:write
 ```
@@ -238,6 +260,27 @@ editar el producto en el dashboard.
 El saldo se acredita con el **neto** de la orden (`net_amount`), sin impuestos ni
 descuentos, para que el saldo sea exactamente el valor del pack. `allow_discount_codes`
 va en `false` para que el monto no se pueda manipular desde el checkout.
+
+**El plan es otro producto y otro evento.** Su checkout manda
+`metadata: { uid, kind: 'subscription' }` y el `order.paid` de esa compra **no** acredita
+saldo (el adaptador lo ignora si trae `subscription_id`). Lo que mantiene el plan es
+`subscription.*`:
+
+| Evento | Estado resultante (D15) |
+|---|---|
+| `subscription.created` / `.active` / `.uncanceled` / `.resumed` | `active` |
+| `subscription.updated` | el de `data.status` (`active`, `past_due`, `canceled`…) |
+| `subscription.past_due` / `.paused` | `grace` (sigue con acceso) |
+| `subscription.canceled` | `cancelled` (acceso hasta `current_period_end`) |
+| `subscription.revoked` | `expired` (sin acceso al plan; cae a la cuota gratis) |
+
+El período se toma **absoluto** de `data.current_period_end`, nunca se calcula sumando un
+mes: dos entregas del mismo evento escriben el mismo instante. Cada evento deja su marca en
+`subscriptionEvents/{provider}_{eventId}` y un evento con `eventAt` anterior al último
+aplicado se descarta (`stale: true`), así un reintento fuera de orden no pisa el estado
+nuevo. Después de la transacción el proxy escribe el Custom Claim
+(`subscription`, `subscriptionUntil`); si eso falla, el webhook responde 5xx para que Polar
+reintente: el claim es el camino rápido del proxy y no puede quedar mintiendo.
 
 ```bash
 # 2. Cliente: el proxy pasa a ser el escritor
