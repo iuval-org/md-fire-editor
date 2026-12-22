@@ -34,6 +34,9 @@ const spec = JSON.parse(readFileSync(resolve(ROOT, 'firestore.indexes.json'), 'u
 const TTL_FIELDS = [
   { collectionGroup: 'events', fieldPath: 'expireAt' },
   { collectionGroup: 'presence', fieldPath: 'updatedAt' },
+  // Recibos de idempotencia del proxy (`proxyOps/{uid}_{opId}`): sin TTL se
+  // acumulan para siempre.
+  { collectionGroup: 'proxyOps', fieldPath: 'expireAt' },
 ] as const
 
 describe('the firestore index spec', () => {
