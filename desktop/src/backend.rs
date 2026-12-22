@@ -1,5 +1,6 @@
 //! El contrato entre el motor de sincronización y la nube, y su implementación
-//! real sobre Firestore REST.
+//! real: lecturas por Firestore REST y escrituras de cuerpo por el proxy prepago
+//! (`crate::proxy`).
 //!
 //! El motor sólo conoce este trait, así que los tests corren contra un backend en
 //! memoria: nada de red, mismo comportamiento.
@@ -10,6 +11,7 @@ use crate::auth;
 use crate::error::{AppError, Result};
 use crate::firestore::{Document, Query, RestStore, Transform, Value, Write};
 use crate::model::{etag_of, Folder, NoteBody, NoteKind, NoteMeta, NoteWrite};
+use crate::proxy::{self, BodyWriter, ProxyClient};
 use crate::tags::extract_tags;
 
 #[derive(Debug, Clone)]
@@ -63,7 +65,10 @@ pub trait Backend {
 
 /// Límites y validación de cuerpos, iguales a `core.mjs`.
 pub fn validate_body(kind: NoteKind, markdown: &str) -> Result<()> {
-    let length = markdown.chars().count();
+    // El proxy mide el cuerpo en unidades UTF-16 (`markdown.length` en JS), no
+    // en caracteres: un emoji cuenta 2. Medir distinto acá haría que la nota
+    // pase el chequeo local y la nube la rechace recién con un `400`.
+    let length = markdown.encode_utf16().count();
     match kind {
         NoteKind::Canvas => {
             let parsed: serde_json::Value = serde_json::from_str(markdown)
@@ -121,6 +126,10 @@ fn percent_encode(input: &str) -> String {
 
 pub struct FirestoreBackend {
     store: RestStore,
+    /// El cuerpo se escribe por el proxy prepago: es el único camino que sigue
+    /// funcionando con `config/proxy.enforced` y el único que se mide.
+    writer: Box<dyn BodyWriter + Send>,
+    /// Base del proxy para adjuntos binarios: `None` los deja deshabilitados.
     proxy_url: Option<String>,
     http: reqwest::blocking::Client,
 }
@@ -139,36 +148,28 @@ impl FirestoreBackend {
                 "no se pudo determinar la identidad del agente".into(),
             ));
         }
-        let proxy_url = std::env::var("FIREMD_PROXY_URL")
-            .ok()
-            .map(|value| value.trim().trim_end_matches('/').to_string())
-            .filter(|value| !value.is_empty());
+        let store = RestStore::new(&project, &token, &creds.uid)?;
+        Self::from_store(store)
+    }
+
+    pub fn from_store(store: RestStore) -> Result<Self> {
+        // Mismo ID token que Firestore: una sola sesión y una sola renovación.
+        let writer = ProxyClient::new(&proxy::base_url(), &store.token)?;
+        // Los adjuntos usan la misma base que el push: una sola definición de
+        // la URL del proxy (`FIREMD_PROXY_URL` o el rewrite del sitio).
         let http = reqwest::blocking::Client::builder()
             .timeout(std::time::Duration::from_secs(45))
             .build()?;
         Ok(Self {
-            store: RestStore::new(&project, &token, &creds.uid)?,
-            proxy_url,
+            store,
+            writer: Box::new(writer),
+            proxy_url: Some(proxy::base_url()),
             http,
         })
     }
 
-    pub fn from_store(store: RestStore) -> Self {
-        let proxy_url = std::env::var("FIREMD_PROXY_URL")
-            .ok()
-            .map(|value| value.trim().trim_end_matches('/').to_string())
-            .filter(|value| !value.is_empty());
-        let http = reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(45))
-            .build()
-            .unwrap_or_else(|_| reqwest::blocking::Client::new());
-        Self {
-            store,
-            proxy_url,
-            http,
-        }
-    }
-
+    /// Apunta los adjuntos a otra base (los tests usan un servidor local);
+    /// `None` deshabilita la sincronización binaria.
     pub fn with_proxy_url(mut self, proxy_url: Option<String>) -> Self {
         self.proxy_url = proxy_url
             .map(|value| value.trim().trim_end_matches('/').to_string())
@@ -268,40 +269,16 @@ impl Backend for FirestoreBackend {
     ) -> Result<NoteWrite> {
         validate_body(note.kind, markdown)?;
 
+        // La lectura sigue siendo directa: las lecturas nunca se cobran (D9) y
+        // es la que da el etag con el que se detecta una edición remota.
         let current = self.read_body(note)?;
-        let actual = etag_of(&current.markdown, note.version);
-        if let Some(expected) = expected_etag {
-            if expected != actual {
-                return Err(AppError::Etag(actual));
-            }
-        }
-
-        let next_version = note.version + 1;
-        let bytes = markdown.chars().count() as i64;
-        let tags: Vec<Value> = match note.kind {
-            NoteKind::Canvas => Vec::new(),
-            NoteKind::Note => extract_tags(markdown).into_iter().map(Value::Str).collect(),
-        };
-
-        let writes = vec![
-            Write::new(format!("notes/{}/body", note.id), "main")
-                .set("markdown", Value::Str(markdown.to_string()))
-                .set("bytes", Value::Int(bytes))
-                .set("version", Value::Int(next_version))
-                .transform("updatedAt", Transform::ServerTimestamp),
-            Write::new("notes", &note.id)
-                .set("markdownBytes", Value::Int(bytes))
-                .set("tags", Value::Array(tags))
-                .transform("version", Transform::Increment(1))
-                .transform("updatedAt", Transform::ServerTimestamp)
-                .update_time(note.update_time.clone()),
-        ];
-        self.store.commit(&writes)?;
-
-        Ok(NoteWrite {
-            id: note.id.clone(),
-            etag: etag_of(markdown, next_version),
-        })
+        proxy::push_body(
+            self.writer.as_ref(),
+            note,
+            &current,
+            markdown,
+            expected_etag,
+        )
     }
 
     fn create_note(
@@ -430,7 +407,13 @@ impl Backend for FirestoreBackend {
             .get(&url)
             .header("Authorization", format!("Bearer {}", self.store.token))
             .send()?;
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
+        // `404`: el adjunto no está en la nube. `503`: el despliegue no tiene
+        // storage de blobs (`attachments-not-configured`). En los dos casos el
+        // adjunto simplemente no está disponible, no es un error del ciclo.
+        if matches!(
+            response.status(),
+            reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::SERVICE_UNAVAILABLE
+        ) {
             return Ok(None);
         }
         if !response.status().is_success() {
@@ -464,6 +447,11 @@ impl Backend for FirestoreBackend {
             .header("X-Attachment-Name", percent_encode(name))
             .body(bytes.to_vec())
             .send()?;
+        // Sin storage de blobs en el despliegue no hay nada que subir: el
+        // adjunto queda local en vez de aparecer como error en cada push.
+        if response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+            return Ok(None);
+        }
         if !response.status().is_success() {
             let status = response.status();
             let detail = response.text().unwrap_or_default();
@@ -521,6 +509,15 @@ mod tests {
     #[test]
     fn una_nota_gigante_se_rechaza() {
         let big = "a".repeat(250_001);
+        assert!(validate_body(NoteKind::Note, &big).is_err());
+    }
+
+    #[test]
+    fn el_techo_se_mide_como_el_proxy() {
+        // 125.001 emojis son 125.001 caracteres pero 250.002 unidades UTF-16,
+        // que es lo que mira `markdown.length` en el proxy.
+        let big = "😀".repeat(125_001);
+        assert!(big.chars().count() < 250_000);
         assert!(validate_body(NoteKind::Note, &big).is_err());
     }
 }

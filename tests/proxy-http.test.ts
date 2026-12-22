@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createProxyHandler } from '../server/src/http.mjs'
 import { createMemoryStore } from '../server/src/memory.mjs'
 import { FREE_HUMAN_OPS } from '../server/src/core.mjs'
+import { clientIp, createProxyRateLimiters, createRateLimiter } from '../server/src/rateLimit.mjs'
 
 const now = new Date('2026-11-23T10:00:00.000Z')
 const DAY = '2026-11-23'
@@ -54,12 +55,15 @@ async function start(seed: Record<string, unknown> = {}, options: Record<string,
   const handler = createProxyHandler({
     store,
     verifyIdToken: async (token: string) => {
-      if (token === 'good') return { uid: 'owner', email: 'o@x' }
+      if (token === 'good') return { uid: 'owner', email: 'o@x', emailVerified: true }
+      if (token === 'unverified') return { uid: 'owner', email: 'o@x', emailVerified: false }
+      if (token === 'other') return { uid: 'other', email: 'other@x', emailVerified: true }
       // Token con el claim del plan (D15): el proxy no lee nada extra.
       if (token === 'sub') {
         return {
           uid: 'owner',
           email: 'o@x',
+          emailVerified: true,
           claims: { subscription: true, subscriptionUntil: Math.floor(now.getTime() / 1000) + 30 * 86_400 },
         }
       }
@@ -78,7 +82,7 @@ async function start(seed: Record<string, unknown> = {}, options: Record<string,
 }
 
 afterEach(async () => {
-  if (!server) return
+  if (!server?.listening) return
   const address = server.address()
   await new Promise<void>((resolve) => server.close(() => resolve()))
   expect(address).not.toBeNull()
@@ -166,6 +170,20 @@ describe('proxy HTTP', () => {
     expect(receipt.allowance.humanOps).toBe(3)
     expect(store.docs.get('notes/n1/body/main')).toMatchObject({ markdown: '# hola' })
     expect(store.docs.get('notes/n1')).toMatchObject({ title: 'Nueva' })
+  })
+
+  it('el body con expectedVersion viejo responde 409 sin escribir', async () => {
+    // El escritorio manda la versión que leyó: si el remoto ya cambió, no pisa.
+    await start({ 'notes/n1': noteDoc({ version: 4 }) })
+    const response = await post('/v1/notes/n1/body', {
+      opId: 'op_bodyconflict',
+      body: { markdown: 'editado', version: 5, expectedVersion: 2 },
+    })
+    const body = await response.json()
+
+    expect(response.status).toBe(409)
+    expect(body).toMatchObject({ ok: false, error: 'version-conflict', version: 4 })
+    expect(store.docs.has('notes/n1/body/main')).toBe(false)
   })
 
   it('acepta el prefijo /api de la rewrite de Hosting', async () => {
@@ -462,5 +480,87 @@ describe('suscripción individual por HTTP (D15)', () => {
       state: 'subscribed',
       subscription: { status: 'grace', active: true, currentPeriodEnd: periodEnd, priceUsd: 5 },
     })
+  })
+})
+
+describe('antabuso HTTP (#20)', () => {
+  it('rechaza con 403 a una cuenta sin email verificado que intenta usar cuota gratis', async () => {
+    await start()
+    const response = await post('/v1/notes/n1/blocks', { opId: 'op_unverified1', block }, 'unverified')
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({
+      ok: false,
+      error: 'email-not-verified',
+      state: 'email-unverified',
+    })
+    expect(store.docs.has('notes/n1/updates/op_unverified1')).toBe(false)
+
+    const account = await fetch(`${base}/v1/account`, { headers: { Authorization: 'Bearer unverified' } })
+    expect(await account.json()).toMatchObject({
+      emailVerified: false,
+      quota: 0,
+      remaining: 0,
+      state: 'email-unverified',
+    })
+  })
+
+  it('devuelve 429 ante una ráfaga en /v1/billing/checkout', async () => {
+    await start()
+    for (let i = 0; i < 10; i++) {
+      const ok = await post('/v1/billing/checkout', { amountUsd: 5 })
+      expect(ok.status).toBe(200)
+    }
+    const limited = await post('/v1/billing/checkout', { amountUsd: 5 })
+    expect(limited.status).toBe(429)
+    expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0)
+    expect(await limited.json()).toMatchObject({ error: 'rate-limited' })
+
+    // Otro UID desde otra IP no queda bloqueado por la ráfaga del primero.
+    const other = await post('/v1/billing/checkout', { amountUsd: 5 }, 'other', {
+      'x-forwarded-for': '203.0.113.20',
+    })
+    expect(other.status).toBe(200)
+  })
+
+  it('limita también ráfagas en /v1/billing/portal', async () => {
+    const ensureCustomer = vi.fn(async () => 'cus_1')
+    const createPortalSession = vi.fn(async () => ({ url: 'https://polar.sh/portal/abc', id: 'cs_1' }))
+    await start({}, { checkout: { ...checkout, ensureCustomer, createPortalSession } })
+    for (let i = 0; i < 10; i++) {
+      expect((await post('/v1/billing/portal', {})).status).toBe(200)
+    }
+    expect((await post('/v1/billing/portal', {})).status).toBe(429)
+  })
+
+  it('limita ráfagas en notas por UID e IP y se resetea al vencer la ventana', async () => {
+    let clock = now.getTime()
+    const rateLimiters = createProxyRateLimiters({
+      now: () => clock,
+      config: {
+        notes: {
+          perUid: { limit: 2, windowMs: 60_000 },
+          perIp: { limit: 3, windowMs: 60_000 },
+        },
+      },
+    })
+    await start({}, { rateLimiters })
+    expect((await post('/v1/notes/n1/blocks', { opId: 'op_rl00000001', block })).status).toBe(200)
+    expect((await post('/v1/notes/n1/blocks', { opId: 'op_rl00000002', block })).status).toBe(200)
+    expect((await post('/v1/notes/n1/blocks', { opId: 'op_rl00000003', block })).status).toBe(429)
+
+    // Avanza la ventana y vuelve a permitir.
+    clock += 60_000
+    expect((await post('/v1/notes/n1/blocks', { opId: 'op_rl00000004', block })).status).toBe(200)
+  })
+
+  it('clientIp usa el último salto de X-Forwarded-For para evitar spoofing', () => {
+    expect(
+      clientIp({ headers: { 'x-forwarded-for': '198.51.100.1, 203.0.113.9' }, socket: { remoteAddress: '10.0.0.1' } })
+    ).toBe('203.0.113.9')
+    expect(clientIp({ headers: {}, socket: { remoteAddress: '127.0.0.1' } })).toBe('127.0.0.1')
+
+    const limiter = createRateLimiter({ limit: 1, windowMs: 1000, now: () => 0 })
+    expect(limiter.check('a').allowed).toBe(true)
+    expect(limiter.check('a')).toMatchObject({ allowed: false, retryAfterSec: 1 })
   })
 })

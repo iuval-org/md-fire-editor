@@ -107,6 +107,35 @@ Límites conocidos:
 - Los tags denormalizados se recalculan al subir, igual que en el CLI (en minúsculas).
 - El canvas se sube como JSON completo; no hay merge por nodo.
 
+## Escrituras por el proxy prepago
+
+El **push** no escribe Firestore directo: manda el cuerpo a `POST /v1/notes/{id}/body`
+del proxy prepago ([`docs/proxy.md`](../docs/proxy.md) §2) con el ID token de la sesión y
+un `opId` derivado del contenido. Consecuencias:
+
+- Funciona con `config/proxy.enforced` prendido, que deniega el `body` update directo.
+- La operación **se mide**: cuota diaria o saldo del dueño de la nota (D16: el sync de
+  escritorio no lo cubre el plan).
+- La precondición `expectedVersion` evita pisar una edición remota que llegó entre la
+  lectura y el envío. Si el proxy responde `409`, se guarda `<nota>.conflicto-…` y el
+  original vuelve a la versión de la nube, igual que con un etag viejo.
+- Un reintento del mismo archivo no se cobra dos veces: el `opId` depende del contenido.
+
+Con **403** la app avisa que no hay permiso para esa nota. Con **402** (cuota agotada,
+sin saldo o storage lleno) el motor **no toca el archivo local**: lo deja pendiente en
+`.firemd/manifest.json` (la entrada conserva `etag`/`sha` y suma `pending: true` +
+`pendingReason`) y la bandeja dice «sin cuota / saldo». Cuando la cuota se renueva o llega
+el saldo, el ciclo siguiente lo sube solo.
+
+Las **lecturas** siguen yendo por Firestore (nunca se cobran, D9) y el **pull** sigue
+siendo cada 15 s hasta que el proxy tenga canal realtime: esa es la fase 2 de D4, fuera
+de este cambio. Crear una nota nueva sigue escribiendo nota + cuerpo en un solo commit
+directo, porque el proxy todavía no tiene endpoint de creación y las reglas lo permiten
+con el corte prendido.
+
+`FIREMD_PROXY_URL` pisa la URL del proxy (por defecto
+`https://md-sync-app.web.app/api`, la rewrite de Hosting al servicio de Cloud Run).
+
 ## Estructura
 
 ```
@@ -114,6 +143,7 @@ desktop/
   src/
     auth.rs        identidad anónima + refresh del ID token (comparte credenciales con el CLI)
     firestore.rs   cliente REST mínimo: codec de valores, queries, commit con precondición
+    proxy.rs       push metrado por el proxy prepago (opId + expectedVersion, 402/409)
     core del sync  vault.rs (carpeta + manifiesto), sync.rs (pull/push/cycle), backend.rs
     commands.rs    puente con la UI (Tauri commands)
     lib.rs         ventana, bandeja, arranque

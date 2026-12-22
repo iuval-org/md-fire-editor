@@ -8,7 +8,10 @@
 //!   - el pull no toca archivos con cambios locales sin subir.
 //!
 //! La diferencia con el CLI es el orden: acá un ciclo hace pull y después push,
-//! para que la app pueda sincronizar sola cada pocos segundos.
+//! para que la app pueda sincronizar sola cada pocos segundos. Las escrituras
+//! del push pasan por el proxy prepago (`crate::proxy`): con
+//! `config/proxy.enforced` Firestore ya no las acepta, y así la operación se
+//! mide (cuota y saldo) en vez de ser gratis e ilimitada.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -17,7 +20,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::backend::{title_from_markdown, Backend};
-use crate::error::Result;
+use crate::error::{QuotaWall, Result};
 use crate::model::{etag_of, NoteKind};
 use crate::vault::{
     conflict_path, content_hash, file_mtime_ms, from_slash, is_conflict_copy, list_attachments,
@@ -48,6 +51,13 @@ pub struct PushReport {
     pub conflicts: Vec<Conflict>,
     pub skipped: Vec<String>,
     pub errors: Vec<String>,
+    /// La nube dejó de aceptar escrituras: cuota agotada, sin saldo o tope de
+    /// almacenamiento. No es un error: los archivos quedan pendientes y se
+    /// suben solos cuando el muro se levante.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused: Option<QuotaWall>,
+    /// Archivos con cambios locales que quedaron esperando en el manifiesto.
+    pub pending: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -244,6 +254,11 @@ pub fn pull(backend: &dyn Backend, dir: &Path, prune: bool) -> Result<PullReport
 }
 
 /// Disco → nube. Sólo sube archivos que el agente ya puede ver.
+///
+/// Las escrituras van por el proxy: un `402` no es un fallo, es el muro de
+/// cuota. Cuando aparece, el archivo local **no se toca**, la entrada queda
+/// marcada `pending` en `.firemd/manifest.json` y el ciclo deja de intentar
+/// otras escrituras (todas fallarían igual).
 pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
     let folders = backend.folders()?;
     let mut manifest = read_manifest(dir);
@@ -324,6 +339,14 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
                     continue;
                 }
 
+                // Ya sabemos que la nube no acepta escrituras: no se gasta una
+                // operación (ni una espera de red) para el resto de los archivos.
+                if let Some(wall) = &report.paused {
+                    manifest.insert(&path, mark_pending(&entry, wall));
+                    report.pending += 1;
+                    continue;
+                }
+
                 let note = match backend.note(&entry.id)? {
                     Some(note) => note,
                     None => {
@@ -335,6 +358,7 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
                 };
                 match backend.replace_body(&note, &content, entry.etag.as_deref()) {
                     Ok(written) => {
+                        // Entrada nueva: se limpia cualquier marca de pendiente.
                         let next = ManifestEntry::new(written.id, Some(written.etag), &path, mtime)
                             .with_sha(Some(content_hash(&content)));
                         manifest.insert(&path, next);
@@ -366,7 +390,16 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
                             conflict,
                         });
                     }
-                    Err(error) => report.errors.push(format!("{path}: {error}")),
+                    Err(error) => match error.quota().cloned() {
+                        Some(wall) => {
+                            // El archivo se queda como está y la entrada conserva
+                            // el etag/sha de la nube: es la marca de pendiente.
+                            manifest.insert(&path, mark_pending(&entry, &wall));
+                            report.pending += 1;
+                            report.paused = Some(wall);
+                        }
+                        None => report.errors.push(format!("{path}: {error}")),
+                    },
                 }
             }
         }
@@ -461,6 +494,21 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
     Ok(report)
 }
 
+/// Marca un archivo como pendiente sin dejar de reconocer lo que ya está en la
+/// nube: se conservan `id`, `etag` y `sha` (los campos que el CLI también lee)
+/// y se agregan dos campos informativos. El próximo push exitoso escribe una
+/// entrada nueva y la marca desaparece.
+fn mark_pending(entry: &ManifestEntry, wall: &QuotaWall) -> ManifestEntry {
+    let mut next = entry.clone();
+    next.extra
+        .insert("pending".into(), serde_json::Value::Bool(true));
+    next.extra.insert(
+        "pendingReason".into(),
+        serde_json::Value::String(wall.state.clone()),
+    );
+    next
+}
+
 /// Un ciclo completo: bajar cambios, subir los locales.
 pub fn cycle(backend: &dyn Backend, dir: &Path) -> Result<SyncReport> {
     let pull_report = pull(backend, dir, false)?;
@@ -475,7 +523,7 @@ pub fn cycle(backend: &dyn Backend, dir: &Path) -> Result<SyncReport> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::AppError;
+    use crate::error::{AppError, QuotaWall};
     use crate::firestore::Value;
     use crate::model::{Folder, NoteMeta};
     use std::cell::RefCell;
@@ -490,6 +538,12 @@ mod tests {
         created: RefCell<Vec<(String, String, String)>>,
         /// (note_id, hash) -> (name, content_type, bytes)
         attachments: RefCell<BTreeMap<(String, String), (String, String, Vec<u8>)>>,
+        /// Muro de cuota activo: `replace_body` devuelve el 402 del proxy.
+        wall: RefCell<Option<QuotaWall>>,
+        /// El proxy responde 409 aunque el etag local sea el último.
+        conflict409: RefCell<bool>,
+        /// Cuántas escrituras de cuerpo se intentaron.
+        writes: RefCell<usize>,
     }
 
     impl FakeBackend {
@@ -501,6 +555,9 @@ mod tests {
                 next_id: RefCell::new(1),
                 created: RefCell::new(Vec::new()),
                 attachments: RefCell::new(BTreeMap::new()),
+                wall: RefCell::new(None),
+                conflict409: RefCell::new(false),
+                writes: RefCell::new(0),
             }
         }
 
@@ -590,6 +647,13 @@ mod tests {
             markdown: &str,
             expected_etag: Option<&str>,
         ) -> Result<crate::model::NoteWrite> {
+            *self.writes.borrow_mut() += 1;
+            if let Some(wall) = self.wall.borrow().clone() {
+                return Err(AppError::Quota(wall));
+            }
+            if *self.conflict409.borrow() {
+                return Err(AppError::Conflict { version: Some(9) });
+            }
             let mut notes = self.notes.borrow_mut();
             let (meta, body) = notes
                 .get_mut(&note.id)
@@ -942,6 +1006,64 @@ mod tests {
     }
 
     #[test]
+    fn push_con_402_deja_el_archivo_y_la_entrada_pendiente_y_retoma_despues() {
+        let dir = temp_dir("quota");
+        let mut backend = FakeBackend::new();
+        backend.add_folder("f1", "Trabajo", None);
+        let id = backend.add_note(Some("f1"), "Ideas", "remoto\n");
+        pull(&backend, &dir, false).unwrap();
+        fs::write(dir.join("Trabajo/Ideas.md"), "local\n").unwrap();
+
+        // Sin saldo: el proxy rechaza con 402 y no se escribe nada.
+        *backend.wall.borrow_mut() = Some(QuotaWall {
+            state: "pay-exhausted".into(),
+            renews_at: Some("2026-11-24T00:00:00.000Z".into()),
+        });
+        let report = push(&backend, &dir).unwrap();
+
+        assert_eq!(report.updated, 0);
+        assert_eq!(report.pending, 1);
+        let wall = report.paused.as_ref().expect("el ciclo queda pausado");
+        assert_eq!(wall.state, "pay-exhausted");
+        assert_eq!(wall.renews_at.as_deref(), Some("2026-11-24T00:00:00.000Z"));
+        assert!(report.errors.is_empty(), "el muro no es un error: {:?}", report.errors);
+        // El archivo local no se toca y la nube tampoco.
+        assert_eq!(read(&dir.join("Trabajo/Ideas.md")), "local\n");
+        assert_eq!(backend.body(&id), "remoto\n");
+
+        // La entrada conserva lo que ya está en la nube y queda marcada pendiente.
+        let manifest = read_manifest(&dir);
+        let entry = manifest.get("Trabajo/Ideas.md").unwrap();
+        assert_eq!(entry.etag.as_deref(), Some(&etag_of("remoto\n", 1)[..]));
+        assert_eq!(entry.sha.as_deref(), Some(&content_hash("remoto\n")[..]));
+        assert_eq!(
+            entry.extra.get("pending").and_then(|value| value.as_bool()),
+            Some(true)
+        );
+        assert_eq!(
+            entry
+                .extra
+                .get("pendingReason")
+                .and_then(|value| value.as_str()),
+            Some("pay-exhausted")
+        );
+
+        // Se recarga: el mismo archivo, sin tocarlo, se sube solo.
+        *backend.wall.borrow_mut() = None;
+        let report = push(&backend, &dir).unwrap();
+        assert_eq!(report.updated, 1);
+        assert_eq!(report.pending, 0);
+        assert!(report.paused.is_none());
+        assert_eq!(backend.body(&id), "local\n");
+
+        let manifest = read_manifest(&dir);
+        let entry = manifest.get("Trabajo/Ideas.md").unwrap();
+        assert_eq!(entry.sha.as_deref(), Some(&content_hash("local\n")[..]));
+        assert!(!entry.extra.contains_key("pending"), "{entry:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn push_vincula_adjunto_a_todas_las_notas_que_lo_referencian() {
         let dir = temp_dir("push-att-refs");
         let mut backend = FakeBackend::new();
@@ -963,6 +1085,87 @@ mod tests {
         assert_eq!(backend.list_attachments(&n1).unwrap().len(), 1);
         assert_eq!(backend.list_attachments(&n2).unwrap().len(), 1);
         assert_eq!(backend.list_attachments(&n3).unwrap().len(), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn push_no_intenta_otras_escrituras_despues_del_402() {
+        let dir = temp_dir("quota-batch");
+        let mut backend = FakeBackend::new();
+        backend.add_folder("f1", "Trabajo", None);
+        backend.add_note(Some("f1"), "A", "remoto A\n");
+        backend.add_note(Some("f1"), "B", "remoto B\n");
+        pull(&backend, &dir, false).unwrap();
+        fs::write(dir.join("Trabajo/A.md"), "local A\n").unwrap();
+        fs::write(dir.join("Trabajo/B.md"), "local B\n").unwrap();
+
+        *backend.wall.borrow_mut() = Some(QuotaWall {
+            state: "free-exhausted".into(),
+            renews_at: None,
+        });
+        let report = push(&backend, &dir).unwrap();
+
+        assert_eq!(report.pending, 2, "los dos archivos quedan pendientes");
+        assert_eq!(*backend.writes.borrow(), 1, "sólo se gasta un intento");
+        let manifest = read_manifest(&dir);
+        for path in ["Trabajo/A.md", "Trabajo/B.md"] {
+            let entry = manifest.get(path).unwrap();
+            assert_eq!(
+                entry.extra.get("pending").and_then(|value| value.as_bool()),
+                Some(true),
+                "{path}"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pull_no_pisa_un_archivo_pendiente_y_conserva_la_marca() {
+        let dir = temp_dir("quota-pull");
+        let mut backend = FakeBackend::new();
+        backend.add_folder("f1", "Trabajo", None);
+        backend.add_note(Some("f1"), "Ideas", "remoto\n");
+        pull(&backend, &dir, false).unwrap();
+        fs::write(dir.join("Trabajo/Ideas.md"), "local\n").unwrap();
+        *backend.wall.borrow_mut() = Some(QuotaWall {
+            state: "pay-exhausted".into(),
+            renews_at: None,
+        });
+        push(&backend, &dir).unwrap();
+
+        // Un ciclo completo con el muro puesto: el pull respeta el trabajo local.
+        let report = cycle(&backend, &dir).unwrap();
+        assert_eq!(report.pull.skipped_local, 1);
+        assert_eq!(report.push.pending, 1);
+        assert_eq!(read(&dir.join("Trabajo/Ideas.md")), "local\n");
+        let manifest = read_manifest(&dir);
+        assert!(manifest
+            .get("Trabajo/Ideas.md")
+            .unwrap()
+            .extra
+            .contains_key("pending"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn push_con_409_del_proxy_conserva_el_trabajo_local() {
+        let dir = temp_dir("proxy-conflict");
+        let mut backend = FakeBackend::new();
+        backend.add_folder("f1", "Trabajo", None);
+        let id = backend.add_note(Some("f1"), "Ideas", "remoto\n");
+        pull(&backend, &dir, false).unwrap();
+
+        fs::write(dir.join("Trabajo/Ideas.md"), "local\n").unwrap();
+        *backend.conflict409.borrow_mut() = true;
+        let report = push(&backend, &dir).unwrap();
+
+        assert_eq!(report.updated, 0);
+        assert_eq!(report.conflicts.len(), 1);
+        let conflict = &report.conflicts[0];
+        assert_eq!(read(&dir.join(&conflict.conflict)), "local\n");
+        // La nube no se tocó y el original vuelve a lo remoto.
+        assert_eq!(backend.body(&id), "remoto\n");
+        assert_eq!(read(&dir.join("Trabajo/Ideas.md")), "remoto\n");
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -103,6 +103,9 @@ export const en = {
       'You reached the {limit} storage limit. “{note}” is the heaviest note ({size}). Export your notes to free space; nothing was deleted.',
     storageOverNoNote:
       'You reached the {limit} storage limit. Export your notes to free space; nothing was deleted.',
+    emailUnverified:
+      'Verify your email to use the free daily changes, or add credit. Your text is saved on this device and syncs right after.',
+    checkVerified: 'I verified it',
     openUsage: 'Usage and top-up',
     topUp: 'Add credit',
     export: 'Export vault',
@@ -123,6 +126,8 @@ export const en = {
     closePanel: 'Close panel',
     hidePanel: 'Hide panel',
     showPanel: 'Show panel',
+    search: 'Search notes…',
+    searchHint: 'Search notes, canvases, folders and tags (Cmd/Ctrl+K)',
     account: 'Account and settings',
     accountOf: '{name} · Account and settings',
     noteActions: 'Actions for {title}',
@@ -179,6 +184,18 @@ export const en = {
     resultCountOther: '{count} results',
     inNote: 'In note',
     clear: 'Clear search',
+  },
+  quickSwitch: {
+    title: 'Quick switcher',
+    label: 'Search notes, canvases, folders and tags',
+    placeholder: 'Search notes, canvases, folders, tags…',
+    results: 'Matches',
+    prompt: 'Type to search notes, canvases, folders and tags.',
+    noResults: 'Nothing matches “{query}”.',
+    canvas: '{title} (Canvas)',
+    keys: '↑↓ move · ↵ opens · Cmd/Ctrl+↵ opens in a new tab · Esc closes',
+    bodyScope: 'Full text: {loaded} of {total} notes, only the ones opened here.',
+    bodyAll: 'Full text over all {total} notes.',
   },
   paneBar: {
     openNotes: 'Open notes',
@@ -292,6 +309,8 @@ export const en = {
       'You reached today\'s free limit. It renews at 00:00 UTC, or you can add $1 of credit. Your text stays saved on this device.',
     balanceExhausted:
       'No balance left. Add credit to keep syncing this note; your text stays saved on this device.',
+    emailUnverified:
+      'Verify your email to use the free daily changes, or add credit. Your text stays saved on this device.',
     storageOver:
       'You reached the 100 MB storage limit. Export your notes to free space; nothing was deleted.',
   },

@@ -421,6 +421,37 @@ button {
   height: 30px;
 }
 
+/* The quick switcher's visible half: a shortcut nobody can see is a shortcut
+   nobody uses. A row rather than a fifth 30px icon, because five controls
+   squeeze the wordmark below the 200px width the panel allows. */
+.sidebar-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 28px;
+  margin: 0 8px 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid light-dark(var(--color-border), var(--color-border-dark));
+  background: light-dark(var(--color-bg-2), var(--color-bg-3-dark));
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-search:hover {
+  color: light-dark(var(--color-text), var(--color-text-dark));
+}
+
+.sidebar-search .sidebar-search-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The app name, not a section label: no uppercase, no tracking. It never
    truncates: when the row is too tight it wraps onto its own line. */
 .sidebar-title {
@@ -1913,6 +1944,144 @@ body.tab-dragging .pane-drop {
   .import-progress-fill {
     transition: none;
   }
+}
+
+/* ---------- quick switcher ----------
+   One field over a list. It sits high on the screen rather than centered: the
+   reader opened it to jump somewhere, and the vault behind stays visible. */
+
+.quick-switch {
+  position: fixed;
+  z-index: 60;
+  top: 12%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(70svh, 560px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-panel);
+  background: light-dark(var(--color-bg), var(--color-bg-2-dark));
+  border: 1px solid light-dark(var(--color-border), var(--color-border-dark));
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22);
+}
+
+.quick-switch-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 8px 12px;
+  border-bottom: 1px solid light-dark(var(--color-border), var(--color-border-dark));
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+}
+
+.quick-switch-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  border: none;
+  background: none;
+  color: light-dark(var(--color-text), var(--color-text-dark));
+  font-size: 15px;
+  /* The native clear button duplicates the Escape key. */
+  appearance: none;
+}
+
+.quick-switch-input:focus {
+  outline: none;
+}
+
+.quick-switch-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+/* The scroller wraps the listbox so an empty result set can say why it is
+   empty without the list taking the whole panel. */
+.quick-switch-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.quick-switch-list {
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+}
+
+.quick-switch-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.quick-switch-option[aria-selected='true'] {
+  background: light-dark(var(--color-bg-2), var(--color-bg-3-dark));
+}
+
+/* The kind is a glyph in a fixed slot: a canvas and a note can share a title,
+   and the slash path that follows is what the reader is scanning. */
+.quick-switch-kind {
+  display: flex;
+  flex: none;
+  width: 14px;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+}
+
+.quick-switch-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+
+/* A path or a quoted line: a fact about the result, so mono and small. */
+.quick-switch-detail {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+}
+
+.quick-switch-empty {
+  margin: 0;
+  padding: 12px;
+  font-size: 12.5px;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+}
+
+.quick-switch-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+  padding: 6px 12px;
+  border-top: 1px solid light-dark(var(--color-border), var(--color-border-dark));
+}
+
+.quick-switch-hint,
+.quick-switch-scope {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: light-dark(var(--color-muted), var(--color-muted-dark));
+}
+
+.quick-switch-hint {
+  font-family: var(--font-mono);
 }
 
 /* ---------- share panel ---------- */

@@ -10,9 +10,16 @@
  * classifier, and neither should pay for the other's dependencies.
  */
 
-export type QuotaState = 'free-exhausted' | 'pay-exhausted' | 'storage-over'
+export type QuotaState = 'free-exhausted' | 'pay-exhausted' | 'storage-over' | 'email-unverified'
 
-const QUOTA_STATES: readonly string[] = ['free-exhausted', 'pay-exhausted', 'storage-over']
+const QUOTA_STATES: readonly string[] = [
+  'free-exhausted',
+  'pay-exhausted',
+  'storage-over',
+  // The free quota needs a verified email (§6). The proxy answers `403`, not
+  // `402`, but it is the same kind of refusal: the account, not the note.
+  'email-unverified',
+]
 
 export function isQuotaState(value: unknown): value is QuotaState {
   return typeof value === 'string' && QUOTA_STATES.includes(value)
@@ -42,15 +49,15 @@ export class ProxyRejection extends ProxyError {
   readonly state: QuotaState
   /**
    * ISO instant the wall lifts by itself (the daily quota's renewal, carried on
-   * the 402). `null` for the walls that only a person can lift: a top-up or an
-   * export.
+   * the 402). `null` for the walls that only a person can lift: a top-up, an
+   * export or an email verification.
    */
   readonly renewsAt: string | null
 
   constructor(message: string, state: QuotaState, renewsAt: string | null = null) {
-    // `402` es el status del muro: es lo que hace que `isRetryable` no reintente
-    // la misma escritura en cada throttle.
-    super(message, 402)
+    // El status del muro (`402`, o `403` sin email verificado) es lo que hace que
+    // `isRetryable` no reintente la misma escritura en cada throttle.
+    super(message, state === 'email-unverified' ? 403 : 402)
     this.name = 'ProxyRejection'
     this.state = state
     this.renewsAt = renewsAt
