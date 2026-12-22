@@ -7,6 +7,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing'
+import { t as agentT } from '../agent/i18n.mjs'
 
 const PROJECT_ID = 'demo-firemd'
 const OWNER = 'owner-uid'
@@ -398,7 +399,7 @@ describe('agent renames, moves and creates folders', () => {
   it('refuses an empty title without touching Firestore', async () => {
     asAgent(editorToken)
     const db = await core.openStore()
-    await expect(core.renameNote(db, 'noteideas', '   ')).rejects.toThrow(/falta el título/)
+    await expect(core.renameNote(db, 'noteideas', '   ')).rejects.toThrow(agentT('core.missingTitle'))
   })
 
   it('moves its own note to the root and detaches it from the folder ACL', async () => {
@@ -460,7 +461,7 @@ describe('agent renames, moves and creates folders', () => {
     asAgent(editorToken)
     const db = await core.openStore()
     await expect(core.moveNote(db, 'noteideas', 'folder-private')).rejects.toThrow(
-      /no encontré la carpeta/
+      agentT('core.folderNotFound', { ref: 'folder-private' })
     )
   })
 
@@ -487,7 +488,9 @@ describe('agent renames, moves and creates folders', () => {
   it('refuses a folder with no name', async () => {
     asAgent(editorToken)
     const db = await core.openStore()
-    await expect(core.createFolder(db, { name: '  ' })).rejects.toThrow(/falta el nombre de la carpeta/)
+    await expect(core.createFolder(db, { name: '  ' })).rejects.toThrow(
+      agentT('core.missingFolderName')
+    )
   })
 
   it('an anonymous session cannot create a folder: the rules refuse new documents', async () => {

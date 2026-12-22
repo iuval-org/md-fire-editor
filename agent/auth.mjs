@@ -161,7 +161,7 @@ function waitForHandshake(server, nonce, timeout) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       finish()
-      reject(new Error(`auth: no llegó la confirmación del navegador en ${Math.round(timeout / 1000)}s`))
+      reject(new Error(t('auth.noBrowserConfirmation', { seconds: Math.round(timeout / 1000) })))
     }, timeout)
     timer.unref?.()
 

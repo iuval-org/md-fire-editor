@@ -186,7 +186,7 @@ export async function resolveFolder(db, ref) {
       String(names.get(doc.id) ?? '').toLowerCase() === wanted
   )
   if (matches.length === 1) return db.get('folders', matches[0].id)
-  if (matches.length === 0) throw new AgentError(`no encontré la carpeta ${ref}`, 'E_NOT_FOUND')
+  if (matches.length === 0) throw new AgentError(t('core.folderNotFound', { ref }), 'E_NOT_FOUND')
   throw new AgentError(`carpeta ambigua ${ref}`, 'E_AMBIGUOUS')
 }
 

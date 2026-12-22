@@ -90,6 +90,7 @@ env: FIREMD_API_KEY, FIREMD_PROJECT, FIREMD_ID_TOKEN (tests), FIREMD_SITE, FIREM
     'core.missingNoteId': 'missing note id',
     'core.missingFolder': 'missing folder',
     'core.missingFolderName': 'missing folder name',
+    'core.folderNotFound': 'folder not found: {ref}',
     'core.missingFolderOrRoot': 'missing folder (or "root")',
     'core.missingTitle': 'missing new title',
     'core.missingText': 'missing text',
@@ -98,6 +99,7 @@ env: FIREMD_API_KEY, FIREMD_PROJECT, FIREMD_ID_TOKEN (tests), FIREMD_SITE, FIREM
     'core.ambiguousFind': '"find" appears more than once: {sample} (add context)',
     'auth.missingApiKey': 'missing FIREMD_API_KEY (or set it in the repo .env)',
     'auth.browserDone': 'Done. Return to the terminal.',
+    'auth.noBrowserConfirmation': 'no browser confirmation after {seconds}s',
   },
 }
 
