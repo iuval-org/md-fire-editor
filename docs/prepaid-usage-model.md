@@ -2,8 +2,9 @@
 
 **Estado**: decisiones confirmadas; implementación en curso. D1, D6, D8 y D12 están
 confirmadas; **el cobro es diario** (23-nov-2026); E7 y el bootstrap admin están hechos; E0
-está parcial. Reemplaza el modelo comercial de [`pricing.md`](pricing.md) §4 y el orden de
-[`pricing.md`](pricing.md) §7.
+está parcial. El **plan Equipo** (D14, $12/mes hasta 5 personas) está implementado: seats,
+tope en reglas, checkout recurrente y atribución de gasto. Reemplaza el modelo comercial de
+[`pricing.md`](pricing.md) §4 y el orden de [`pricing.md`](pricing.md) §7.
 **Fecha**: 22-nov-2026. **Actualizado**: 23-nov-2026 (cobro diario, no fee mensual) y
 21-dic-2026 (throttle del CRDT en 600 ms, medido en `pricing.md` §5.1).
 **Fuente de los números de costo**: [`pricing.md`](pricing.md) §1-§2 y
@@ -34,6 +35,7 @@ producto; las demás son consecuencias que se derivan de ellas y que el diseño 
 | **D11** | Las **cuentas admin no pagan** ni tienen tope. El admin se marca en `admins/{uid}`, que sólo escribe el Admin SDK (`node scripts/set-admin.mjs <email>`). | `freeTierStatus()` y `agentOpsAllowed()` reciben `admin`; el proxy no debita. |
 | **D12** | El proxy corre en **Cloud Run**. | Se reusa el stack actual (Node/TypeScript), y la decisión es reversible. |
 | **D13** | **No hay cuentas legacy**: la app no está en producción. Se migra todo al modelo nuevo. | `entitlements` se elimina; no hay datos que preservar. |
+| **D14** | El **plan Equipo** es **$12/mes hasta 5 seats**, precio plano (no $5 × persona). El equipo es `teams/{ownerUid}`; el dueño paga el uso de todos. | Invitar no cuesta: el seat 6 se rechaza en las reglas, no se cobra. La atribución va en el libro que ya se escribe. |
 
 ---
 
@@ -166,12 +168,14 @@ pesada y se ofrece export. **Nunca se borra.**
 | Lectura de un documento propio | nunca se cobra (D9) |
 | Lectura de un link compartido | gratis (es barata y es el canal de adquisición) |
 | Escritura de un invitado en un doc ajeno | **la cuota/saldo del dueño** (D7) |
+| Escritura de un miembro del equipo en un doc del dueño | **la cuota/saldo del dueño**, atribuida al equipo (D14) |
 | Agentes CLI/MCP | el saldo del que corre el agente (su uid), por operación real |
 | Sync de escritorio en modo pull/push | cuota/saldo del dueño, batcheado |
 | Sync de escritorio realtime | saldo (D1 + D4) |
 
 Tope de invitados por documento: **5** (coincide con el `$12 hasta 5` que ya se había
-pensado), para que un dueño no hospede 50 personas gratis.
+pensado), para que un dueño no hospede 50 personas gratis. Es el mismo número que el tope
+de seats del plan Equipo (D14).
 
 ### 2.5 Conversión esperada (para no engañarse)
 
@@ -180,6 +184,32 @@ escribieran al tope humano, ≈ **$1.900/mes**. A ~$1,50 de ingreso por cuenta p
 + ~$1 de uso), el caso típico necesita ~**270 cuentas pagas** y el techo teórico ~**1.300**.
 El negocio depende de que la cuota gratuita sea barata y de que el uso pago sea fácil de
 activar, no de que "el free tier se sostenga solo".
+
+### 2.6 Plan Equipo: $12/mes hasta 5 personas (D14)
+
+El cliente ideal no es quien toma notas solo: son equipos técnicos chicos (2–5), devs que
+conectan Claude/Cursor a sus notas y freelancers con documentación viva. Cobrar por persona
+($5 × 5) desincentiva invitar, y el loop viral vive de invitar. El plan es **precio plano**:
+$12/mes hasta 5 personas, con seats reales.
+
+| Pieza | Decisión |
+|---|---|
+| Documento | `teams/{ownerUid}`: `ownerId`, `memberIds[]`, `seatCount`, `plan: 'team'`, `priceUsd: 12`, `maxSeats: 5`, `subscription` (solo el proxy). Un equipo por dueño: el id es su uid, así el proxy no necesita un índice `profiles/{uid}.teamId`. |
+| Quién paga | El dueño. El saldo prepago sigue siendo uno solo (`credits/{ownerUid}`); el equipo es la unidad de facturación, no una segunda billetera. |
+| Atribución | Al abrir el checkout, el proxy escribe `credits/{ownerUid}.teamId = ownerUid`. Cada operación ya lee el saldo, así que el libro (`credits/{uid}/ledger`) y el recibo llevan `teamId` sin una lectura extra por operación. |
+| Tope | 5 seats, validado en `firestore.rules` (`memberIds.size() <= 5`, `seatCount == memberIds.size()`, sin duplicados, dueño incluido) y en `server/src/teams.mjs`. El sexto se rechaza con `seat-limit`; no hay cobro que ajustar porque el precio es plano. |
+| Checkout | `POST /v1/team/checkout` → suscripción recurrente de Polar (`POLAR_TEAM_PRODUCT_ID`). El webhook `subscription.*` activa/cancela el plan y es idempotente por `webhook-id`. El primer `order.paid` del plan **no** acredita saldo. |
+| Revocar | Libera el seat en el acto. La persona conserva el acceso a lo compartido con ella de forma individual: los seats son facturación, no ACL. |
+
+**Margen.** El peor caso medido ([`comercial-review.md`](comercial-review.md) §2: equipo de
+5 con 5 activos, 20 h c/u) cuesta ≈ **$7,37/mes** en Firestore y paga **$12** → **38,6 %**
+de margen. El caso típico (2 activos) cuesta ≈ $2,17 → 82 %. El precio plano es lo que hace
+que invitar no cueste: el seat 5 no agrega precio, solo uso.
+
+**Por qué no hay un contador de uso por equipo.** Escribir `teams/{id}/usage/{day}` en cada
+operación agrega una escritura por operación (≈ $5,85/mes en el peor caso) y se come el
+margen. La atribución va en el libro que ya se escribe cuando hay cobro, y el uso del equipo
+es el de su pagador (`allowance/{ownerUid}`), que ya se cuenta.
 
 ---
 
@@ -471,7 +501,8 @@ Sin el 6, la cuota es una sugerencia. Sin el 2 y el 3, se pierden datos.
 | 4 | ¿12 meses de dormancia es razonable antes de borrar? | legal/producto | Pendiente. |
 | 5 | ¿Qué pasa con las cuentas que hoy tienen `entitlements.plan = 'paid'`? | producto | **No hay**: la app no está en producción (D13). |
 | 6 | ¿El invitado de un link de **escritura** cuenta para el tope de 5 aunque no tenga cuenta? | producto | Pendiente. |
-| 7 | ¿Se publica el tarifario por operación o se traduce a "horas de edición" para el usuario? | marketing | Pendiente. |
+| 7 | ¿El plan Equipo incluye el uso de los 5 seats o solo los seats? | producto | **Incluye el uso**: el dueño paga todo (D14); el precio plano cubre el peor caso medido con 38,6 % de margen. |
+| 8 | ¿Se publica el tarifario por operación o se traduce a "horas de edición" para el usuario? | marketing | Pendiente. |
 
 ---
 

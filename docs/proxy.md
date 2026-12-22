@@ -197,6 +197,7 @@ Variables:
 | `POLAR_ACCESS_TOKEN` | OAT de Polar (`polar_oat_…`), scope `checkouts:write` (E6) |
 | `POLAR_CUSTOM_PRODUCT_ID` | producto "Firemd Credits" con precio libre (`custom`, mínimo $1) |
 | `POLAR_PRODUCT_1/5/20` | opcional: un producto por pack, si algún día se vuelve a precios fijos |
+| `POLAR_TEAM_PRODUCT_ID` | producto **recurrente** "FireMD Team" de $12/mes: suscripción del plan Equipo hasta 5 personas (D14) |
 | `POLAR_WEBHOOK_SECRET` | secreto del endpoint (`whsec_…`), firma Standard Webhooks |
 | `POLAR_SERVER` | `production` (default) o `sandbox` |
 
@@ -212,10 +213,12 @@ polar auth login --production
 # Un producto con precio libre: el monto lo elige el usuario en la app
 polar products create --name "Firemd Credits" --visibility private \
   --prices '[{"amount_type":"custom","minimum_amount":100,"maximum_amount":10000,"preset_amount":500}]' --json
-# Webhook: solo order.paid, formato raw, a la ruta del proxy
+# Webhook: order.paid (saldo) y subscription.* (plan Equipo), formato raw
 polar webhooks create_webhook_endpoint \
   --url https://firemd-proxy-XXX.southamerica-east1.run.app/v1/billing/webhook \
-  --name "FireMD proxy" --format raw --events order.paid --json   # imprime el whsec_
+  --name "FireMD proxy" --format raw \
+  --events order.paid,subscription.created,subscription.active,subscription.updated,subscription.canceled,subscription.revoked,subscription.past_due \
+  --json   # imprime el whsec_
 # Token de la organización para el proxy
 polar auth token --scope checkouts:write
 ```
@@ -234,6 +237,12 @@ Hay **un** producto con **precio libre** (`amount_type: custom`, mínimo $1, má
 $100, preset $5): el monto viaja en `amount` en cada checkout, así que la app
 ofrece presets ($1/$5/$20) y deja escribir cualquier número. Cambiar el rango es
 editar el producto en el dashboard.
+
+El plan Equipo necesita además un producto **recurrente** (mensual, $12) creado desde el
+dashboard de Polar: su id va en `POLAR_TEAM_PRODUCT_ID`. El checkout de equipo manda ese
+producto sin precio ad-hoc, y el webhook `subscription.*` activa o cancela el plan en
+`teams/{ownerUid}.subscription` (idempotente por `webhook-id`). El primer `order.paid` de
+una suscripción de equipo se ignora a propósito: acreditarlo al saldo regalaría el plan.
 
 El saldo se acredita con el **neto** de la orden (`net_amount`), sin impuestos ni
 descuentos, para que el saldo sea exactamente el valor del pack. `allow_discount_codes`

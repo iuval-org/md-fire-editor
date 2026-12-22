@@ -159,14 +159,18 @@ escala por volumen o automatización.
   - Historial extendido / snapshots / exportación automática: micro-cargo o
     desbloqueado con saldo cargado.
 
-### C. Planes flat: decisión pendiente
+### C. Plan Equipo: $12/mes hasta 5 personas (D14)
 
-La UI todavía muestra **planes flat de $4 (solo) y $12 (hasta 5 personas)**
-(`UpgradeDialog.tsx`), y `entitlements` bloquea compartir y agentes con `plan === 'paid'`.
-El modelo elegido es free tier + créditos, así que ese gating **sobra**: compartir es el
-loop viral y no debería pagarse. Queda pendiente retirarlo (reglas `sharingUnlocked`,
-`UpgradeDialog`, los tres puntos de `AppTree` y sus tests). Mientras siga, la promesa de
-"colaboración ilimitada" del free tier no se cumple en el código.
+El gating por plan de `UpgradeDialog`/`entitlements` se retiró (D8): compartir y agentes son
+gratis. El plan flat que queda es el **Equipo**, explícito y con seats reales: **$12/mes
+hasta 5 personas**, precio plano (no $5 × persona). El dueño paga el uso de todos; el tope
+de 5 se valida en `firestore.rules` y en `server/src/teams.mjs`, y el sexto seat se rechaza
+con `seat-limit` sin cobrar de más. El primer `order.paid` de la suscripción no acredita
+saldo: el plan se activa con `subscription.*`.
+
+Margen: el peor caso medido (§2 de [`comercial-review.md`](comercial-review.md): 5 activos,
+20 h c/u) cuesta ≈ $7,37/mes → **38,6 %**; el caso típico (2 activos) cuesta ≈ $2,17 → 82 %.
+El diseño completo está en [`prepaid-usage-model.md`](prepaid-usage-model.md) §2.6.
 
 ### D. Proveedor de pagos
 
