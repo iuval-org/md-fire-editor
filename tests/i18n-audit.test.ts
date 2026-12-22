@@ -11,7 +11,12 @@ import {
 } from '../agent/i18n.mjs'
 import { es as WEB_ES } from '../src/i18n/es.ts'
 import { en as WEB_EN } from '../src/i18n/en.ts'
-import { currentLocale as webCurrentLocale, resetI18nForTests, t as webT } from '../src/i18n/index.ts'
+import {
+  currentLocale as webCurrentLocale,
+  resetI18nForTests,
+  startLocale as webStartLocale,
+  t as webT,
+} from '../src/i18n/index.ts'
 import { catalogueValues, filesUnder, scriptLiterals, spanishLeaks, spanishVocabulary } from './i18n-scan.ts'
 
 /**
@@ -190,10 +195,21 @@ describe('no Spanish outside es.ts, on any frozen surface', () => {
 })
 
 describe('web surface (src/)', () => {
-  it('defaults to English when no preference is stored', () => {
+  it('defaults to English when no preference is stored', async () => {
     resetI18nForTests()
-    expect(webCurrentLocale()).toBe('en')
-    expect(webT('auth.signIn')).toBe('Sign in with Google')
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'languages')
+    Object.defineProperty(navigator, 'languages', {
+      value: ['es-ES', 'es'],
+      configurable: true,
+    })
+    try {
+      expect(await webStartLocale()).toBe('en')
+      expect(webCurrentLocale()).toBe('en')
+      expect(webT('auth.signIn')).toBe('Sign in with Google')
+    } finally {
+      if (descriptor) Object.defineProperty(navigator, 'languages', descriptor)
+      else delete (navigator as { languages?: readonly string[] }).languages
+    }
   })
 })
 
