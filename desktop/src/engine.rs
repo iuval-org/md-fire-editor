@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::auth;
 use crate::backend::FirestoreBackend;
-use crate::error::Result;
+use crate::error::{QuotaWall, Result};
 use crate::sync::{cycle, SyncReport};
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -28,6 +28,13 @@ pub struct Status {
     pub syncing: bool,
     pub last_sync: Option<u64>,
     pub last_error: Option<String>,
+    /// La nube dejó de aceptar escrituras (cuota, saldo o tope de 100 MB). No
+    /// es un error: los archivos quedan pendientes y se suben solos cuando el
+    /// muro se levante. La bandeja y la ventana lo muestran tal cual.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused: Option<QuotaWall>,
+    /// Archivos con cambios locales esperando subir.
+    pub pending: usize,
     pub last_report: Option<SyncReport>,
 }
 
@@ -196,11 +203,17 @@ fn run_sync(status: &Arc<Mutex<Status>>, vault: Option<&Path>) {
     let result = FirestoreBackend::open().and_then(|backend| cycle(&backend, directory));
 
     match result {
-        Ok(report) => update(status, |current| {
-            current.last_report = Some(report);
-            current.last_sync = Some(now_ms());
-            current.last_error = None;
-        }),
+        Ok(report) => {
+            let paused = report.push.paused.clone();
+            let pending = report.push.pending;
+            update(status, |current| {
+                current.last_report = Some(report);
+                current.last_sync = Some(now_ms());
+                current.last_error = None;
+                current.paused = paused;
+                current.pending = pending;
+            });
+        }
         Err(error) => update(status, |current| {
             current.last_error = Some(error.to_string());
         }),

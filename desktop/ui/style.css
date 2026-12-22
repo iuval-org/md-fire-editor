@@ -269,7 +269,7 @@ select {
 
 .counters {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
   margin: 0;
 }
@@ -307,6 +307,17 @@ select {
   border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
   background: color-mix(in srgb, var(--danger) 12%, var(--panel));
   color: var(--danger);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+/* El muro de cuota no es un fallo: se avisa en tono de advertencia, no de error. */
+.notice {
+  margin: 0;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning) 12%, var(--panel));
+  color: var(--warning);
   border-radius: 8px;
   padding: 8px 10px;
   font-size: 12px;

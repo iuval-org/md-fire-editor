@@ -34,12 +34,34 @@ function formatTime(milliseconds) {
   return `Última sincronización: ${time}`;
 }
 
+/** Qué muro puso el proxy, en una frase. */
+function wallMessage(wall) {
+  if (wall.state === "storage-over") return "La cuenta llegó al tope de 100 MB.";
+  if (wall.state === "free-exhausted") return "Se terminó la cuota gratis del día.";
+  if (wall.state === "pay-exhausted") return "No hay saldo.";
+  return "La nube no acepta más escrituras.";
+}
+
+function renewText(renewsAt) {
+  if (!renewsAt) return "";
+  const date = new Date(renewsAt);
+  if (Number.isNaN(date.getTime())) return "";
+  const when = date.toLocaleString("es", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return ` Se renueva el ${when}.`;
+}
+
 function render(next) {
   status = next;
 
   if (waitingForBrowser) setPill("Esperando el navegador…", "busy");
   else if (!next.logged_in) setPill("Sin cuenta", "error");
   else if (next.syncing) setPill("Sincronizando…", "busy");
+  else if (next.paused) setPill("Sin cuota / saldo", "error");
   else if (next.last_error) setPill("Error", "error");
   else if (!next.vault) setPill("Sin carpeta", "error");
   else setPill("Al día", "ok");
@@ -75,6 +97,19 @@ function render(next) {
   setText("count-pushed", String(push.updated ?? 0));
   setText("count-created", String(push.created?.length ?? 0));
   setText("count-conflicts", String(push.conflicts?.length ?? 0));
+  setText("count-pending", String(next.pending ?? 0));
+
+  // El muro de cuota no es un error: los archivos están a salvo en la carpeta y
+  // se suben solos cuando la cuota se renueva o llega el saldo (docs/proxy.md §2).
+  const wall = next.paused;
+  setHidden("notice", !wall);
+  if (wall) {
+    const pending = next.pending ?? 0;
+    const waiting = pending
+      ? ` Quedan ${pending} archivo${pending === 1 ? "" : "s"} sin subir.`
+      : "";
+    setText("notice", `${wallMessage(wall)}${waiting}${renewText(wall.renews_at)}`);
+  }
 
   const conflicts = el("conflicts");
   const items = push.conflicts ?? [];

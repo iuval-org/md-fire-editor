@@ -9,6 +9,8 @@ import { QuotaBand } from './components/QuotaBand'
 import { paneBarNeeded } from './lib/paneBar'
 import { TabStrip } from './components/TabStrip'
 import { MobileBar } from './components/MobileBar'
+import { QuickSwitcher } from './components/QuickSwitcher'
+import { isQuickSwitchShortcut } from './lib/quickSwitch'
 import type { PaneTabDrop } from './components/NotePane'
 import type { DropZone, TabDragSource } from './lib/tabDrag'
 import { Menu, type MenuItem } from './components/Menu'
@@ -426,6 +428,8 @@ function AppTree() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [isMobile, setIsMobile] = useState(false)
   const [dialog, setDialog] = useState<Dialog>({ kind: 'none' })
+  /** The quick switcher: one overlay, opened by Cmd/Ctrl+K or the sidebar. */
+  const [switcherOpen, setSwitcherOpen] = useState(false)
   /** The folder that was just created: its row names it in place. */
   const [newFolderId, setNewFolderId] = useState<string | null>(null)
   /**
@@ -569,6 +573,48 @@ function AppTree() {
       setTargetFolderId(notes.find((note) => note.id === id)?.folderId ?? null)
     },
     [notes, selectNote]
+  )
+
+  /**
+   * Cmd+K (Ctrl+K elsewhere, plus the Cmd/Ctrl+P alias) opens the quick
+   * switcher from anywhere, including inside the editor, where no note-level
+   * binding owns that chord. A dialog on screen owns the keyboard, so the
+   * switcher waits: two modals at once is one too many.
+   */
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isQuickSwitchShortcut(event)) return
+      if (dialog.kind !== 'none') return
+      event.preventDefault()
+      // A menu open behind the overlay would keep its own Escape handler.
+      setNoteMenu(null)
+      setFolderMenu(null)
+      setSwitcherOpen(true)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [dialog.kind])
+
+  /**
+   * Opening from the switcher: plain Enter takes the focused pane's current
+   * tab, like clicking a row. Cmd/Ctrl+Enter gives the note its own tab, so the
+   * page you were reading stays where it was.
+   */
+  const openFromSwitcher = useCallback(
+    (id: string, options: { newTab: boolean }) => {
+      if (options.newTab) {
+        setWorkspace((ws) => ({
+          layout: openTab(ws.layout, ws.focusedPaneId, id, newId('tab')),
+          focusedPaneId: ws.focusedPaneId,
+        }))
+        setTargetFolderId(notes.find((note) => note.id === id)?.folderId ?? null)
+      } else {
+        openNote(id)
+      }
+      setSwitcherOpen(false)
+      if (isMobile) setSidebarOpen(false)
+    },
+    [isMobile, notes, openNote]
   )
 
   useEffect(() => {
@@ -1901,25 +1947,49 @@ function AppTree() {
 
   const tagTree = useMemo(() => buildTagTree(notes), [notes])
   /**
+   * The text this session already holds for a note: the open body, or the
+   * legacy inline copy. A note's body is its own document and only the panes
+   * subscribe to it, so a note that was never opened has a title to match and
+   * no body to search. That is the honest limit of a search with no index —
+   * reading every body to fill a search box would be one read per note.
+   */
+  const loadedBody = useCallback(
+    (note: Note) => bodies[note.id] ?? note.markdown ?? '',
+    [bodies]
+  )
+
+  /**
    * What the phone's search reads: a title and a body per note, and nothing
    * else. The bar does not need tabs, roles, versions or timestamps, and a
    * projection this small is what keeps typing in the editor from handing the
    * bar a new object graph on every keystroke.
-   *
-   * The body is `bodies[id] ?? markdown`: a note's text lives in its own
-   * document, which only the panes subscribe to, so a note that was never
-   * opened has a title to match and no body to search. That is the honest limit
-   * of a search with no index — reading every body to fill a phone search box
-   * would be one read per note.
    */
   const searchableNotes = useMemo(
     () =>
       notes.map((note) => ({
         id: note.id,
         title: note.title,
-        markdown: bodies[note.id] ?? note.markdown ?? '',
+        markdown: loadedBody(note),
       })),
-    [notes, bodies]
+    [notes, loadedBody]
+  )
+
+  /**
+   * What the quick switcher reads: the same body, plus the two facts that let a
+   * reader jump to a note without knowing its name — where it lives and which
+   * tags it carries.
+   */
+  const quickItems = useMemo(
+    () =>
+      notes.map((note) => ({
+        id: note.id,
+        title: note.title,
+        kind: note.kind,
+        path: folderPath(note.folderId, foldersById),
+        tags: note.tags,
+        body: loadedBody(note),
+      })),
+    [notes, foldersById, loadedBody]
   )
   const visibleNotes = selectedTags.length
     ? notes.filter((note) => matchesTagFilter(note.tags, selectedTags))
@@ -2476,6 +2546,7 @@ function AppTree() {
         onNewNote={() => void handleNewNote(targetFolder ?? undefined)}
         onNewFolder={() => void handleNewFolder(targetFolder?.id ?? null)}
         onNewCanvas={() => handleNewCanvas(targetFolder ?? undefined)}
+        onSearch={() => setSwitcherOpen(true)}
         onNoteMenu={(note, pos) => setNoteMenu({ note, ...pos })}
         onEditNoteTitle={(noteId) => {
           // The row already selected the note; this only asks the pane for the
@@ -2813,6 +2884,16 @@ function AppTree() {
           onSave={() => void handleSaveGuestDraft()}
           onDiscard={handleDiscardGuestDraft}
           onClose={() => setGuestDraft(null)}
+        />
+      )}
+
+      {/* The jump box, never on top of a dialog: the shortcut waits while one
+          is open, and opening a result puts the overlay away on its way. */}
+      {switcherOpen && (
+        <QuickSwitcher
+          items={quickItems}
+          onOpen={openFromSwitcher}
+          onClose={() => setSwitcherOpen(false)}
         />
       )}
 

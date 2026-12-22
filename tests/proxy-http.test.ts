@@ -172,6 +172,20 @@ describe('proxy HTTP', () => {
     expect(store.docs.get('notes/n1')).toMatchObject({ title: 'Nueva' })
   })
 
+  it('el body con expectedVersion viejo responde 409 sin escribir', async () => {
+    // El escritorio manda la versión que leyó: si el remoto ya cambió, no pisa.
+    await start({ 'notes/n1': noteDoc({ version: 4 }) })
+    const response = await post('/v1/notes/n1/body', {
+      opId: 'op_bodyconflict',
+      body: { markdown: 'editado', version: 5, expectedVersion: 2 },
+    })
+    const body = await response.json()
+
+    expect(response.status).toBe(409)
+    expect(body).toMatchObject({ ok: false, error: 'version-conflict', version: 4 })
+    expect(store.docs.has('notes/n1/body/main')).toBe(false)
+  })
+
   it('acepta el prefijo /api de la rewrite de Hosting', async () => {
     const response = await post('/api/v1/notes/n1/blocks', { opId: 'op_dddddddddddd', block })
     expect(response.status).toBe(200)
