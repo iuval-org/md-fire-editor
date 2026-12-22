@@ -15,10 +15,11 @@ Every surface that renders copy a person reads is in scope:
 | Web app | `src/` (`src/i18n/index.ts`, `src/i18n/en.ts`, lazy `src/i18n/es.ts`) | Typed TS runtime (`t()`, `useT()`, `plural()`), lazy `import()` per non-default locale | `en` (only `en` in boot chunk) |
 | CLI | `agent/cli.mjs`, `agent/agents.mjs`, `agent/core.mjs`, `agent/auth.mjs`, `agent/vault.mjs`, `agent/rate-limit.mjs` | Zero-dependency `agent/i18n.mjs` catalogue shipped in `CLI_FILES` | `en` (`FIREMD_LANG` override) |
 | MCP server | `agent/mcp.mjs` | Shared `agent/i18n.mjs` catalogue; tool descriptions stay one line | `en` (headless contract; `FIREMD_LANG` override) |
-| Desktop (Rust) | `desktop/src/{lib,auth,backend,commands,engine,error,sync}.rs` | `desktop/src/i18n.rs` + `include_str!("../locales/en.json")` (zero extra crates) | `en` (`FIREMD_LANG` override) |
-| Desktop WebView UI | `desktop/ui/index.html`, `desktop/ui/app.js` | Static HTML (`lang="en"`) + English JS labels | `en` |
+| Desktop (Rust) | every `desktop/src/*.rs` (`lib`, `auth`, `backend`, `commands`, `engine`, `error`, `firestore`, `link`, `proxy`, `sync`, …) | `desktop/src/i18n.rs` + `include_str!("../locales/en.json")` (zero extra crates) | `en` (`FIREMD_LANG` override) |
+| Desktop WebView UI | `desktop/ui/index.html`, `desktop/ui/app.js` | `ui.*` keys of `desktop/locales/en.json`, delivered by the `get_strings` Tauri command and applied through `data-i18n` | `en` (`FIREMD_LANG` override) |
 | Landing page | `landing/index.html` (published at `/info/`) | Static prerendered HTML with `lang="en"`, canonical, `hreflang` alternates | `en` |
-| Public pages | `public/{privacy,terms,refund,pricing,downloads}/index.html`, `public/llms.txt`, `public/agent.md` | Static prerendered HTML / plain text with `lang="en"`, canonical, `hreflang` alternates, and `public/sitemap.xml` `xhtml:link` alternates | `en` |
+| Public pages | `public/{privacy,terms,refund,pricing,downloads}/index.html` | Static prerendered HTML with `lang="en"`, canonical, `hreflang` alternates, and `public/sitemap.xml` `xhtml:link` alternates | `en` |
+| Public text files | `public/llms.txt`, `public/agent.md` | Plain text / markdown in English; no `lang` or `hreflang` of their own (the format has none) | `en` |
 | Third-party agent prompt | `src/lib/agentPrompt.ts` | English source sent to external agents | `en` |
 
 ### Explicitly out of scope (developer-only text)
@@ -32,6 +33,10 @@ These classes stay outside catalogues and may remain in Spanish by rule:
 - Developer documentation (`docs/*.md`, `README.md`, `DESIGN.md`, `desktop/README.md`).
 - Build and deploy scripts (`scripts/*.mjs`).
 - Test files and fixtures (`tests/*`).
+
+Names written to disk are data, not copy: the `.conflicto-` suffix and the `sin-titulo`
+fallback stay as they are, because renaming them would orphan files already in people's
+vaults. Changing them is a compatibility decision, not a translation.
 
 ## How it works
 
@@ -84,6 +89,20 @@ was added).
 - A Rust unit test in `desktop/src/i18n.rs` enforces key parity, placeholder parity,
   and non-empty values across every catalogue registered in `CATALOGUES` (the Rust
   equivalent of typing a web catalogue as `Messages`).
+
+**The window (`desktop/ui/`)** has no catalogue of its own. On load, `app.js` calls the
+`get_strings` command, which answers `{ locale, strings }`: the active locale and every
+`ui.*` key, already resolved with the `en` fallback. One file per language serves the
+tray, the Rust errors and the window.
+
+- Static text: `<h2 data-i18n="ui.vault.title"></h2>`. The HTML carries no copy.
+- Markup inside a sentence: the string says `under {menu} on that folder` and a child with
+  `data-i18n-slot="menu"` takes that place, so each language orders the sentence freely
+  and no HTML enters the catalogue.
+- Text from code: `t("ui.sync.last", { time })`, and `tCount("ui.wall.pending", n)` for
+  counts (`.one` / `.other`, by `Intl.PluralRules`). Dates use the same `locale`.
+- `<body>` stays hidden until the strings are applied, so the window never paints empty
+  buttons.
 
 ### Landing, public pages, and legal authority rule
 
@@ -162,9 +181,16 @@ Menus are read while the pointer is already moving, so they carry no prose:
   boot graph, and `src/i18n/` is the only exemption (runtime + `en` catalogue, max 2
   modules). Every other language is reached through a dynamic `import()`.
 - **Full-app audit (`tests/i18n-audit.test.ts`):** checks every surface in the frozen
-  list for English default resolution, zero empty catalogue values, zero leaked
-  Spanish user-facing strings (ignoring developer comments), SEO `hreflang`/`lang`/
+  list for English default resolution, zero empty catalogue values, SEO `hreflang`/`lang`/
   `canonical` metadata, `sitemap.xml` alternates, and the legal-page language clause.
+- **Spanish scan (`tests/i18n-scan.ts`, run by the audit):** reads every string literal of
+  every file on a frozen surface, listed by directory so new files join on their own, and
+  flags Spanish diacritics, Spanish function words, any word that `es.ts` uses and the
+  English catalogues do not, and `lang` attributes that are not English. Exceptions are
+  named per file, with the reason, in `ALLOWED`.
+- **Catalogue keys:** every `t('…')` in `agent/`, `i18n::t("…")` in `desktop/src/` and
+  `data-i18n` / `t("…")` in `desktop/ui/` exists, and no key is unused. The window is also
+  booted in jsdom against a marked catalogue, so text that bypasses it fails.
 - **Pseudo-localization & length (`tests/i18n-pseudo.test.ts`):** expands every
   catalogue string by +40% (preserving `{placeholders}`) and asserts fixed-size chrome
   width budgets (mobile bar, settings tabs, tray menu items, MCP tool descriptions).

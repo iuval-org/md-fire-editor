@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
 import {
   CATALOGUES as AGENT_CATALOGUES,
@@ -8,7 +9,10 @@ import {
   resolveLocale as resolveAgentLocale,
   t as agentT,
 } from '../agent/i18n.mjs'
+import { es as WEB_ES } from '../src/i18n/es.ts'
+import { en as WEB_EN } from '../src/i18n/en.ts'
 import { currentLocale as webCurrentLocale, resetI18nForTests, t as webT } from '../src/i18n/index.ts'
+import { catalogueValues, filesUnder, scriptLiterals, spanishLeaks, spanishVocabulary } from './i18n-scan.ts'
 
 /**
  * Full-app i18n audit guard (issue #28).
@@ -24,10 +28,65 @@ function read(relPath: string): string {
   return readFileSync(resolve(ROOT, relPath), 'utf8')
 }
 
+const DESKTOP_EN = JSON.parse(read('desktop/locales/en.json')) as Record<string, string>
+
+/** Words of `es.ts` that English copy or code also uses. */
+const SHARED_WORDS = ['index', 'color', 'vertical', 'individual', 'sale', 'cargo']
+
+const VOCABULARY = spanishVocabulary(
+  catalogueValues(WEB_ES),
+  [WEB_EN, AGENT_CATALOGUES.en, DESKTOP_EN].flatMap(catalogueValues),
+  SHARED_WORDS
+)
+
 /**
- * High-signal Spanish phrases/words that only appear when user-facing Spanish
- * copy leaks into an English surface or outside a catalogue.
+ * The frozen surface list (`docs/i18n-migration.md`), by directory: a new file on
+ * a surface is scanned the day it lands, without anybody adding it here.
  */
+const SURFACES: Record<string, string[]> = {
+  'web app': [
+    ...filesUnder(ROOT, 'src', ['.ts', '.tsx']).filter((file) => file !== 'src/i18n/es.ts'),
+    'index.html',
+    'vite.config.ts',
+  ],
+  'CLI and MCP': filesUnder(ROOT, 'agent', ['.mjs']),
+  desktop: [
+    ...filesUnder(ROOT, 'desktop/src', ['.rs']),
+    ...filesUnder(ROOT, 'desktop/ui', ['.js', '.html']),
+    'desktop/locales/en.json',
+    'desktop/tauri.conf.json',
+  ],
+  'landing and public pages': [
+    'landing/index.html',
+    ...filesUnder(ROOT, 'public', ['.html', '.md', '.txt']),
+  ],
+}
+
+/**
+ * Spanish that is data, not copy. Renaming the first two would orphan files that
+ * already exist in people's vaults, so they need a migration, not a translation.
+ */
+const ON_DISK_NAMES = ['.conflicto-', 'sin-titulo']
+const ALLOWED: Record<string, string[]> = {
+  'agent/vault.mjs': ON_DISK_NAMES,
+  'desktop/src/sync.rs': ON_DISK_NAMES,
+  'desktop/src/vault.rs': ON_DISK_NAMES,
+  'desktop/tauri.conf.json': ON_DISK_NAMES,
+  'public/agent.md': ON_DISK_NAMES,
+  'public/downloads/index.html': ON_DISK_NAMES,
+  // The endonym: the language selector names each language in its own language.
+  'src/i18n/index.ts': ['Español'],
+  // Persisted preset ids; their visible names come from the catalogue.
+  'src/lib/theme.ts': [
+    'niebla', 'lino', 'salvia', 'miel', 'consola', 'tinta', 'pizarra', 'bruma', 'oliva', 'tabaco',
+  ],
+}
+
+function leaksIn(file: string, source = read(file)): string[] {
+  return spanishLeaks(file, source, VOCABULARY, ALLOWED[file])
+}
+
+/** Phrases that leaked once. The scan does not need them; they pin the history. */
 const SPANISH_MARKERS = [
   'Pegá el código',
   'Agentes de IA',
@@ -67,28 +126,62 @@ const SPANISH_MARKERS = [
   'el canvas supera',
 ]
 
-function findSpanishLeaks(source: string): string[] {
-  return SPANISH_MARKERS.filter((marker) => source.includes(marker))
-}
-
-/** Strip line comments (`//`, `//!`, `///`) so Spanish developer comments are ignored. */
-function stripLineComments(source: string): string {
-  return source
-    .split('\n')
-    .map((line) => line.replace(/^\s*\/\/.*$/, ''))
-    .join('\n')
-}
-
 describe('audit helpers (self-test)', () => {
-  it('detects a deliberate Spanish leak outside the catalogue', () => {
-    const offending = 'const label = "Sincronizar ahora";'
-    expect(findSpanishLeaks(offending)).toEqual(['Sincronizar ahora'])
+  it('flags every phrase that ever leaked', () => {
+    const missed = SPANISH_MARKERS.filter(
+      (phrase) => leaksIn('sample.mjs', `const label = ${JSON.stringify(phrase)}`).length === 0
+    )
+    expect(missed).toEqual([])
   })
 
-  it('ignores Spanish developer comments', () => {
-    const commented = '// Sincronizar ahora — comentario de desarrollo\nconst ok = "Sync now";'
-    expect(findSpanishLeaks(stripLineComments(commented))).toEqual([])
+  it('flags Rust literals the phrase list never named, raw strings and lang="es" included', () => {
+    const source = [
+      'AppError::Usage(format!("no pude abrir el navegador: {error}"))',
+      'AppError::NotFound(format!("la nota {note_id}"))',
+      'const PAGE: &str = r#"<!doctype html><html lang="es"><p>ok</p>"#;',
+      'let quote = \'"\'; let label = "falta el token";',
+    ].join('\n')
+    expect(leaksIn('sample.rs', source).map((leak) => leak.split(': ')[0])).toEqual([
+      'sample.rs:1',
+      'sample.rs:2',
+      'sample.rs:3',
+      'sample.rs:4',
+    ])
   })
+
+  it('flags a lang="es" page even when its text is English', () => {
+    expect(leaksIn('sample.html', '<html lang="es"><p>Hello</p></html>')).toHaveLength(1)
+    expect(leaksIn('sample.html', '<html lang="en"><p>Hello</p></html>')).toEqual([])
+  })
+
+  it('flags JSX text and template chunks', () => {
+    expect(leaksIn('sample.tsx', 'const a = <button>Grupo</button>')).toHaveLength(1)
+    expect(leaksIn('sample.ts', 'const a = `Preparando ${n}`')).toHaveLength(1)
+  })
+
+  it('ignores comments, developer messages and Rust test modules', () => {
+    const rust = [
+      '//! Un comentario en español con "comillas"',
+      '/* otro "comentario" */',
+      'run().expect("no pude arrancar");',
+      'let ok = "Sync now";',
+      '#[cfg(test)]',
+      'mod tests { fn t() { assert_eq!(a, "la nota"); let b = "la nota"; } }',
+      'const AFTER: &str = "la nota";',
+    ].join('\n')
+    expect(leaksIn('sample.rs', rust)).toEqual(['sample.rs:7: la nota [la, nota]'])
+    const script = '// la nota\nconst ok = "Sync now" /* la nota */\nconsole.log("la nota")'
+    expect(leaksIn('sample.mjs', script)).toEqual([])
+  })
+})
+
+describe('no Spanish outside es.ts, on any frozen surface', () => {
+  for (const [surface, files] of Object.entries(SURFACES)) {
+    it(surface, () => {
+      expect(files.length).toBeGreaterThan(1)
+      expect(files.flatMap((file) => leaksIn(file))).toEqual([])
+    })
+  }
 })
 
 describe('web surface (src/)', () => {
@@ -110,71 +203,155 @@ describe('CLI and MCP surface (agent/)', () => {
     expect(agentT('mcp.tools.notes_list', undefined, resolveAgentLocale(undefined))).toMatch(/^List notes:/)
   })
 
-  it('keeps every English catalogue value non-empty and free of Spanish', () => {
+  it('keeps every English catalogue value non-empty', () => {
     const en = AGENT_CATALOGUES.en
     const entries = Object.entries(en)
     expect(entries.length).toBeGreaterThan(20)
     const empty = entries.filter(([, value]) => value.trim() === '').map(([key]) => key)
     expect(empty).toEqual([])
-    for (const [key, value] of entries) {
-      expect(findSpanishLeaks(value), key).toEqual([])
-    }
   })
 
-  it('has no inline Spanish copy left in agent source files', () => {
-    for (const file of [
-      'agent/cli.mjs',
-      'agent/mcp.mjs',
-      'agent/agents.mjs',
-      'agent/core.mjs',
-      'agent/auth.mjs',
-      'agent/vault.mjs',
-      'agent/rate-limit.mjs',
-    ]) {
-      const code = stripLineComments(read(file))
-      expect(findSpanishLeaks(code), file).toEqual([])
-    }
+  it('only asks for keys the catalogue has, and has no key nobody asks for', () => {
+    const literals = filesUnder(ROOT, 'agent', ['.mjs'])
+      .filter((file) => file !== 'agent/i18n.mjs')
+      .map(read)
+    const used = literals.flatMap((code) =>
+      [...code.matchAll(/\bt\(\s*'([\w.]+)'/g)].map((match) => match[1])
+    )
+    const keys = Object.keys(AGENT_CATALOGUES.en)
+    expect(used.filter((key) => !keys.includes(key))).toEqual([])
+    const code = literals.join('\n')
+    expect(keys.filter((key) => !code.includes(`'${key}'`))).toEqual([])
   })
 })
 
 describe('desktop surface (desktop/)', () => {
-  it('ships a valid, non-empty English JSON catalogue free of Spanish', () => {
+  it('ships a valid, non-empty English JSON catalogue', () => {
     const raw = read('desktop/locales/en.json')
     const catalogue = JSON.parse(raw) as Record<string, string>
     const entries = Object.entries(catalogue)
     expect(entries.length).toBeGreaterThan(20)
     const empty = entries.filter(([, value]) => value.trim() === '').map(([key]) => key)
     expect(empty).toEqual([])
-    for (const [key, value] of entries) {
-      expect(findSpanishLeaks(value), key).toEqual([])
+  })
+
+  it('only asks for keys the catalogue has, and has no key nobody asks for', () => {
+    const rust = filesUnder(ROOT, 'desktop/src', ['.rs']).map(read).join('\n')
+    const used = [...rust.matchAll(/i18n::tf?\(\s*"([\w.]+)"/g)].map((match) => match[1])
+    expect(used.filter((key) => !(key in DESKTOP_EN))).toEqual([])
+    const unused = Object.keys(DESKTOP_EN).filter(
+      (key) => !key.startsWith('ui.') && !rust.includes(`"${key}"`)
+    )
+    expect(unused).toEqual([])
+  })
+})
+
+describe('desktop window (desktop/ui/)', () => {
+  const html = read('desktop/ui/index.html')
+  const js = read('desktop/ui/app.js')
+  const page = () => new JSDOM(html, { runScripts: 'outside-only', url: 'https://tauri.localhost/' })
+  /** Not translatable: the brand, file extensions and the zeroed counters. */
+  const NOT_COPY = ['FireMD Sync', '.md', '.canvas', '0']
+
+  const visibleText = (document: Document) => {
+    const found: string[] = []
+    const walk = (node: ChildNode) => {
+      if (node.nodeName === 'SCRIPT') return
+      const text = node.nodeType === 3 ? (node.textContent ?? '').trim() : ''
+      if (text) found.push(text)
+      node.childNodes.forEach(walk)
+    }
+    walk(document.body)
+    return found
+  }
+
+  it('asks only for keys in en.json, and en.json has no ui.* key nobody asks for', () => {
+    const markup = [...html.matchAll(/data-i18n="([^"]+)"/g)].map((match) => match[1])
+    const script = scriptLiterals(js)
+      .map(({ text }) => text)
+      .filter((text) => text.startsWith('ui.'))
+      .flatMap((key) => (`${key}.other` in DESKTOP_EN ? [`${key}.one`, `${key}.other`] : [key]))
+    const used = new Set([...markup, ...script])
+    expect(markup.length).toBeGreaterThan(25)
+    expect([...used].filter((key) => !(key in DESKTOP_EN))).toEqual([])
+    const ui = Object.keys(DESKTOP_EN).filter((key) => key.startsWith('ui.'))
+    expect(ui.filter((key) => !used.has(key))).toEqual([])
+  })
+
+  it('has a slot in the HTML for every placeholder, and the other way round', () => {
+    for (const node of page().window.document.querySelectorAll<HTMLElement>('[data-i18n]')) {
+      const key = node.dataset.i18n!
+      const slots = [...node.querySelectorAll<HTMLElement>('[data-i18n-slot]')]
+      const placeholders = [...DESKTOP_EN[key].matchAll(/\{(\w+)\}/g)].map((match) => match[1])
+      expect(slots.map((slot) => slot.dataset.i18nSlot).sort(), key).toEqual(placeholders.sort())
     }
   })
 
-  it('routes Rust user-facing messages through desktop/src/i18n.rs with no inline Spanish', () => {
-    const files = [
-      'desktop/src/lib.rs',
-      'desktop/src/auth.rs',
-      'desktop/src/backend.rs',
-      'desktop/src/commands.rs',
-      'desktop/src/engine.rs',
-      'desktop/src/error.rs',
-      'desktop/src/sync.rs',
-    ]
-    for (const file of files) {
-      const code = stripLineComments(read(file))
-      expect(findSpanishLeaks(code), file).toEqual([])
-    }
-    expect(read('desktop/src/lib.rs')).toContain('pub mod i18n;')
-    expect(read('desktop/src/lib.rs')).toContain('i18n::t("tray.syncNow")')
-    expect(read('desktop/src/engine.rs')).toContain('i18n::t("engine.chooseFolder")')
+  it('carries no copy of its own in the HTML', () => {
+    const inline = visibleText(page().window.document).filter((text) => !NOT_COPY.includes(text))
+    expect(inline).toEqual([])
   })
 
-  it('serves the desktop WebView UI in English', () => {
-    const html = read('desktop/ui/index.html')
-    const js = stripLineComments(read('desktop/ui/app.js'))
-    expect(html).toContain('<html lang="en">')
-    expect(findSpanishLeaks(html)).toEqual([])
-    expect(findSpanishLeaks(js)).toEqual([])
+  /** Boots the real page against a catalogue where every string is marked with «». */
+  const boot = async (status: Record<string, unknown>) => {
+    const { window } = page()
+    const strings = Object.fromEntries(
+      Object.entries(DESKTOP_EN)
+        .filter(([key]) => key.startsWith('ui.'))
+        .map(([key, value]) => [key, `«${value}»`])
+    )
+    const replies: Record<string, unknown> = {
+      get_strings: { locale: 'de', strings },
+      app_info: { version: '1.2.3' },
+      status,
+    }
+    Object.assign(window, {
+      __TAURI__: { core: { invoke: async (command: string) => replies[command] } },
+      setInterval: () => 0,
+    })
+    window.eval(js)
+    await new Promise((done) => setTimeout(done, 20))
+    return window.document
+  }
+  const signedOut = { logged_in: false, auto: true, interval_secs: 15, pending: 0 }
+
+  it.each([
+    ['signed out', signedOut],
+    [
+      'out of quota, with an account',
+      {
+        ...signedOut,
+        logged_in: true,
+        account: true,
+        email: 'a@b.c',
+        last_sync: 1_760_000_000_000,
+        pending: 2,
+        paused: { state: 'free-exhausted', renews_at: '2026-11-24T00:00:00.000Z' },
+      },
+    ],
+  ])('paints every string from get_strings: %s', async (_name, status) => {
+    const document = await boot(status)
+    expect(document.documentElement.lang).toBe('de')
+    expect(document.documentElement.classList.contains('i18n-pending')).toBe(false)
+    // Text around a slot is one sentence split in two nodes: strip the marked runs first.
+    const sentences = visibleText(document).join(' ')
+    const unmarked = sentences.replace(/«[^«»]*(?:«[^«»]*»[^«»]*)*»/g, ' ').split(/\s{2,}/)
+    const leftovers = unmarked
+      .map((text) => text.replace(/FireMD Sync|v1\.2\.3|\b\d+\b/g, '').trim())
+      .filter(Boolean)
+    expect(leftovers).toEqual([])
+  })
+
+  it('keeps the markup inside a translated sentence and picks the plural form', async () => {
+    const document = await boot({
+      ...signedOut,
+      pending: 1,
+      paused: { state: 'storage-over' },
+    })
+    expect(document.querySelector('.agent .hint')!.innerHTML).toMatch(/under <strong[^>]*>«AI agents»<\/strong> on that folder/)
+    expect(document.getElementById('notice')!.textContent).toBe(
+      '«Account reached the 100 MB limit.» «1 file pending upload.»'
+    )
   })
 })
 
