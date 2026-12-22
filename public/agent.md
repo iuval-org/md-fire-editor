@@ -91,7 +91,7 @@ When it finishes it prints:
 ```
 ok Ana's MacBook · cli
 ana@example.com
-agente 3f9a1c2b
+agent 3f9a1c2b
 ```
 
 The name defaults to the machine hostname plus ` · cli`; the user can rename it in the app
@@ -111,7 +111,7 @@ export FIREMD_ID_TOKEN="<token>"
 ```
 
 An external token does not refresh: it expires in one hour. `firemd whoami` prints
-`(token externo)` instead of an email. `FIREMD_ID_TOKEN` is for tests and CI, not for a real
+`(external token)` instead of an email. `FIREMD_ID_TOKEN` is for tests and CI, not for a real
 session.
 
 ---
@@ -124,7 +124,7 @@ firemd whoami
 
 ```
 ana@example.com
-agente Ana's MacBook · cli 3f9a1c2b
+agent Ana's MacBook · cli 3f9a1c2b
 ```
 
 To see every agent connected to the account:
@@ -218,7 +218,7 @@ firemd new --folder recipes --title "Sourdough" --body "## Ingredients"
 ```
 
 `new` requires a folder: a note with no folder has no access-control list, so the agent
-cannot create one. `--title` defaults to `Sin título` and `--body` to empty.
+cannot create one. `--title` defaults to `Untitled` and `--body` to empty.
 
 `rename` takes the new title as the rest of the command line (up to 300 characters).
 Anybody who can edit the note can rename it, because a title is content.

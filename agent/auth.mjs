@@ -362,7 +362,7 @@ export async function idToken({ force = false } = {}) {
 
 export async function whoami() {
   const creds = await readCredentials()
-  if (process.env.FIREMD_ID_TOKEN) return { uid: '(token externo)', config: null }
+  if (process.env.FIREMD_ID_TOKEN) return { uid: t('auth.externalToken'), config: null }
   if (!creds?.uid) return null
   return {
     uid: creds.uid,

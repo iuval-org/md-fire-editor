@@ -123,6 +123,7 @@ env: FIREMD_API_KEY, FIREMD_PROJECT, FIREMD_ID_TOKEN (tests), FIREMD_SITE, FIREM
     'core.ambiguousFind': '"find" appears more than once: {sample} (add context)',
     'auth.missingApiKey': 'missing FIREMD_API_KEY (or set it in the repo .env)',
     'auth.noCredentials': 'not signed in',
+    'auth.externalToken': '(external token)',
     'auth.openBrowserFailed': 'could not open the browser; open this address:\n{url}\n',
     'auth.openBrowserManual': 'open this address in the browser:\n{url}\n',
     'auth.browserDone': 'Done. Return to the terminal.',
