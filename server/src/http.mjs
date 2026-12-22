@@ -10,13 +10,18 @@ import {
   executeNoteOperation,
 } from './core.mjs'
 import { TEAM_MAX_SEATS, TEAM_PRICE_USD } from './teams.mjs'
+import { createSubscriptionLimiter, subscribedFromClaim } from './subscription.mjs'
 import { getMetricsSummary, recordClientMetricEvent } from './metrics.mjs'
 
 const MAX_BODY_BYTES = 1024 * 1024
+/** Un evento de analítica son unos pocos campos cortos. */
+const MAX_METRIC_BODY_BYTES = 4096
+/** Un cliente sano manda uno o dos por sesión; más que esto es un bucle. */
+export const METRIC_EVENTS_PER_MINUTE = 10
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Op-Id',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Op-Id, X-Firemd-Source',
   'Access-Control-Max-Age': '600',
 }
 
@@ -113,6 +118,8 @@ export function createProxyHandler({
   setClaim = null,
   /** Techo antiabuso de las operaciones cubiertas por el plan. */
   subscriptionLimiter = null,
+  /** Techo por cuenta y por minuto de `POST /v1/metrics/event`. */
+  metricsLimiter = createSubscriptionLimiter({ limit: METRIC_EVENTS_PER_MINUTE }),
 } = {}) {
   if (!store) throw new Error('createProxyHandler: falta store')
   if (typeof verifyIdToken !== 'function') throw new Error('createProxyHandler: falta verifyIdToken')
@@ -198,12 +205,16 @@ export function createProxyHandler({
 
       if (path === '/v1/metrics/event') {
         if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
-        const payload = parseJson(await readBody(req))
+        if (!metricsLimiter.allow(identity.uid)) throw new HttpError(429, 'rate-limited')
+        const payload = parseJson(await readBody(req, MAX_METRIC_BODY_BYTES)) ?? {}
+        const props = payload.props ?? payload
+        const at = now()
         const result = await recordClientMetricEvent(store, {
           uid: identity.uid,
           name: payload.name,
-          payload: payload.props ?? payload,
-          now: now(),
+          payload: { ...props, source: req.headers['x-firemd-source'] ?? props.source },
+          subscribed: subscribedFromClaim(identity.claims, at),
+          now: at,
         })
         sendOperation(res, result, cors)
         return

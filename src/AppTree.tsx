@@ -44,6 +44,7 @@ import {
 } from './lib/canvas/model'
 import type { CanvasFileRef } from './lib/canvas/files'
 import { planStateForAnalytics, track } from './lib/analytics'
+import { reportPlanState } from './lib/planMetrics'
 import { currentBrowser, embeddedBrowserHint } from './lib/browser'
 import {
   memoryReport,
@@ -673,10 +674,7 @@ function AppTree() {
       subscribed: subscription?.status === 'active' || subscription?.status === 'grace' || subscription?.status === 'cancelled',
       quotaState: status.quotaState ?? null,
     })
-    track('plan_state_rendered', user.uid, {
-      state,
-      source: 'web',
-    })
+    reportPlanState(user.uid, state)
   }, [user, subscription?.status, status.quotaState])
 
   useEffect(() => {

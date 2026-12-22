@@ -4,7 +4,7 @@ import http from 'node:http'
 import { setSubscriptionClaim, verifyFirebaseIdToken } from './auth.mjs'
 import { createFirestoreStore } from './firestore.mjs'
 import { CREDIT_PACKS } from './core.mjs'
-import { createProxyHandler } from './http.mjs'
+import { METRIC_EVENTS_PER_MINUTE, createProxyHandler } from './http.mjs'
 import { createPolar } from './providers/polar.mjs'
 import { createSubscriptionLimiter } from './subscription.mjs'
 
@@ -55,7 +55,11 @@ const store = await createFirestoreStore()
 // Techo antiabuso por minuto de las operaciones cubiertas por el plan: en
 // memoria del proceso (no cuesta lecturas) y se limpia solo.
 const subscriptionLimiter = createSubscriptionLimiter()
-setInterval(() => subscriptionLimiter.prune(), 60_000).unref()
+const metricsLimiter = createSubscriptionLimiter({ limit: METRIC_EVENTS_PER_MINUTE })
+setInterval(() => {
+  subscriptionLimiter.prune()
+  metricsLimiter.prune()
+}, 60_000).unref()
 
 const handler = createProxyHandler({
   store,
@@ -63,6 +67,7 @@ const handler = createProxyHandler({
   checkout,
   setClaim: setSubscriptionClaim,
   subscriptionLimiter,
+  metricsLimiter,
   allowedOrigins: (process.env.ALLOWED_ORIGINS ?? '')
     .split(',')
     .map((origin) => origin.trim())

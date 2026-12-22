@@ -3,9 +3,12 @@
 // Principios:
 //   - Sin PII ni contenido: una allowlist explícita por evento impide guardar
 //     títulos, cuerpos de notas o emails aunque un llamador los pase.
-//   - Agregado server-side: contadores diarios en `metricsDaily/{day}` con
-//     snapshot por cuenta en `metricsDaily/{day}/accounts/{uid}` para no
-//     duplicar usuarios activos ni arrastrar arrays sin cota.
+//   - Agregado server-side: contadores en `metricsDaily/{day}`. Es un documento
+//     global, así que nunca se lee dentro de una transacción: solo recibe
+//     incrementos ciegos y dos cuentas no compiten por él.
+//   - Un documento por cuenta (`metricsAccounts/{uid}`) con el último día activo
+//     y el último día pago: deduplica dentro del día y deja que MAU y cuentas
+//     pagas salgan de un `count()`, sin leer un documento por cuenta y por día.
 //   - Una sola consulta (`getMetricsSummary` / `GET /v1/admin/metrics`) devuelve
 //     MAU, cuentas pagas, conversión free→pago, ARPU, churn mensual y muros.
 import { dayKey, docPath, roundUsd } from './core.mjs'
@@ -39,6 +42,14 @@ export const ACCOUNT_STATES = [
 
 /** Estados que cuentan como cuenta paga para conversión y ARPU. */
 const PAID_STATES = new Set(['subscribed', 'paid', 'low'])
+
+/** Orígenes que son un agente: su muro es `agent` aunque el 402 lo dé el proxy. */
+const AGENT_SOURCES = new Set(['cli', 'mcp'])
+
+/** Quién cayó en el muro, según el origen de la operación. */
+export function kindForSource(source) {
+  return AGENT_SOURCES.has(normalizeSource(source)) ? 'agent' : 'human'
+}
 
 /** Normaliza `source` contra la allowlist; cualquier valor desconocido cae a `web`. */
 export function normalizeSource(value) {
@@ -114,12 +125,9 @@ function cloneDaily(doc, day, now) {
     totalRevenueUsd: roundUsd(doc.totalRevenueUsd ?? 0),
     activeAccounts: nonNegativeInt(doc.activeAccounts),
     paidAccounts: nonNegativeInt(doc.paidAccounts),
-    accountsByState: {
-      ...base.accountsByState,
-      ...(doc.accountsByState && typeof doc.accountsByState === 'object'
-        ? doc.accountsByState
-        : {}),
-    },
+    accountsByState: Object.fromEntries(
+      ACCOUNT_STATES.map((state) => [state, nonNegativeInt(doc.accountsByState?.[state])])
+    ),
     events: {
       quota_wall_hit: {
         human: nonNegativeInt(doc.events?.quota_wall_hit?.human),
@@ -193,94 +201,117 @@ export function sanitizeMetricEvent(name, raw = {}) {
   }
 }
 
+/** Todos los contadores del día en cero: la forma completa del incremento. */
+function emptyDeltas() {
+  const { day: _day, updatedAt: _updatedAt, ...counters } = emptyDailyMetrics('')
+  return counters
+}
+
 /**
- * Aplica un evento y/o transición de cuenta + ingreso al agregado diario
- * dentro de una transacción ya abierta. Lee siempre antes de escribir para
- * respetar el contrato de Firestore.
+ * Aplica un evento y/o transición de cuenta + ingreso dentro de una transacción
+ * ya abierta. Lee solo `metricsAccounts/{uid}` (propio de la cuenta, sin
+ * contención) y lo hace antes de escribir, como exige Firestore. El agregado
+ * global recibe un incremento ciego.
+ *
+ * `once` limita el evento a uno por cuenta y por día para esa clave: un cliente
+ * que reintenta contra el muro es una cuenta frenada, no cien.
  */
 export async function applyMetricsUpdateTx(
   tx,
-  { uid = null, state = null, paid = null, event = null, revenue = null, now = new Date() }
+  {
+    uid = null,
+    state = null,
+    paid = null,
+    event = null,
+    once = null,
+    revenue = null,
+    now = new Date(),
+  }
 ) {
   const day = dayKey(now)
-  const dailyPath = docPath.metricsDaily(day)
-  const daily = cloneDaily(await tx.get(dailyPath), day, now)
+  const hasUid = typeof uid === 'string' && uid !== ''
+  const accountPath = hasUid ? docPath.metricsAccount(uid) : null
+  const prev = hasUid && (state !== null || once) ? await tx.get(accountPath) : null
 
-  let accountWrite = null
-  if (typeof uid === 'string' && uid && state !== null) {
+  const deltas = emptyDeltas()
+  const account = {}
+  let changed = false
+
+  // Una instancia con el reloj atrasado puede llegar con el día anterior: el
+  // documento ya avanzó y no se retrocede.
+  if (hasUid && state !== null && !(prev?.day > day)) {
+    const sameDay = prev?.day === day
     const nextState = normalizeAccountState(state)
-    const nextPaid = typeof paid === 'boolean' ? paid : PAID_STATES.has(nextState)
-    const accountPath = docPath.metricsDailyAccount(day, uid)
-    const prev = await tx.get(accountPath)
+    // Pagar en el día no se deshace: quien recargó y sigue escribiendo dentro de
+    // la cuota gratuita vuelve a `free`, pero hoy fue una cuenta paga.
+    const wasPaid = sameDay && Boolean(prev.paid)
+    const nextPaid = wasPaid || (typeof paid === 'boolean' ? paid : PAID_STATES.has(nextState))
 
-    if (!prev) {
-      daily.activeAccounts += 1
-      daily.accountsByState[nextState] = nonNegativeInt(daily.accountsByState[nextState]) + 1
-      if (nextPaid) daily.paidAccounts += 1
-    } else {
-      const prevState = normalizeAccountState(prev.state)
-      const prevPaid = Boolean(prev.paid)
-      if (prevState !== nextState) {
-        daily.accountsByState[prevState] = Math.max(0, nonNegativeInt(daily.accountsByState[prevState]) - 1)
-        daily.accountsByState[nextState] = nonNegativeInt(daily.accountsByState[nextState]) + 1
-      }
-      if (prevPaid !== nextPaid) {
-        daily.paidAccounts = Math.max(0, daily.paidAccounts + (nextPaid ? 1 : -1))
-      }
-    }
-
-    accountWrite = {
-      path: accountPath,
-      data: {
+    if (!sameDay || prev.state !== nextState || wasPaid !== nextPaid) {
+      if (!sameDay) deltas.activeAccounts += 1
+      else deltas.accountsByState[normalizeAccountState(prev.state)] -= 1
+      deltas.accountsByState[nextState] += 1
+      if (nextPaid && !wasPaid) deltas.paidAccounts += 1
+      Object.assign(account, {
         day,
         state: nextState,
         paid: nextPaid,
-        updatedAt: now.toISOString(),
-      },
+        lastActiveDay: day,
+        ...(nextPaid ? { lastPaidDay: day } : {}),
+      })
+      changed = true
     }
   }
 
-  let eventWrite = null
-  if (event && typeof event === 'object') {
-    const props = sanitizeMetricEvent(event.name, event)
-    if (props) {
-      if (event.name === 'quota_wall_hit') {
-        daily.events.quota_wall_hit[props.kind] =
-          nonNegativeInt(daily.events.quota_wall_hit[props.kind]) + 1
-        daily.events.quota_wall_by_source[props.source] =
-          nonNegativeInt(daily.events.quota_wall_by_source[props.source]) + 1
-      } else if (event.name === 'plan_state_rendered') {
-        daily.events.plan_state_rendered[props.planState] =
-          nonNegativeInt(daily.events.plan_state_rendered[props.planState]) + 1
-      } else {
-        daily.events[event.name] = nonNegativeInt(daily.events[event.name]) + 1
-      }
-
-      eventWrite = {
-        path: docPath.metricsEvent(tx.newId()),
-        data: {
-          name: event.name,
-          day,
-          at: now.toISOString(),
-          ...(typeof uid === 'string' && uid ? { uid } : {}),
-          ...props,
-        },
-      }
+  const seen = prev?.eventsDay === day && Array.isArray(prev.eventsSeen) ? prev.eventsSeen : []
+  const props = event && typeof event === 'object' ? sanitizeMetricEvent(event.name, event) : null
+  const counts = props !== null && !(once && seen.includes(once))
+  if (counts) {
+    if (event.name === 'quota_wall_hit') {
+      deltas.events.quota_wall_hit[props.kind] += 1
+      deltas.events.quota_wall_by_source[props.source] += 1
+    } else if (event.name === 'plan_state_rendered') {
+      deltas.events.plan_state_rendered[props.planState] += 1
+    } else {
+      deltas.events[event.name] += 1
     }
+    if (once && hasUid) Object.assign(account, { eventsDay: day, eventsSeen: [...seen, once] })
+    changed = true
   }
 
   if (revenue && typeof revenue === 'object') {
-    const subUsd = roundUsd(revenue.subscriptionUsd ?? 0)
-    const topupUsd = roundUsd(revenue.topupUsd ?? 0)
-    if (subUsd > 0) daily.subscriptionRevenueUsd = roundUsd(daily.subscriptionRevenueUsd + subUsd)
-    if (topupUsd > 0) daily.topupRevenueUsd = roundUsd(daily.topupRevenueUsd + topupUsd)
-    daily.totalRevenueUsd = roundUsd(daily.subscriptionRevenueUsd + daily.topupRevenueUsd)
+    const subUsd = Math.max(0, roundUsd(revenue.subscriptionUsd ?? 0))
+    const topupUsd = Math.max(0, roundUsd(revenue.topupUsd ?? 0))
+    deltas.subscriptionRevenueUsd += subUsd
+    deltas.topupRevenueUsd += topupUsd
+    deltas.totalRevenueUsd += roundUsd(subUsd + topupUsd)
+    if (subUsd + topupUsd > 0) changed = true
   }
 
-  tx.set(dailyPath, daily)
-  if (accountWrite) tx.set(accountWrite.path, accountWrite.data)
-  if (eventWrite) tx.set(eventWrite.path, eventWrite.data)
-  return daily
+  if (!changed) return false
+
+  tx.increment(docPath.metricsDaily(day), deltas, { day, updatedAt: now.toISOString() })
+  if (Object.keys(account).length > 0) {
+    tx.set(accountPath, { ...account, updatedAt: now.toISOString() }, { merge: true })
+  }
+  if (counts) {
+    tx.set(docPath.metricsEvent(tx.newId()), {
+      name: event.name,
+      day,
+      at: now.toISOString(),
+      ...(hasUid ? { uid } : {}),
+      ...props,
+    })
+  }
+  return true
+}
+
+/**
+ * Cuenta activa del día y cambio de estado. Va en su propia transacción,
+ * después del commit de la escritura del usuario (ver `executeNoteOperation`).
+ */
+export async function recordAccountActivity(store, { uid, state, now = new Date() }) {
+  return store.runTransaction((tx) => applyMetricsUpdateTx(tx, { uid, state, now }))
 }
 
 /**
@@ -295,13 +326,8 @@ export async function recordQuotaWallHit(
     applyMetricsUpdateTx(tx, {
       uid,
       state,
-      event: {
-        name: 'quota_wall_hit',
-        kind,
-        opsUsed,
-        source,
-        reason,
-      },
+      event: { name: 'quota_wall_hit', kind, opsUsed, source, reason },
+      once: `wall:${normalizeKind(kind)}`,
       now,
     })
   )
@@ -310,21 +336,28 @@ export async function recordQuotaWallHit(
 /**
  * Registra un evento permitido desde cliente/CLI/MCP (`quota_wall_hit` o
  * `plan_state_rendered`). Rechaza cualquier evento de facturación.
+ *
+ * Cada cuenta suma a lo sumo un evento por día y por variante (2 muros + 3
+ * estados), así que un cliente en bucle no puede inflar el agregado ni llenar
+ * `metricsEvents`, tampoco repartiéndose entre instancias.
  */
-export async function recordClientMetricEvent(store, { uid, name, payload = {}, now = new Date() }) {
+export async function recordClientMetricEvent(
+  store,
+  { uid, name, payload = {}, subscribed = false, now = new Date() }
+) {
   if (!uid) return { ok: false, status: 401, error: 'unauthenticated' }
   if (!CLIENT_METRIC_EVENTS.includes(name)) {
     return { ok: false, status: 400, error: 'invalid-metric-event' }
   }
+  const props = sanitizeMetricEvent(name, payload ?? {})
+  // El cliente web no carga la suscripción hasta que se abre Ajustes: el claim
+  // del token ya verificado sabe si hay plan y corrige un `free` prematuro.
+  if (name === 'plan_state_rendered' && subscribed) props.planState = 'subscribed'
+  const once = name === 'quota_wall_hit' ? `wall:${props.kind}` : `plan:${props.planState}`
   // El nombre validado va al final: un `props.name` del cliente no puede
   // reescribirlo (p. ej. a `subscription_started`, que suma ingreso).
-  const event = { ...payload, name }
   await store.runTransaction((tx) =>
-    applyMetricsUpdateTx(tx, {
-      uid,
-      event,
-      now,
-    })
+    applyMetricsUpdateTx(tx, { uid, event: { ...props, name }, once, now })
   )
   return { ok: true, name, day: dayKey(now) }
 }
@@ -346,12 +379,14 @@ export function windowDaysList(days = 30, now = new Date()) {
  */
 export async function getMetricsSummary(store, { days = 30, now = new Date() } = {}) {
   const dayList = windowDaysList(days, now)
-  const dailyDocs = await Promise.all(dayList.map((day) => store.readDoc(docPath.metricsDaily(day))))
-
-  const uniqueActive = new Set()
-  const uniquePaid = new Set()
-  let fallbackMaxActive = 0
-  let fallbackMaxPaid = 0
+  // La ventana termina hoy, así que "activa en la ventana" es "último día activo
+  // dentro de la ventana": dos `count()` y un documento por día, sin importar
+  // cuántas cuentas haya.
+  const [mau, paidAccounts, ...dailyDocs] = await Promise.all([
+    store.countSince(docPath.metricsAccounts(), 'lastActiveDay', dayList[0]),
+    store.countSince(docPath.metricsAccounts(), 'lastPaidDay', dayList[0]),
+    ...dayList.map((day) => store.readDoc(docPath.metricsDaily(day))),
+  ])
 
   let subscriptionRevenueUsd = 0
   let topupRevenueUsd = 0
@@ -384,18 +419,6 @@ export async function getMetricsSummary(store, { days = 30, now = new Date() } =
       planStatesRendered[state] += nonNegativeInt(doc.events.plan_state_rendered[state])
     }
 
-    fallbackMaxActive = Math.max(fallbackMaxActive, doc.activeAccounts)
-    fallbackMaxPaid = Math.max(fallbackMaxPaid, doc.paidAccounts)
-
-    if (typeof store.listCollection === 'function') {
-      const accounts = await store.listCollection(`${docPath.metricsDaily(day)}/accounts`)
-      for (const entry of accounts) {
-        if (!entry?.id) continue
-        uniqueActive.add(entry.id)
-        if (entry.data?.paid || PAID_STATES.has(entry.data?.state)) uniquePaid.add(entry.id)
-      }
-    }
-
     daily.push({
       day,
       activeAccounts: doc.activeAccounts,
@@ -417,8 +440,6 @@ export async function getMetricsSummary(store, { days = 30, now = new Date() } =
     })
   }
 
-  const mau = uniqueActive.size > 0 ? uniqueActive.size : fallbackMaxActive
-  const paidAccounts = uniquePaid.size > 0 ? uniquePaid.size : fallbackMaxPaid
   const totalRevenueUsd = roundUsd(subscriptionRevenueUsd + topupRevenueUsd)
   const conversionRate = mau > 0 ? roundRate(paidAccounts / mau) : 0
   const arpu = paidAccounts > 0 ? roundUsd(totalRevenueUsd / paidAccounts) : 0

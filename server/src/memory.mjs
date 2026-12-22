@@ -4,6 +4,14 @@
 import { randomUUID } from 'node:crypto'
 import { DELETE_FIELD } from './core.mjs'
 
+function addDeltas(target, deltas) {
+  for (const [key, value] of Object.entries(deltas)) {
+    target[key] =
+      typeof value === 'number' ? (target[key] ?? 0) + value : addDeltas({ ...target[key] }, value)
+  }
+  return target
+}
+
 export function createMemoryStore(seed = {}) {
   const docs = new Map()
   for (const [path, data] of Object.entries(seed)) docs.set(path, structuredClone(data))
@@ -14,17 +22,15 @@ export function createMemoryStore(seed = {}) {
     async readDoc(path) {
       return docs.has(path) ? structuredClone(docs.get(path)) : null
     },
-    /** Lista los documentos directos de una colección (sin subcolecciones). */
-    async listCollection(path) {
+    /** Cuántos documentos directos de la colección tienen `field >= value`. */
+    async countSince(path, field, value) {
       const prefix = `${path}/`
-      const out = []
-      for (const [key, data] of docs.entries()) {
-        if (!key.startsWith(prefix)) continue
-        const rest = key.slice(prefix.length)
-        if (!rest || rest.includes('/')) continue
-        out.push({ id: rest, data: structuredClone(data) })
+      let count = 0
+      for (const [key, data] of docs) {
+        if (!key.startsWith(prefix) || key.slice(prefix.length).includes('/')) continue
+        if (typeof data[field] === typeof value && data[field] >= value) count += 1
       }
-      return out
+      return count
     },
     /**
      * Vacía una subcolección entera (el log de un borrado). No transaccional a
@@ -52,6 +58,11 @@ export function createMemoryStore(seed = {}) {
             return
           }
           view.set(path, Object.fromEntries(entries.map(([key, value]) => [key, structuredClone(value)])))
+        },
+        /** Suma sin leer; mismos mapas anidados que `FieldValue.increment`. */
+        increment(path, deltas, fields = {}) {
+          const next = { ...structuredClone(view.get(path) ?? {}), ...structuredClone(fields) }
+          view.set(path, addDeltas(next, deltas))
         },
         delete(path) {
           view.delete(path)

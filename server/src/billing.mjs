@@ -11,7 +11,9 @@ import {
 import { TEAM_MAX_SEATS, TEAM_PLAN, TEAM_PRICE_USD, validTeam } from './teams.mjs'
 import {
   SUBSCRIPTION_PRICE_USD,
+  billablePeriod,
   nextSubscription,
+  subscriptionActiveAt,
   subscriptionClaim,
   subscriptionState,
 } from './subscription.mjs'
@@ -216,19 +218,31 @@ export async function applySubscriptionEvent(
       return { ok: true, idempotent: true, subscription: profile?.subscription ?? null }
     }
     const profile = (await tx.get(profilePath)) ?? {}
-    const previousStatus = profile.subscription?.status ?? null
-    const next = nextSubscription(profile.subscription ?? null, event, now)
+    const previous = profile.subscription ?? null
+    const previousStatus = previous?.status ?? null
+    const next = nextSubscription(previous, event, now)
     if (!next.stale) {
       const nextStatus = next.subscription.status
+      // El ingreso va por período pago, no por transición: cada renovación
+      // corre `currentPeriodEnd` y suma una vez; un `updated` del mismo período,
+      // o el cobro recuperado de un período ya contado, no suma.
+      const period = billablePeriod(previous, next.subscription)
+      next.subscription.billedThrough = period.billedThrough
+      const subscriptionUsd = period.billable ? SUBSCRIPTION_PRICE_USD : 0
       let metricEvent = null
-      let subscriptionUsd = 0
-      if (nextStatus === 'active' && previousStatus !== 'active') {
+      // Alta = no había plan, o el anterior ya había terminado. Recuperarse de un
+      // pago fallido o deshacer una baja sigue siendo la misma suscripción.
+      if (
+        nextStatus === 'active' &&
+        (previousStatus === null ||
+          previousStatus === 'expired' ||
+          (previousStatus === 'cancelled' && !subscriptionActiveAt(previous, now)))
+      ) {
         metricEvent = {
           name: 'subscription_started',
           provider,
           priceUsd: SUBSCRIPTION_PRICE_USD,
         }
-        subscriptionUsd = SUBSCRIPTION_PRICE_USD
       } else if (nextStatus === 'cancelled' && previousStatus !== 'cancelled') {
         metricEvent = {
           name: 'subscription_cancelled',

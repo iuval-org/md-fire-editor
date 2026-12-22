@@ -175,4 +175,42 @@ suite('store real de Firestore', () => {
     const again = await deleteNoteOperation(store, { senderUid: uid, noteId })
     expect(again).toMatchObject({ ok: true, idempotent: true, deleted: false, freedBytes: 0 })
   })
+
+  // El agregado es un documento global: muchas cuentas a la vez no pueden
+  // abortarse entre sí ni perder incrementos.
+  it('métricas: cuentas concurrentes suman exacto sin leer el documento global', async () => {
+    const { getMetricsSummary } = await import('../server/src/metrics.mjs')
+    const { creditTopUp } = await import('../server/src/billing.mjs')
+    // Un día propio, lejos del resto de la suite.
+    const now = new Date('2031-05-10T12:00:00.000Z')
+    const N = 40
+    const accounts = Array.from({ length: N }, (_, i) => `${uid}-m${i}`)
+    await Promise.all(
+      accounts.map((owner) =>
+        db.doc(`notes/${owner}`).set({ ownerId: owner, aclSource: 'own', roles: { [owner]: 'owner' } })
+      )
+    )
+    let attempts = 0
+    const counting = {
+      ...store,
+      runTransaction: (fn: any) => store.runTransaction((tx: any) => (attempts++, fn(tx))),
+    }
+    const results = await Promise.all(
+      accounts.map((owner, i) =>
+        executeNoteOperation(counting, {
+          senderUid: owner, noteId: owner, kind: 'block', opId: `op_metric_${i}`, payload: block, now,
+        })
+      )
+    )
+    expect(results.every((result: any) => result.ok)).toBe(true)
+    // Una por escritura y una por cuenta: ningún reintento por contención.
+    expect(attempts).toBe(2 * N)
+    await creditTopUp(store, { uid: accounts[0], amountUsd: 10, eventId: `${uid}-t`, provider: 'test', now })
+
+    const summary = await getMetricsSummary(store, { days: 30, now })
+    expect(summary).toMatchObject({ mau: N, paidAccounts: 1, arpu: 10 })
+    expect(summary.daily).toHaveLength(1)
+    expect(summary.daily[0]).toMatchObject({ activeAccounts: N, paidAccounts: 1, topups: 1 })
+    expect(summary.daily[0].accountsByState).toMatchObject({ free: N - 1, paid: 1 })
+  })
 })

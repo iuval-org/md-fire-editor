@@ -106,6 +106,23 @@ export function nextSubscription(previous, event, now = new Date()) {
 }
 
 /**
+ * ¿Este estado abre un período pago que todavía no se contó como ingreso?
+ *
+ * `billedThrough` es el fin del último período contado. Un plan escrito antes de
+ * que existiera ese campo cuenta como pago el período que ya tenía, salvo que
+ * estuviera en `grace` o vencido: ahí el cobro es justo lo que falta. Solo
+ * `active` cobra; un pago fallido corre el período pero no trae plata.
+ */
+export function billablePeriod(previous, subscription) {
+  const legacy = ['active', 'cancelled'].includes(previous?.status) ? previous.currentPeriodEnd : null
+  const billed = parseInstant(previous?.billedThrough ?? legacy)
+  const end = parseInstant(subscription?.currentPeriodEnd)
+  const billable =
+    subscription?.status === 'active' && end !== null && (!billed || end.getTime() > billed.getTime())
+  return { billable, billedThrough: (billable ? end : billed)?.toISOString() ?? null }
+}
+
+/**
  * Custom Claim: el proxy lo lee del token verificado (sin lectura extra) y las
  * reglas lo tienen como `request.auth.token.subscription`. `subscriptionUntil`
  * es el fin del período en segundos epoch: un token sin refrescar caduca solo,

@@ -1,6 +1,12 @@
 // Analítica server-side del modelo dual (ticket #11):
 // eventos sin PII/contenido, contadores diarios y consulta única de KPIs.
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { spawn } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { createMemoryStore } from '../server/src/memory.mjs'
 import { executeNoteOperation, docPath } from '../server/src/core.mjs'
@@ -12,6 +18,11 @@ import {
   sanitizeMetricEvent,
 } from '../server/src/metrics.mjs'
 import { EVENTS, planStateForAnalytics } from '../src/lib/analytics'
+
+vi.mock('../src/firebase', () => ({
+  db: null,
+  auth: { currentUser: { getIdToken: async () => 'user-tok' } },
+}))
 
 const DAY = '2026-12-21'
 const NOW = new Date('2026-12-21T12:00:00.000Z')
@@ -187,12 +198,12 @@ describe('contadores diarios server-side', () => {
     })
     expect(forged).toEqual({ ok: false, status: 400, error: 'invalid-metric-event' })
 
-    const events = await store.listCollection('metricsEvents')
+    const events = [...store.docs].filter(([path]) => path.startsWith('metricsEvents/'))
     expect(events).toHaveLength(2)
-    for (const entry of events) {
-      expect(entry.data).not.toHaveProperty('email')
-      expect(entry.data).not.toHaveProperty('title')
-      expect(entry.data).not.toHaveProperty('markdown')
+    for (const [, data] of events) {
+      expect(data).not.toHaveProperty('email')
+      expect(data).not.toHaveProperty('title')
+      expect(data).not.toHaveProperty('markdown')
     }
 
     const summary = await getMetricsSummary(store, { days: 30, now: NOW })
@@ -413,5 +424,277 @@ describe('consulta única de KPIs (MAU, conversión, ARPU, churn)', () => {
     expect(eventRes.status).toBe(200)
     const after = await getMetricsSummary(store, { days: 30, now: NOW })
     expect(after.planStatesRendered.free).toBe(1)
+  })
+})
+
+const at = (iso: string) => new Date(iso)
+
+describe('ingreso de la suscripción por período pago', () => {
+  const sub = (
+    store: ReturnType<typeof createMemoryStore>,
+    eventId: string,
+    when: string,
+    status: string,
+    currentPeriodEnd: string
+  ) =>
+    applySubscriptionEvent(
+      store,
+      { uid: 'u', provider: 'polar', subscriptionId: 's', eventId, status, currentPeriodEnd, eventAt: when },
+      { now: at(when) }
+    )
+  const JAN = '2027-01-01T12:00:00.000Z'
+  const FEB = '2027-02-01T12:00:00.000Z'
+  const MAR = '2027-03-01T12:00:00.000Z'
+
+  it('cada renovación mensual suma una vez, y es una sola alta', async () => {
+    const store = createMemoryStore()
+    await sub(store, 'e1', '2026-12-01T12:00:00.000Z', 'active', JAN)
+    await sub(store, 'e2', JAN, 'active', FEB)
+    await sub(store, 'e3', FEB, 'active', MAR)
+    // Un reintento y un `updated` del mismo período no son otro cobro.
+    await sub(store, 'e3', FEB, 'active', MAR)
+    await sub(store, 'e4', '2027-02-02T12:00:00.000Z', 'active', MAR)
+
+    const summary = await getMetricsSummary(store, { days: 90, now: at('2027-02-02T12:00:00.000Z') })
+    expect(summary.revenue.subscriptionUsd).toBe(15)
+    expect(summary.arpu).toBe(15)
+    expect(summary.churn.started).toBe(1)
+  })
+
+  it('un pago fallido suma recién cuando se cobra, y no es un alta nueva', async () => {
+    const store = createMemoryStore()
+    await sub(store, 'e1', '2026-12-01T12:00:00.000Z', 'active', JAN)
+    // La renovación falla: el proveedor ya corrió el período, pero no cobró.
+    await sub(store, 'e2', JAN, 'grace', FEB)
+    const during = await getMetricsSummary(store, { days: 90, now: at(JAN) })
+    expect(during.revenue.subscriptionUsd).toBe(5)
+
+    await sub(store, 'e3', '2027-01-03T12:00:00.000Z', 'active', FEB)
+    const after = await getMetricsSummary(store, { days: 90, now: at('2027-01-03T12:00:00.000Z') })
+    expect(after.revenue.subscriptionUsd).toBe(10)
+    expect(after.churn).toMatchObject({ started: 1, paymentFailed: 1 })
+  })
+
+  it('un plan anterior a `billedThrough` no vuelve a contar el período en curso', async () => {
+    const store = createMemoryStore({
+      'profiles/u': {
+        subscription: { status: 'active', currentPeriodEnd: JAN, eventAt: '2026-12-01T12:00:00.000Z' },
+      },
+    })
+    await sub(store, 'e1', '2026-12-05T12:00:00.000Z', 'active', JAN)
+    expect((await getMetricsSummary(store, { days: 90, now: at(JAN) })).revenue.subscriptionUsd).toBe(0)
+    await sub(store, 'e2', JAN, 'active', FEB)
+    expect((await getMetricsSummary(store, { days: 90, now: at(JAN) })).revenue.subscriptionUsd).toBe(5)
+  })
+})
+
+/** Registra qué documentos toca cada transacción del store. */
+function tracedStore(seed: Record<string, unknown>) {
+  const store = createMemoryStore(seed)
+  const transactions: { reads: string[]; writes: string[] }[] = []
+  const run = store.runTransaction
+  store.runTransaction = (fn: (tx: any) => Promise<any>) =>
+    run((tx: any) => {
+      const log = { reads: [] as string[], writes: [] as string[] }
+      transactions.push(log)
+      return fn({
+        ...tx,
+        get: (path: string) => (log.reads.push(path), tx.get(path)),
+        set: (path: string, ...rest: unknown[]) => (log.writes.push(path), tx.set(path, ...rest)),
+        increment: (path: string, ...rest: unknown[]) => (
+          log.writes.push(path), tx.increment(path, ...rest)
+        ),
+      })
+    })
+  return { store, transactions }
+}
+
+describe('costo de medir', () => {
+  const write = (store: any, opId: string, extra: Record<string, unknown> = {}) =>
+    executeNoteOperation(store, {
+      senderUid: 'u1',
+      noteId: 'n1',
+      kind: 'block',
+      opId,
+      payload: block(),
+      now: NOW,
+      ...extra,
+    })
+
+  it('la escritura del usuario no toca métricas; solo la primera del día anota la cuenta', async () => {
+    const { store, transactions } = tracedStore({ 'notes/n1': noteDoc('u1') })
+    await write(store, 'op_cost00001')
+    expect(transactions).toHaveLength(2)
+    expect([...transactions[0].reads, ...transactions[0].writes].join()).not.toContain('metrics')
+    // El documento global se incrementa sin leerlo: nadie compite por él.
+    expect(transactions[1].reads).toEqual(['metricsAccounts/u1'])
+
+    transactions.length = 0
+    for (let i = 2; i <= 20; i += 1) await write(store, `op_cost000${String(i).padStart(2, '0')}`)
+    expect(transactions).toHaveLength(19)
+    expect(JSON.stringify(transactions)).not.toContain('metrics')
+    expect((await getMetricsSummary(store, { now: NOW })).mau).toBe(1)
+  })
+
+  it('reintentar contra el muro cuenta una cuenta frenada, no cada intento', async () => {
+    const store = createMemoryStore({ 'notes/n1': noteDoc('u1') })
+    for (let i = 0; i < 5; i += 1) {
+      expect((await write(store, `op_wall0000${i}`, { quota: 0 })).status).toBe(402)
+    }
+    expect((await getMetricsSummary(store, { now: NOW })).quotaWalls.human).toBe(1)
+  })
+
+  it('el resumen no lee un documento por cuenta y deduplica entre días', async () => {
+    const seed: Record<string, unknown> = {}
+    for (let i = 0; i < 300; i += 1) {
+      seed[`metricsAccounts/u${i}`] = { lastActiveDay: DAY, ...(i < 30 ? { lastPaidDay: DAY } : {}) }
+    }
+    // Fuera de la ventana de 30 días.
+    seed['metricsAccounts/old'] = { lastActiveDay: '2026-11-21', lastPaidDay: '2026-11-21' }
+    const store = createMemoryStore({ ...seed, 'notes/n1': noteDoc('u1') })
+    await write(store, 'op_dedupe001', { now: at('2026-12-20T12:00:00.000Z') })
+    await write(store, 'op_dedupe002')
+
+    const readDoc = vi.spyOn(store, 'readDoc')
+    const countSince = vi.spyOn(store, 'countSince')
+    const summary = await getMetricsSummary(store, { days: 30, now: NOW })
+    expect(summary).toMatchObject({ mau: 300, paidAccounts: 30, conversionRate: 0.1 })
+    expect(readDoc).toHaveBeenCalledTimes(30)
+    expect(countSince).toHaveBeenCalledTimes(2)
+  })
+
+  it('quien recarga y sigue dentro de la cuota gratuita no deja de ser cuenta paga', async () => {
+    const store = createMemoryStore({ 'notes/n1': noteDoc('u1') })
+    await creditTopUp(store, { uid: 'u1', amountUsd: 10, eventId: 'o1', provider: 'polar', now: NOW })
+    await write(store, 'op_paid00001')
+    const summary = await getMetricsSummary(store, { now: NOW })
+    expect(summary).toMatchObject({ mau: 1, paidAccounts: 1, arpu: 10 })
+    expect(summary.daily[0]).toMatchObject({ activeAccounts: 1, paidAccounts: 1 })
+  })
+})
+
+describe('eventos por HTTP', () => {
+  let server: http.Server | null = null
+  afterEach(async () => {
+    vi.unstubAllEnvs()
+    if (server) await new Promise((done) => server!.close(done))
+    server = null
+  })
+
+  /** Proxy real en un puerto efímero; `fallback` atiende lo que no es `/v1`. */
+  async function serve(store: any, options: any = {}, fallback?: http.RequestListener) {
+    const handler = createProxyHandler({
+      store,
+      now: () => NOW,
+      verifyIdToken: async (token: string) => ({ uid: 'u1', email: null, claims: options.claims, token }),
+      logger: { error: () => undefined },
+      ...options,
+    })
+    server = http.createServer((req, res) =>
+      fallback && !/^\/v1\/(notes|metrics)/.test(req.url ?? '') ? fallback(req, res) : void handler(req, res)
+    )
+    await new Promise<void>((done) => server!.listen(0, '127.0.0.1', done))
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  }
+  const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer user-tok', 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    })
+
+  it.each([
+    ['cli', { human: 0, agent: 1 }],
+    ['mcp', { human: 0, agent: 1 }],
+    ['desktop', { human: 1, agent: 0 }],
+    [null, { human: 1, agent: 0 }],
+  ])('un 402 con origen %s cuenta el muro de quien corresponde', async (source, expected) => {
+    const store = createMemoryStore({ 'notes/n1': noteDoc('u1') })
+    const base = await serve(store, { quota: 0 })
+    const response = await post(
+      `${base}/v1/notes/n1/blocks`,
+      { opId: 'op_route0001', block: block() },
+      source ? { 'X-Firemd-Source': source } : {}
+    )
+    expect(response.status).toBe(402)
+    const { quotaWalls } = await getMetricsSummary(store, { now: NOW })
+    expect(quotaWalls).toMatchObject(expected)
+    expect(quotaWalls.bySource[source ?? 'web']).toBe(1)
+  })
+
+  it('la CLI real, frenada en su tope diario, avisa el muro de agente', async () => {
+    const store = createMemoryStore()
+    // Firestore de mentira: la cuenta ya usó sus 700 operaciones y no es admin.
+    const base = await serve(store, {}, (req, res) => {
+      const usage = req.url?.includes('/usage/')
+      res.writeHead(usage ? 200 : 404, { 'Content-Type': 'application/json' })
+      res.end(usage ? JSON.stringify({ name: 'x/d', fields: { agentOps: { integerValue: '700' } } }) : '{}')
+    })
+    const payload = Buffer.from(JSON.stringify({ user_id: 'u1' })).toString('base64url')
+    const child = spawn(process.execPath, [resolve('agent/cli.mjs'), 'ls'], {
+      env: {
+        ...process.env,
+        NODE_OPTIONS: '',
+        FIREMD_API_KEY: 'fake-key',
+        FIREMD_ID_TOKEN: `h.${payload}.s`,
+        FIRESTORE_EMULATOR_HOST: base.replace('http://', ''),
+        FIREMD_PROXY_URL: base,
+        XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), 'firemd-wall-')),
+      },
+    })
+    let stderr = ''
+    child.stderr.on('data', (chunk) => (stderr += chunk))
+    const code = await new Promise((done) => child.on('close', done))
+
+    expect(stderr).toContain('Cuota gratuita de agentes agotada')
+    expect(code).toBe(3)
+    const { quotaWalls } = await getMetricsSummary(store, { now: NOW })
+    expect(quotaWalls).toMatchObject({ human: 0, agent: 1, bySource: { cli: 1 } })
+  })
+
+  it('el cliente web llega al agregado del servidor, y el claim corrige un `free` prematuro', async () => {
+    const store = createMemoryStore()
+    const options = { claims: {} as Record<string, unknown> }
+    const base = await serve(store, {
+      verifyIdToken: async () => ({ uid: 'u1', email: null, claims: options.claims }),
+    })
+    vi.stubEnv('VITE_PROXY_URL', base)
+    vi.resetModules()
+    const { reportPlanState } = await import('../src/lib/planMetrics')
+    const rendered = async () => (await getMetricsSummary(store, { now: NOW })).planStatesRendered
+
+    reportPlanState('u1', 'free')
+    reportPlanState('u1', 'free')
+    await vi.waitFor(async () => expect(await rendered()).toEqual({ free: 1, subscribed: 0, exhausted: 0 }))
+    reportPlanState('u1', 'exhausted')
+    await vi.waitFor(async () => expect((await rendered()).exhausted).toBe(1))
+
+    options.claims = { subscriptionUntil: NOW.getTime() / 1000 + 86_400 }
+    reportPlanState('u2', 'free')
+    await vi.waitFor(async () => expect(await rendered()).toEqual({ free: 1, subscribed: 1, exhausted: 1 }))
+  })
+
+  it('corta el bucle de un cliente por minuto y acota lo que una cuenta puede escribir', async () => {
+    const store = createMemoryStore()
+    const url = `${await serve(store)}/v1/metrics/event`
+    const statuses: number[] = []
+    for (let i = 0; i < 12; i += 1) {
+      statuses.push((await post(url, { name: 'quota_wall_hit', props: { kind: 'human' } })).status)
+    }
+    expect(statuses.filter((status) => status === 200)).toHaveLength(10)
+    expect(statuses.slice(10)).toEqual([429, 429])
+
+    // Aun sin límite por minuto (otra instancia), son 2 muros + 3 estados por día.
+    for (let i = 0; i < 50; i += 1) {
+      for (const payload of [{ kind: 'human' }, { kind: 'agent' }]) {
+        await recordClientMetricEvent(store, { uid: 'u1', name: 'quota_wall_hit', payload, now: NOW })
+      }
+      for (const state of ['free', 'subscribed', 'exhausted']) {
+        await recordClientMetricEvent(store, {
+          uid: 'u1', name: 'plan_state_rendered', payload: { state }, now: NOW,
+        })
+      }
+    }
+    expect([...store.docs.keys()].filter((path) => path.startsWith('metricsEvents/'))).toHaveLength(5)
   })
 })

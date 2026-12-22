@@ -206,6 +206,8 @@ rl.on('line', async (line) => {
         if (!(await db.isAdmin())) {
           const used = await db.agentOpsUsed()
           if (used >= AGENT_OPS_PER_DAY) {
+            // Sin esperar: el agente recibe su error ya, el proceso sigue vivo.
+            void db.reportQuotaWall({ source: 'mcp', opsUsed: used })
             throw new AgentError(
               `Cuota gratuita de agentes agotada (${AGENT_OPS_PER_DAY.toLocaleString('es')}/día). Cargá saldo en FireMD para seguir.`,
               'E_QUOTA'

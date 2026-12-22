@@ -23,7 +23,12 @@ import {
   subscriptionActiveAt,
   subscribedFromClaim,
 } from './subscription.mjs'
-import { applyMetricsUpdateTx, normalizeSource, recordQuotaWallHit } from './metrics.mjs'
+import {
+  kindForSource,
+  normalizeSource,
+  recordAccountActivity,
+  recordQuotaWallHit,
+} from './metrics.mjs'
 
 /**
  * Cuota gratuita diaria de escritura humana (D6). El proxy solo ve escritura
@@ -105,7 +110,9 @@ export const docPath = {
   subscriptionEvent: (provider, eventId) => `subscriptionEvents/${provider}_${eventId}`,
   /** Analítica server-side agregada por día (sin PII ni contenido). */
   metricsDaily: (day) => `metricsDaily/${day}`,
-  metricsDailyAccount: (day, uid) => `metricsDaily/${day}/accounts/${uid}`,
+  /** Último día activo/pago de cada cuenta: de acá salen MAU y cuentas pagas. */
+  metricsAccounts: () => 'metricsAccounts',
+  metricsAccount: (uid) => `metricsAccounts/${uid}`,
   metricsEvent: (eventId) => `metricsEvents/${eventId}`,
 }
 
@@ -406,9 +413,15 @@ export async function executeNoteOperation(store, input) {
   const day = dayKey(now)
   if (!DAY.test(day)) return failure(500, 'invalid-day')
   const metricSource = normalizeSource(source)
+  const wallKind = kindForSource(metricSource)
   let wallEvent = null
+  let activity = null
 
   const txResult = await store.runTransaction(async (tx) => {
+    // Firestore reintenta el callback: lo que anotó un intento abortado no vale.
+    wallEvent = null
+    activity = null
+
     const note = await tx.get(docPath.note(noteId))
     if (!note) return failure(404, 'note-not-found')
 
@@ -476,7 +489,7 @@ export async function executeNoteOperation(store, input) {
       if (!admin && storageNow + storageDelta > STORAGE_LIMIT_BYTES) {
         wallEvent = {
           uid: payerUid,
-          kind: 'human',
+          kind: wallKind,
           opsUsed: 0,
           source: metricSource,
           reason: 'storage-over',
@@ -508,7 +521,7 @@ export async function executeNoteOperation(store, input) {
         : 'pay-exhausted'
       wallEvent = {
         uid: payerUid,
-        kind: 'human',
+        kind: wallKind,
         opsUsed: humanOpsBefore,
         source: metricSource,
         reason: 'no-funds',
@@ -538,13 +551,18 @@ export async function executeNoteOperation(store, input) {
       subscribed,
     })
 
-    // Lee y actualiza el agregado diario ANTES de los writes de la operación
-    // para respetar la regla de Firestore (reads antes de writes).
-    await applyMetricsUpdateTx(tx, {
-      uid: payerUid,
-      state: nextState,
-      now,
+    // La analítica no entra en esta transacción: la primera operación del día y
+    // los cambios de estado (los dos se saben con lo ya leído) se anotan después
+    // del commit; el resto de las operaciones no paga ninguna lectura extra.
+    const stateBefore = accountState({
+      humanOps: humanOpsBefore,
+      quota,
+      balanceUsd: balanceBefore,
+      totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
+      admin,
+      subscribed,
     })
+    if (!allowanceDay || stateBefore !== nextState) activity = { uid: payerUid, state: nextState }
 
     // La escritura y el cobro van en el mismo commit: no hay camino donde uno
     // ocurra sin el otro.
@@ -660,10 +678,14 @@ export async function executeNoteOperation(store, input) {
   })
 
   // Un 402 revierte la transacción principal: registramos el muro aparte para
-  // no perder el evento de analítica.
-  if (wallEvent) {
-    await recordQuotaWallHit(store, { ...wallEvent, now }).catch(() => undefined)
-  }
+  // no perder el evento de analítica. Un fallo acá nunca cambia la respuesta de
+  // una escritura ya decidida, pero queda en el log.
+  const metric = wallEvent
+    ? recordQuotaWallHit(store, { ...wallEvent, now })
+    : activity
+      ? recordAccountActivity(store, { ...activity, now })
+      : null
+  await metric?.catch((error) => console.warn(`metrics: ${error?.message ?? error}`))
 
   return txResult
 }
