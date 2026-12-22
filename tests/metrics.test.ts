@@ -202,6 +202,20 @@ describe('contadores diarios server-side', () => {
     expect(summary.quotaWalls.bySource.web).toBe(1)
   })
 
+  it('un `name` dentro de props del cliente no reescribe el evento validado', async () => {
+    const store = createMemoryStore()
+    const result = await recordClientMetricEvent(store, {
+      uid: 'u_attacker',
+      name: 'quota_wall_hit',
+      payload: { name: 'subscription_started', provider: 'forged', priceUsd: 5, kind: 'human', source: 'web' },
+      now: NOW,
+    })
+    expect(result.ok).toBe(true)
+    const daily = await store.readDoc(docPath.metricsDaily(DAY))
+    expect(daily.events.subscription_started).toBe(0)
+    expect(daily.events.quota_wall_hit.human).toBe(1)
+  })
+
   it('no duplica ingresos ni eventos en webhooks idempotentes', async () => {
     const store = createMemoryStore()
 

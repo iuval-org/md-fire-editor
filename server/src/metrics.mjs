@@ -316,7 +316,9 @@ export async function recordClientMetricEvent(store, { uid, name, payload = {}, 
   if (!CLIENT_METRIC_EVENTS.includes(name)) {
     return { ok: false, status: 400, error: 'invalid-metric-event' }
   }
-  const event = { name, ...payload }
+  // El nombre validado va al final: un `props.name` del cliente no puede
+  // reescribirlo (p. ej. a `subscription_started`, que suma ingreso).
+  const event = { ...payload, name }
   await store.runTransaction((tx) =>
     applyMetricsUpdateTx(tx, {
       uid,
