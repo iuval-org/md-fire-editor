@@ -14,6 +14,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   runTransaction,
 } from 'firebase/firestore'
 import { createProxyHandler } from '../../server/src/http.mjs'
@@ -30,6 +31,16 @@ function toWebFirestore(value: unknown): unknown {
   return value
 }
 
+/** Mapas de números → `increment()`, como `toIncrements` del store real. */
+function toIncrements(deltas: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(deltas).map(([key, value]) => [
+      key,
+      typeof value === 'number' ? increment(value) : toIncrements(value as Record<string, unknown>),
+    ])
+  )
+}
+
 function decodeJwtPayload(token: string): Record<string, unknown> | null {
   try {
     const part = token.split('.')[1]
@@ -41,6 +52,21 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
 }
 
 export async function startEmulatorProxy(env: RulesTestEnvironment) {
+  /**
+   * `updateTime` del documento, que el SDK web no expone en su snapshot (el Admin
+   * SDK sí). Se lee por REST después de `t.get`: si el documento cambió entre las
+   * dos lecturas, el commit de la transacción falla y se reintenta.
+   */
+  async function updateTimeOf(path: string): Promise<string | undefined> {
+    const { host, port } = env.emulators.firestore!
+    const response = await fetch(
+      `http://${host}:${port}/v1/projects/${env.projectId}/databases/(default)/documents/${path}`,
+      { headers: { Authorization: 'Bearer owner' } }
+    )
+    if (!response.ok) return undefined
+    return ((await response.json()) as { updateTime?: string }).updateTime
+  }
+
   const store = {
     async readDoc(path: string) {
       let data: Record<string, unknown> | null = null
@@ -71,17 +97,26 @@ export async function startEmulatorProxy(env: RulesTestEnvironment) {
               // Como el store real (server/src/firestore.mjs): el updateTime
               // del documento es lo que compara expectedUpdateTime. Sin él, el
               // proxy falla cerrado y el CLI recibe E_ETAG.
-              if (snap.updateTime) {
-                Object.defineProperty(data, UPDATE_TIME, {
-                  value: snap.updateTime,
-                  enumerable: false,
-                })
+              const updateTime = await updateTimeOf(path)
+              if (updateTime) {
+                Object.defineProperty(data, UPDATE_TIME, { value: updateTime, enumerable: false })
               }
               return data
             },
             set(path: string, data: Record<string, unknown>, opts?: { merge?: boolean }) {
               const payload = toWebFirestore(data) as Record<string, unknown>
               t.set(doc(db, path), payload, opts?.merge ? { merge: true } : {})
+            },
+            increment(
+              path: string,
+              deltas: Record<string, unknown>,
+              fields: Record<string, unknown> = {}
+            ) {
+              t.set(
+                doc(db, path),
+                { ...(toWebFirestore(fields) as Record<string, unknown>), ...toIncrements(deltas) },
+                { merge: true }
+              )
             },
             delete(path: string) {
               t.delete(doc(db, path))
