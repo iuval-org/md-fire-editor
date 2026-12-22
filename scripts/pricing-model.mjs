@@ -2,7 +2,9 @@
 //
 // Reproduce dos juegos de supuestos para el mismo producto:
 //   base  = las premisas del documento original (2 escrituras/s, heartbeat 20 s)
-//   code  = las constantes reales del código (throttle 350 ms, heartbeat 10 s)
+//   code  = las constantes del diagnóstico de pricing.md §2-§3 (throttle 350 ms, heartbeat 10 s)
+// y cierra con la sensibilidad al throttle del CRDT (§5.1), que es la constante
+// vigente: 600 ms, elegida midiendo latencia y costo de 350 / 500 / 600.
 //
 // El documento docs/pricing.md cita la salida de este script. Si cambia una
 // constante del sync (provider.ts, awareness.ts, NotePane.tsx), actualizala acá
@@ -67,18 +69,30 @@ const base = {
 }
 
 // --- code: constantes reales ----------------------------------------------
-// Tipeo 1.800 s / 350 ms de throttle = 5.143 bloques; compactación cada 40
-// bloques = 129 manifiestos y 5.143 borrados; heartbeat 10 s durante 2 h = 720
-// escrituras; ~40 guardados de markdown (2 documentos cada uno: body + nota);
-// ~20 guardados de título; 240 escrituras del propio medidor de uso (1 cada
-// 30 s por editor activo). Lecturas: los bloques propios vuelven por el
-// listener, la presencia también, más abrir 15 notas (12 lecturas cada una) y
-// el listado del sidebar.
-const code = {
-  writesPerDay: 5_143 + 129 + 720 + 80 + 20 + 240,
-  readsPerDay: 5_143 + 720 + 180 + 50,
-  deletesPerDay: 5_143 + 1,
+// El throttle del CRDT es la única constante que mueve el número de bloques, así
+// que los tres conjuntos salen de él: es el parámetro de la decisión de UX de
+// `docs/pricing.md` §5.1. Tipeo 1.800 s de un día activo (30 min); la
+// compactación corre cada 40 bloques (`COMPACT_MIN_BLOCKS`), así que cada 40
+// bloques escritos dejan un manifiesto y, más tarde, un borrado. Encima de eso,
+// lo que no depende del throttle: heartbeat 10 s durante 2 h = 720 escrituras;
+// ~40 guardados de markdown (2 documentos cada uno: body + nota); ~20 guardados
+// de título; 240 escrituras del propio medidor de uso (1 cada 30 s por editor
+// activo). Lecturas: los bloques propios vuelven por el listener, la presencia
+// también, más abrir 15 notas (12 lecturas cada una) y el listado del sidebar.
+const TYPING_SECONDS = 1_800
+const BLOCKS_PER_COMPACTION = 40
+const codeFor = (flushMs) => {
+  const blocksPerDay = Math.round(TYPING_SECONDS / (flushMs / 1_000))
+  const manifestsPerDay = Math.ceil(blocksPerDay / BLOCKS_PER_COMPACTION)
+  return {
+    blocksPerDay,
+    manifestsPerDay,
+    writesPerDay: blocksPerDay + manifestsPerDay + 720 + 80 + 20 + 240,
+    readsPerDay: blocksPerDay + 720 + 180 + 50,
+    deletesPerDay: blocksPerDay + 1,
+  }
 }
+const code = codeFor(350) // el juego con el que se hizo el diagnóstico de §3
 
 const users = { base: perUser(base), code: perUser(code) }
 const fleets = { base: fleet(base), code: fleet(code) }
@@ -117,4 +131,24 @@ console.log(`Margen con $5/1M operaciones: reads ${margin(cost1m.reads)}, writes
 const STORAGE_COST_PER_GIB = RATES.storage + 0.15 + 0.03
 console.log(
   `Storage: costo ${usd(STORAGE_COST_PER_GIB, 2)}/GiB-mes, precio $0.50 -> margen ${(((0.5 - STORAGE_COST_PER_GIB) / 0.5) * 100).toFixed(0)}%`
+)
+
+// Sensibilidad al throttle del CRDT (`docs/pricing.md` §5.1). Las latencias que
+// acompañan esta tabla se miden con `npm run bench:sync` (dos clientes reales
+// contra el emulador); este script solo dice cuánto cuesta cada valor.
+const THROTTLES = [350, 500, 600]
+const reference = users.code.total
+console.log('')
+console.log('Sensibilidad al throttle del CRDT (usuario intensivo, 22 días):')
+for (const flushMs of THROTTLES) {
+  const set = codeFor(flushMs)
+  const user = perUser(set)
+  const f = fleet(set)
+  const saved = ((reference - user.total) / reference) * 100
+  console.log(
+    `  ${flushMs} ms: ${set.blocksPerDay} bloques + ${set.manifestsPerDay} manifiestos = ${set.writesPerDay} writes/día, ${set.deletesPerDay} deletes/día -> ${usd(user.total)}/usuario-mes, ${usd(f.total, 2)} los 100 DAU (${saved.toFixed(1)}% menos que 350 ms)`
+  )
+}
+console.log(
+  'Vigente: 600 ms (`DEFAULT_FLUSH_MS` en src/lib/collab/provider.ts), así que la fila de 600 ms es el costo que corre hoy.'
 )
