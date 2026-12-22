@@ -19,6 +19,7 @@ import { es } from '../src/i18n/es.ts'
 import { de } from '../src/i18n/de.ts'
 import { fr } from '../src/i18n/fr.ts'
 import { it as italian } from '../src/i18n/it.ts'
+import { pt } from '../src/i18n/pt.ts'
 
 describe('t', () => {
   it('reads a dot path from the catalogue', () => {
@@ -107,6 +108,7 @@ describe('Spanish catalogue', () => {
       de: 'Deutsch',
       fr: 'Français',
       it: 'Italiano',
+      pt: 'Português (Brasil)',
     })
   })
 })
@@ -145,6 +147,11 @@ describe('locale preference', () => {
     // language subtag has to match.
     expect(browserLocale(['dsb', 'den'])).toBe('en')
     expect(browserLocale(['frr'])).toBe('en')
+    expect(browserLocale(['pt-BR'])).toBe('pt')
+    // There is one Portuguese catalogue, and it is closer than English.
+    expect(browserLocale(['pt-PT'])).toBe('pt')
+    expect(browserLocale(['pt', 'es'])).toBe('pt')
+    expect(browserLocale(['es', 'pt'])).toBe('es')
     expect(browserLocale(['ja-JP'])).toBe('en')
     expect(browserLocale([])).toBe('en')
   })
@@ -225,6 +232,7 @@ describe('catalogue shape', () => {
     expect(walk(de, 'de')).toEqual([])
     expect(walk(fr, 'fr')).toEqual([])
     expect(walk(italian, 'it')).toEqual([])
+    expect(walk(pt, 'pt')).toEqual([])
   })
 
   it('keeps every key of the English catalogue: `tsc` enforces it, this says where', () => {
@@ -233,6 +241,7 @@ describe('catalogue shape', () => {
     expect(Object.keys(flatten(de)).sort()).toEqual(english)
     expect(Object.keys(flatten(fr)).sort()).toEqual(english)
     expect(Object.keys(flatten(italian)).sort()).toEqual(english)
+    expect(Object.keys(flatten(pt)).sort()).toEqual(english)
   })
 
   it.each([
@@ -240,6 +249,7 @@ describe('catalogue shape', () => {
     ['de', de],
     ['fr', fr],
     ['it', italian],
+    ['pt', pt],
   ])('keeps the placeholders of every value in %s, so no sentence loses its param', (_, messages) => {
     const english = flatten(en)
     const translated = flatten(messages)

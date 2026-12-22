@@ -629,6 +629,41 @@ export const de: Messages = {
       over: 'Kontingent überschritten',
       near: 'Fast am Limit',
       used: '{percent} % genutzt',
+      left: '{percent} % übrig',
+    },
+    meter: {
+      direction: 'Was die Balken zeigen',
+      used: 'Genutzt',
+      left: 'Übrig',
+    },
+    /** Jede Zeile des Kontingents benennt, was sie zählt. */
+    scope: {
+      storage: 'Deine Notizen und Anhänge',
+      human: 'Blöcke und Absätze, die du im Editor speicherst',
+      agent: 'CLI-Befehle und Aufrufe von MCP-Werkzeugen',
+    },
+    remaining: {
+      label: 'Schreibvorgänge heute übrig',
+      noCap: 'Dein Abo deckt dein Schreiben ohne Tageslimit ab.',
+      admin: 'Für dieses Konto gibt es keine Kontingentgrenze.',
+      agents: '{left} Agentenvorgänge heute übrig',
+    },
+    renewal: {
+      now: 'Wird jetzt erneuert',
+      momentarily: 'Wird gleich erneuert',
+      in: 'Wird in {duration} erneuert',
+      at: '{utc} ({local} deine Zeit)',
+    },
+    duration: {
+      hours: '{hours} Std. {minutes} Min.',
+      hoursOnly: '{hours} Std.',
+      minutes: '{minutes} Min.',
+      seconds: '{seconds} Sek.',
+    },
+    wall: {
+      soft: 'Du bist bei {percent} % des heutigen Schreibkontingents: {left} übrig. Es wird um {utc} ({local} deine Zeit) erneuert.',
+      heaviest: 'Die schwersten Notizen:',
+      balance: 'Dein Guthaben: {amount}',
     },
     cost: {
       title: 'Kosten heute: {amount}',
@@ -651,12 +686,19 @@ export const de: Messages = {
       'Admin-Konto: keine Kontingentgrenze und keine Kosten. Deine Daten lesen kannst du immer.',
     quotaHint:
       'Das Kontingent erneuert sich täglich. Es umfasst {storage} Speicher sowie täglich {human} Schreibvorgänge und {agent} Agentenvorgänge, getrennt gezählt, damit ein Agent dein Schreibkontingent nicht aufbrauchen kann. Echtzeit ist kostenpflichtig; kostenlos bearbeitest du im vereinfachten Modus.',
+    rules: {
+      reads: 'Deine eigenen Notizen zu lesen kostet nie etwas, auch wenn das Kontingent verbraucht ist.',
+      agents:
+        'Deine Agenten nutzen dasselbe Tageskontingent: {agent} Vorgänge pro Tag, und sie verbrauchen nie deine {human} Schreibvorgänge.',
+      realtime:
+        'Echtzeit-Zusammenarbeit ist der bezahlte Modus: Im kostenlosen Plan bearbeitest du im vereinfachten Modus, ohne Präsenz.',
+    },
     chargeTitle: 'Kosten heute im Detail',
     chargeServerHint:
       'Der Server hat heute {used} von {quota} Vorgängen gezählt; die Kosten oben werden vom Guthaben abgezogen.',
     chargeHint:
       'Du zahlst nur die Nutzung über dem Tageskontingent. Nutzung innerhalb des Kontingents ist kostenlos.',
-    group: { content: 'Inhalt', sync: 'Synchronisierung', server: 'Server' },
+    group: { content: 'Inhalt', sync: 'Synchronisierung', server: 'Server', origin: 'Heute, nach Herkunft' },
     stat: {
       notes: 'Notizen',
       folders: 'Ordner',
@@ -667,6 +709,8 @@ export const de: Messages = {
       sent: 'Gesendet',
       received: 'Empfangen',
       countedOps: 'Gezählte Vorgänge',
+      ownEdits: 'Eigene Bearbeitungen',
+      agentRuns: 'Agentenläufe',
     },
     tabs: {
       usage: 'Nutzung',

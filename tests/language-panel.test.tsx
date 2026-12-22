@@ -80,6 +80,7 @@ describe('LanguagePanel', () => {
       'Deutsch',
       'Français',
       'Italiano',
+      'Português (Brasil)',
     ])
     expect(card('English').getAttribute('aria-pressed')).toBe('true')
     expect(card('Español').getAttribute('aria-pressed')).toBe('false')
@@ -134,6 +135,17 @@ describe('LanguagePanel', () => {
     expect(document.body.textContent).toContain('Salvata in questo browser.')
     expect(document.documentElement.lang).toBe('it-IT')
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('it')
+  })
+
+  it('switches to Portuguese without a reload', async () => {
+    mount()
+    await clickAndSettle('Português (Brasil)', () => currentLocale() === 'pt')
+
+    expect(card('Português (Brasil)').getAttribute('aria-pressed')).toBe('true')
+    expect(card('Português (Brasil)').getAttribute('lang')).toBe('pt')
+    expect(document.body.textContent).toContain('Salvo neste navegador.')
+    expect(document.documentElement.lang).toBe('pt-BR')
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('pt')
   })
 
   it('comes back to English and remembers that too', async () => {

@@ -625,6 +625,40 @@ export const it: Messages = {
       over: 'Oltre la quota',
       near: 'Vicino al limite',
       used: '{percent}% usato',
+      left: '{percent}% rimanente',
+    },
+    meter: {
+      direction: 'Cosa mostrano le barre',
+      used: 'Usato',
+      left: 'Rimanente',
+    },
+    scope: {
+      storage: 'Le tue note e gli allegati',
+      human: 'Blocchi e testi che salvi nell’editor',
+      agent: 'Comandi CLI e chiamate degli strumenti MCP',
+    },
+    remaining: {
+      label: 'azioni di scrittura rimaste oggi',
+      noCap: 'Il tuo piano copre la tua scrittura, senza un limite giornaliero.',
+      admin: 'Nessun limite di quota su questo account.',
+      agents: '{left} operazioni degli agenti rimaste oggi',
+    },
+    renewal: {
+      now: 'Rinnovo adesso',
+      momentarily: 'Rinnovo a momenti',
+      in: 'Rinnovo tra {duration}',
+      at: '{utc} ({local} nel tuo fuso)',
+    },
+    duration: {
+      hours: '{hours} h {minutes} min',
+      hoursOnly: '{hours} h',
+      minutes: '{minutes} min',
+      seconds: '{seconds} s',
+    },
+    wall: {
+      soft: 'Sei al {percent}% della quota di scrittura di oggi: ne restano {left}. Rinnovo: {utc} ({local} nel tuo fuso).',
+      heaviest: 'Le note più pesanti:',
+      balance: 'Il tuo saldo: {amount}',
     },
     cost: {
       title: 'Addebito di oggi: {amount}',
@@ -646,13 +680,20 @@ export const it: Messages = {
     quotaAdminHint:
       'Account admin: nessun limite di quota e nessun addebito. Leggere i tuoi dati è sempre consentito.',
     quotaHint:
-      'La quota si rinnova ogni giorno. Copre {storage} di spazio, {human} azioni di scrittura e {agent} operazioni degli agenti al giorno, contate a parte perché un agente non consumi la tua quota di scrittura. Il tempo reale è a pagamento; il piano gratuito usa la modalità leggera.',
+      'La quota si rinnova ogni giorno: {storage} di spazio, {human} azioni di scrittura e {agent} operazioni degli agenti.',
+    rules: {
+      reads: 'Leggere le tue note non costa mai, nemmeno a quota esaurita.',
+      agents:
+        'I tuoi agenti usano la stessa dotazione giornaliera: {agent} operazioni al giorno, e non toccano mai le tue {human} azioni di scrittura.',
+      realtime:
+        'La collaborazione in tempo reale è la modalità a pagamento: il piano gratuito modifica in modalità leggera, senza presenza.',
+    },
     chargeTitle: 'Dettaglio dell’addebito di oggi',
     chargeServerHint:
       'Il server ha contato {used} operazioni su {quota} oggi; l’addebito qui sopra è quello che viene scalato dal saldo.',
     chargeHint:
       'Paghi l’utilizzo oltre la quota giornaliera. L’utilizzo entro la quota è gratuito.',
-    group: { content: 'Contenuto', sync: 'Sincronizzazione', server: 'Server' },
+    group: { content: 'Contenuto', sync: 'Sincronizzazione', server: 'Server', origin: 'Oggi, per origine' },
     stat: {
       notes: 'Note',
       folders: 'Cartelle',
@@ -663,6 +704,8 @@ export const it: Messages = {
       sent: 'Inviati',
       received: 'Ricevuti',
       countedOps: 'Operazioni contate',
+      ownEdits: 'Modifiche proprie',
+      agentRuns: 'Esecuzioni degli agenti',
     },
     tabs: {
       usage: 'Utilizzo',
