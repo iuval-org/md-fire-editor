@@ -3,7 +3,7 @@
 // Firebase account (paired from the web app). Security rules apply.
 
 import { login, loginWithBrowser, logout, whoami, pairingCode, saveAgentSession } from './auth.mjs'
-import { AgentError, openStore, listNotes, listFolders, listTags, readNote, patchNote, appendNote, createNote, deleteNote, searchNotes } from './core.mjs'
+import { AgentError, openStore, listNotes, listFolders, listTags, readNote, patchNote, appendNote, createNote, deleteNote, renameNote, moveNote, createFolder, searchNotes } from './core.mjs'
 import { defaultAgentName, formatAgents, listAgents, registerAgent, renameAgent } from './agents.mjs'
 import { parseArgs } from './args.mjs'
 import { RateLimitError } from './rate-limit.mjs'
@@ -20,6 +20,7 @@ const HELP = `firemd — notas FireMD desde la terminal (con permisos del agente
   logout                                    revoca y borra credenciales
   ls [--folder <f|root>] [--limit n]         id\\ttítulo\\tfecha\\tcarpeta
   folders                                   id\\tnombre
+  mkdir <nombre> [--parent <carpeta>]       crea una carpeta (imprime el id corto)
   cat <id> [--max-bytes n] [--etag]          markdown crudo
   find <texto> [--tag t] [--limit n]         id:línea: texto
   tags                                      etiqueta\tnotas
@@ -28,6 +29,8 @@ const HELP = `firemd — notas FireMD desde la terminal (con permisos del agente
   patch <id> [--etag e] [--find a --replace b]... [--all]
   append <id> [--text t]                     agrega al final (o stdin)
   new --folder f --title t [--body t]
+  rename <id> <título>                      cambia el título
+  mv <id> <carpeta|root>                    mueve la nota de carpeta
   rm <id>
 
 ids: 8 caracteres (prefijo único alcanza). Salida en texto, nunca JSON.
@@ -225,6 +228,27 @@ try {
         case 'rm': {
           const result = await deleteNote(db, args._[0])
           process.stdout.write(`ok ${result.id.slice(0, 8)}\n`)
+          break
+        }
+
+        case 'rename': {
+          const result = await renameNote(db, args._[0], args._.slice(1).join(' '))
+          process.stdout.write(`ok ${result.id.slice(0, 8)} ${result.title}\n`)
+          break
+        }
+
+        case 'mv': {
+          const result = await moveNote(db, args._[0], args._[1])
+          process.stdout.write(`ok ${result.id.slice(0, 8)} ${result.folder}\n`)
+          break
+        }
+
+        case 'mkdir': {
+          const result = await createFolder(db, {
+            name: args._.join(' '),
+            parent: typeof args.parent === 'string' ? args.parent : undefined,
+          })
+          process.stdout.write(`${result.short}\n`)
           break
         }
 

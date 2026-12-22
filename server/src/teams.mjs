@@ -3,7 +3,7 @@
 // Un equipo es un documento `teams/{ownerUid}`: el id es el uid del dueño, así
 // el proxy resuelve la atribución de gasto con los datos que ya lee (el saldo
 // del pagador) y no hay que mantener un índice `profiles/{uid}.teamId`. El tope
-// de 5 seats es el mismo tope de invitados por documento de D7.
+// de 5 seats es el mismo tope de personas por documento (§2.4), dueño incluido.
 //
 // Lógica pura: sin SDK, sin HTTP y sin reloj propio. La usan el proxy, las
 // reglas (espejo en firestore.rules) y el cliente (`src/lib/team.ts`).

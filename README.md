@@ -158,7 +158,8 @@ la regla lo verifica con un `get()` de la carpeta, así que un cliente no puede
 Validaciones activas en reglas: campos permitidos por colección (lista blanca), tipos,
 cuerpo ≤ 600.000 caracteres (el cliente corta en 250.000), `title` ≤ 300 caracteres,
 `access` en enum, `ownerId` y `createdAt` inmutables, el dueño no puede degradarse a sí
-mismo, `roles` y `memberIds` deben estar sincronizados (≤ 50 miembros), bloques de `updates`
+mismo, `roles` y `memberIds` deben estar sincronizados (≤ 5 personas,
+dueño incluido; un documento anterior con más solo puede achicar la lista), bloques de `updates`
 ≤ 500 KB, cursor/selección de presencia ≤ 4/8 KB.
 
 El cuerpo está separado de la nota a propósito: el listado del panel lateral es **una** query
@@ -221,11 +222,11 @@ de abrir un issue público.
 
 ### Recomendado para producción real
 
-1. Habilitar **App Check** y pasar a *enforced* — pero antes devolver la
-   inicialización al arranque: `src/lib/appCheckSchedule.ts` la retrasa hasta que
-   la página cargó y el usuario está quieto (o la pestaña queda oculta, o pasan
-   30 s), así que los primeros requests van sin token. En *monitor* eso sólo
-   cuesta cobertura; en *enforced* se rechazan.
+1. Habilitar **App Check** y pasar a *enforced* — una vez completados E2/E4/D4
+   (ver `docs/proxy.md` §9): compilar la web con `VITE_APPCHECK_ENFORCE=true`
+   para mover la inicialización al arranque (sin el retraso de
+   `src/lib/appCheckSchedule.ts`), evitar que CLI/Desktop escriban directo a
+   Firestore y verificar tráfico 0 sin token antes de activar *enforced*.
 2. Plan **Blaze** + backups/PITR de Firestore.
 3. Definir un presupuesto de alertas: cada sesión de tipeo escribe ~1,7 updates/s mientras
    se escribe (throttle de 600 ms, ya decidido por medición: `docs/pricing.md` §5.1). Con uso
@@ -336,6 +337,7 @@ precondición del `commit` hace fallar al agente en vez de pisar el cambio.
 
 ```bash
 npm test                  # unitarios (= test:unit): CRDT, ACL/carpetas, editor en jsdom, proxy…
+npm run typecheck         # tsc -b: los tipos de src/ (lo que `npm run build` corre primero)
 npm run test:rules        # firestore.rules contra el emulador
 npm run test:collab       # colaboración real (2 clientes, presencia, viewer)
 npm run test:agent        # CLI/MCP con reglas aplicadas (auth real del emulador)
@@ -345,8 +347,14 @@ npm run test:proxy:store  # el store del proxy contra el emulador
 npm run test:all          # unit + rules + collab + agent + vault (requiere Java 21+)
 ```
 
-CI (`.github/workflows/tests.yml`) corre lint, unitarios, reglas y colaboración en cada push a
-`main` y en cada pull request, sin secretos.
+`test:unit` **descubre** los tests (`vitest.unit.config.ts`), no los enumera: cualquier
+`tests/*.test.ts(x)` nuevo entra en `npm test` al aterrizar. Quedan afuera los que necesitan el
+emulador (`*.integration.test.ts`, reglas, agente, vault-cli) y los que miden en vez de afirmar
+(`memory.probe.test.tsx`, `sync.bench.test.ts`), porque cada uno tiene su propio script.
+
+CI (`.github/workflows/tests.yml`) corre, sin secretos y en cada push a `main` y en cada pull
+request: `lint`, `typecheck`, unitarios, las cinco suites del emulador (reglas, colaboración,
+agente, vault, proxy store) y `cargo test` del motor de escritorio (`desktop/`).
 
 Los tests de colaboración levantan el emulador de Firestore, conectan dos clientes Yjs
 reales y verifican que convergen, que un cliente tardío se hidrata desde la bitácora y

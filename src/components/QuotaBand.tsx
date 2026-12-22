@@ -1,11 +1,11 @@
-import { Coins, Gauge, HardDrive } from 'lucide-react'
-import { useT } from '../i18n/index.ts'
+import { Coins, Gauge, HardDrive, MailCheck } from 'lucide-react'
+import { localeTag, useT } from '../i18n/index.ts'
 import { FREE_TIER, renewalLabel } from '../lib/quota'
 import { formatBytes } from '../lib/usage'
 import type { QuotaState, WeighedNote } from '../lib/quotaWall'
 
 interface QuotaBandProps {
-  /** Which wall the proxy hit: quota, balance or the storage stock. */
+  /** Which wall the proxy hit: quota, balance, the storage stock or an unverified email. */
   state: QuotaState
   /** ISO instant the daily quota renews; the wall names it, never "later". */
   renewsAt?: string | null
@@ -15,11 +15,18 @@ interface QuotaBandProps {
   onTopUp: () => void
   /** Writes the vault to a file. The wall offers space this way, never by deleting. */
   onExport: () => void
+  /** Re-reads the account after the person verified their email, and retries. */
+  onCheckVerified: () => void
   /** Injected by tests so the renewal sentence is not clock-dependent. */
   now?: Date
 }
 
-const ICONS = { 'free-exhausted': Gauge, 'pay-exhausted': Coins, 'storage-over': HardDrive }
+const ICONS = {
+  'free-exhausted': Gauge,
+  'pay-exhausted': Coins,
+  'storage-over': HardDrive,
+  'email-unverified': MailCheck,
+}
 
 /**
  * The plan wall, above the page.
@@ -39,6 +46,7 @@ export function QuotaBand({
   heaviest = null,
   onTopUp,
   onExport,
+  onCheckVerified,
   now,
 }: QuotaBandProps) {
   const t = useT()
@@ -47,9 +55,15 @@ export function QuotaBand({
   let message: string
   if (state === 'free-exhausted') {
     const { utc, local } = renewalLabel(renewsAt, now)
-    message = t('quotaBand.freeExhausted', { quota: FREE_TIER.humanOpsPerDay, utc, local })
+    message = t('quotaBand.freeExhausted', {
+      quota: FREE_TIER.humanOpsPerDay.toLocaleString(localeTag()),
+      utc,
+      local,
+    })
   } else if (state === 'pay-exhausted') {
     message = t('quotaBand.payExhausted')
+  } else if (state === 'email-unverified') {
+    message = t('quotaBand.emailUnverified')
   } else {
     const limit = formatBytes(FREE_TIER.storageBytes)
     message =
@@ -71,9 +85,14 @@ export function QuotaBand({
       <Icon className="quota-band-icon" size={13} aria-hidden="true" />
       <p className="quota-band-text">{message}</p>
       <div className="quota-band-actions">
+        {state === 'email-unverified' && (
+          <button type="button" className="quota-band-link" onClick={onCheckVerified}>
+            {t('quotaBand.checkVerified')}
+          </button>
+        )}
         {canTopUp && (
           <button type="button" className="quota-band-link" onClick={onTopUp}>
-            {state === 'pay-exhausted' ? t('quotaBand.topUp') : t('quotaBand.openUsage')}
+            {state === 'free-exhausted' ? t('quotaBand.openUsage') : t('quotaBand.topUp')}
           </button>
         )}
         {canExport && (

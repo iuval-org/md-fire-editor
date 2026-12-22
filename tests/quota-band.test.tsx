@@ -26,6 +26,7 @@ function mount(
 ) {
   const onTopUp = vi.fn()
   const onExport = vi.fn()
+  const onCheckVerified = vi.fn()
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -37,11 +38,12 @@ function mount(
         heaviest={overrides.heaviest ?? null}
         onTopUp={onTopUp}
         onExport={onExport}
+        onCheckVerified={onCheckVerified}
         now={NOW}
       />
     )
   )
-  return { onTopUp, onExport }
+  return { onTopUp, onExport, onCheckVerified }
 }
 
 function text(): string {
@@ -77,7 +79,7 @@ describe('the free quota wall', () => {
   it('says the text is kept here instead of claiming it reached the server', () => {
     mount('free-exhausted', { renewsAt: RENEWS })
     expect(text()).toMatch(/saved on this device/)
-    expect(text()).toContain(`today's ${FREE_TIER.humanOpsPerDay} free changes`)
+    expect(text()).toContain(`today's ${FREE_TIER.humanOpsPerDay.toLocaleString('en-US')} free changes`)
   })
 
   it('offers the usage and top-up dialog, and nothing destructive', () => {
@@ -123,9 +125,24 @@ describe('the storage wall', () => {
   })
 })
 
+describe('the unverified email wall', () => {
+  it('asks for the verification and offers both ways out, with no renewal time', () => {
+    const { onTopUp, onExport, onCheckVerified } = mount('email-unverified', { renewsAt: RENEWS })
+    expect(text()).toMatch(/verify your email/i)
+    expect(text()).toMatch(/saved on this device/)
+    // Waiting does not lift it, so it must not promise a time.
+    expect(text()).not.toContain('UTC')
+    act(() => button('I verified it').click())
+    expect(onCheckVerified).toHaveBeenCalledTimes(1)
+    act(() => button('Add credit').click())
+    expect(onTopUp).toHaveBeenCalledTimes(1)
+    expect(onExport).not.toHaveBeenCalled()
+  })
+})
+
 describe('what every wall avoids saying', () => {
   it('never blames the note for a plan limit', () => {
-    for (const state of ['free-exhausted', 'pay-exhausted', 'storage-over'] as const) {
+    for (const state of ['free-exhausted', 'pay-exhausted', 'storage-over', 'email-unverified'] as const) {
       mount(state, { renewsAt: RENEWS })
       expect(text(), state).not.toMatch(/permission/i)
       if (root) act(() => root!.unmount())

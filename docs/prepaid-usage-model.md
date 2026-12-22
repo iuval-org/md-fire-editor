@@ -207,9 +207,11 @@ pesada y se ofrece export. **Nunca se borra.**
 | Sync de escritorio en modo pull/push | cuota/saldo del dueño, batcheado |
 | Sync de escritorio realtime | saldo, **con o sin plan** (D1 + D4 + D16) |
 
-Tope de invitados por documento: **5** (coincide con el plan de equipo de $12 hasta 5,
-D14/D18), para que un dueño no hospede 50 personas gratis. Es el mismo número que el tope
-de seats del plan Equipo (D14).
+Tope por documento: **5 personas, dueño incluido** (dueño + 4 invitados), para que un dueño
+no hospede 50 personas gratis. Es el mismo número, contado igual, que los seats del plan
+Equipo de $12 (D14/D18): un equipo completo entra en cualquier documento. Los documentos
+compartidos antes del tope siguen funcionando y solo pueden achicar su lista
+([`proxy.md`](proxy.md) §9).
 
 ### 2.5 ARPU y conversión (por qué el modelo es dual)
 
@@ -498,12 +500,12 @@ nota, con su `id` y su `etag`, no un borrador suelto) ni la cola CRDT.
 
 - Modo liviano (gratis): sin presencia, debounce de bloque 1.200-2.000 ms, sin compactación
   del cliente.
-- Modo live (saldo): presencia, 600 ms, cursores, compactación server-side.
+- Modo live (saldo, plan o admin): presencia, 600 ms, cursores, compactación durante la
+  edición.
 
-> **Hoy hay un solo valor**: 600 ms para todos, medido en `pricing.md` §5.1. La división de
-> arriba es el diseño de D1 y no está implementada; el ticket #5 midió 350 / 500 / 600 y
-> concluyó que 600 no cruza el umbral de flujo, así que no hay urgencia en separar los modos
-> (y el adaptativo pediría una señal de cuota antes del primer flush, que hoy no existe).
+> **Cómo se decide el modo.** Lo informa `/v1/account`. La sesión arranca en liviano y, si esa
+> llamada falla, se repite a los 2, 5 y 15 s; después, cada vez que la persona vuelve a la
+> pestaña o recupera la conexión. Un fallo transitorio no deja sin tiempo real a quien paga.
 
 ### 5.2 Sync de escritorio (D4)
 
@@ -514,6 +516,13 @@ nota, con su `id` y su `etag`, no un borrador suelto) ni la cola CRDT.
   (`.conflicto-AAAA…`) ya funcionan y se reusan tal cual.
 - Efecto bueno: un pull pasa de N lecturas de Firestore a 1 evento del proxy → el realtime se
   vuelve **más barato** que el polling actual.
+
+> **Estado (ticket #18).** La fase 1 está hecha: el push escribe por
+> `POST /v1/notes/{id}/body` con `opId` y `expectedVersion`, así que funciona con
+> `config/proxy.enforced` y se mide (cuota o saldo del dueño, D16). Un `402` no toca el
+> archivo local: lo deja `pending` en `.firemd/manifest.json` y la bandeja dice «sin cuota /
+> saldo» hasta que se renueve o llegue el saldo. La fase 2 (canal realtime) **no existe
+> todavía en el proxy**: el pull sigue leyendo Firestore cada 15 s, que no se cobra (D9).
 
 ### 5.3 CLI / MCP
 
@@ -526,15 +535,19 @@ nota, con su `id` y su `etag`, no un borrador suelto) ni la cola CRDT.
 ## 6. Antabuso y fraude
 
 1. **Cuenta de Google gratis → cuentas múltiples.** Mitigación: la cuota gratuita exige
-   `emailVerified` en el token; el proxy recibe la señal de device/IP (bloqueo manual, no
-   automático).
+   `emailVerified` en el token (aplicado en `server/src/auth.mjs` y `server/src/core.mjs`:
+   `403 email-not-verified` sin saldo pago); el proxy recibe la señal de device/IP (bloqueo
+   manual, no automático) y aplica rate limiting por UID/IP (`server/src/rateLimit.mjs`).
 2. **Farming de invitados**: no rinde, porque el invitado paga con el saldo del dueño (D7).
-3. **App Check aplicado** (`firebase.ts:29` hoy solo lo inicializa si hay site key): sin esto,
-   un script con el API key público quema la cuota del proyecto.
+3. **App Check aplicado** (`src/firebase.ts` lo difiere en modo *monitor*; con
+   `VITE_APPCHECK_ENFORCE=true` se inicializa al arranque): el plan de paso a *enforced*
+   tras E2/E4/D4 está documentado en [`proxy.md`](proxy.md) §9.
 4. **Dormancia**: 12 meses sin actividad y sin saldo → mail con export → borrado. Sin esto,
    el stock de 100 MB × N crece para siempre.
 5. **Reserva por mensaje**: nunca quedan saldos negativos.
-6. **Tope de invitados por documento** (5) y de recargas por día.
+6. **Tope de personas por documento** (5, dueño incluido; alineado en `firestore.rules` y
+   `teams/{ownerUid}`)
+   y rate limiting en billing/notas (`429 Too Many Requests`).
 
 ---
 

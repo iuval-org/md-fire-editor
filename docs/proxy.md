@@ -34,7 +34,7 @@ Todas las rutas salvo el health check y el webhook piden
 | `GET` | `/health` | — | `{ ok: true }` (`/healthz` lo intercepta el frontend de Cloud Run) |
 | `GET` | `/v1/account` | — | cuota del día, storage, saldo, estado |
 | `POST` | `/v1/notes/{noteId}/blocks` | `{ opId, block }` | recibo de la operación |
-| `POST` | `/v1/notes/{noteId}/body` | `{ opId, body }` | recibo de la operación |
+| `POST` | `/v1/notes/{noteId}/body` | `{ opId, body }` con `body.expectedVersion?` | recibo de la operación |
 | `POST` | `/v1/notes/{noteId}/compact` | `{ opId, compact: { blockIds, manifest } }` | recibo (hasta 400 borrados por mensaje) |
 | `DELETE` | `/v1/notes/{noteId}` | — | `{ ok, id, kind: "delete", idempotent, deleted, freedBytes }` |
 | `POST` | `/v1/billing/checkout` | `{ amountUsd, successUrl? }` ($5 a $100, `MIN_TOP_UP_USD`) | `{ url, id, amountUsd }` |
@@ -59,7 +59,7 @@ Recibo:
 }
 ```
 
-Rechazos (no escriben nada, `402`):
+Rechazos de la operación (no escriben nada; el muro de cuota es `402`):
 
 | `error` | `state` | Significado |
 |---|---|---|
@@ -68,7 +68,9 @@ Rechazos (no escriben nada, `402`):
 | `storage-over` | `storage-over` | la escritura cruza los 100 MB y la cuenta no tiene saldo |
 
 Con el plan activo (D15) la escritura humana no se rechaza por cuota ni por saldo: el recibo
-llega con `subscribed: true` y `state: "subscribed"`, y `allowance.humanOps` no se mueve.
+llega con `subscribed: true` y `state: "subscribed"`, y `allowance.humanOps` no se mueve. El
+sync de escritorio (D4/D16) **no** usa el plan: su push paga cuota/saldo del dueño como
+cualquier `body`, y le aplica el mismo muro de storage que al resto.
 
 **Storage sobre 100 MB.** El muro es de la cuenta **sin saldo**: con `balanceUsd > 0` (no
 vencido) la escritura que cruza pasa y el stock sigue subiendo, porque el storage es un
@@ -83,6 +85,12 @@ pack nuevo con su propia vigencia.
 
 `403 forbidden` = el ACL de la nota (o de su carpeta) no le da escritura al
 remitente; `404 note-not-found`; `400` = payload inválido (no se cobra).
+
+`409 version-conflict` = el `body` traía `expectedVersion` y la nota ya no está
+en esa versión; responde `{ error, version }` con la versión actual. Es la
+precondición del push del escritorio: la escritura no ocurre y el cliente deja
+el trabajo local como copia de conflicto. La idempotencia manda: un reintento
+del mismo `opId` devuelve su recibo aunque la versión ya haya subido.
 
 `DELETE` es la excepción al orden de decisión (§3): no cobra, no consume cuota y
 no se frena en `storage-over` — es el camino de salida (ticket #15). Solo el
@@ -107,6 +115,10 @@ Un canvas guarda JSON Canvas en el mismo `markdown` y no se puede recortar, por 
 cliente pide `maxChars: 600000` (`MAX_CANVAS_CHARS`); mandar `maxChars: 9999999` no sube
 el techo. Los tags se validan por forma (lista acotada) como en las reglas: el contenido
 lo sanea el cliente y las etiquetas de Obsidian aceptan unicode y mayúsculas.
+
+El push del escritorio (`desktop/src/proxy.rs`) manda `markdown`, `version`,
+`expectedVersion`, `maxChars` y los `tags` recalculados del archivo, para que el campo
+denormalizado que filtra la app web siga al día igual que con la escritura directa.
 
 ## 3. Orden de decisión (implementado en `server/src/core.mjs`)
 
@@ -374,11 +386,12 @@ npm run test:proxy:store
 
 ## 7. Estado del corte (E2)
 
-Con E4 completado, `agent/core.mjs` (`patchNote`, `appendNote`, `replaceNote` / `vault push` y
-`deleteNote`) escribe a través del proxy con `actor: 'agent'` y `opId` idempotente, por lo que
-`config/proxy.enforced == true` ya no rompe los agentes CLI/MCP (verificado en `test:agent` y
-`test:vault`). Solo queda la app de escritorio (D4) con pull/push directo antes de prender el
-corte global en producción.
+Con E4 completado y el push del escritorio (#18) ya enrutado por el proxy, `agent/core.mjs`
+(`patchNote`, `appendNote`, `replaceNote` / `vault push` y `deleteNote`) escribe a través del
+proxy con `actor: 'agent'` y `opId` idempotente, por lo que `config/proxy.enforced == true` ya no
+rompe la compactación, ni el body del cliente web, ni el push del escritorio, ni los agentes
+CLI/MCP (verificado en `test:agent` y `test:vault`). Solo queda revisar el resto de escrituras
+directas antes de prender el corte global en producción.
 
 ## 8. Lo que falta para cerrar E1/E5
 
@@ -387,7 +400,9 @@ corte global en producción.
   así que primero hay que separar modo liviano (sin presencia) de modo live (D1).
 - **Agentes CLI/MCP**: escriben por REST con el token del agente; siguen fuera
   del medidor hasta E4.
-- **Escritorio**: sigue con pull/push cada 15 s contra Firestore (D4).
+- **Escritorio**: el push escribe por el proxy (`POST /v1/notes/{id}/body`), así que
+  funciona con `config/proxy.enforced` y se mide. El pull sigue leyendo Firestore cada
+  15 s (las lecturas no se cobran, D9): pasar a un canal realtime es la fase 2 de D4.
 - **Storage**: el cargo mensual por MB extra no se debita todavía (E5).
 
 **Verificado**: el adaptador de Firestore corre contra el emulador en
@@ -399,3 +414,49 @@ desplegado arrancó, sirve `/health` y rechaza tokens inválidos con `401`.
 desde una sesión firmada después del despliegue. La prueba de 30 segundos: abrir la app,
 tipear en una nota y ver que `allowance/{tu-uid}/days/{hoy}.opsUsed` sube y que el diálogo
 de uso muestra "Medido por el servidor".
+
+## 9. Endurecimiento antabuso y camino a App Check *enforced*
+
+Controles activos en el proxy (ticket #20):
+
+- **`emailVerified` obligatorio para la cuota gratuita**: `server/src/auth.mjs` expone
+  `emailVerified: decoded.email_verified === true`; `executeNoteOperation` no concede
+  cuota diaria gratis a cuentas no verificadas/anónimas cuando pagan su propio documento
+  (`403 email-not-verified`, `state: 'email-unverified'`). Las escrituras en documentos
+  compartidos siguen usando la cuota/saldo del dueño (D7), y una cuenta con saldo pago
+  puede gastar su propio saldo. El cliente lo muestra como un muro de cuenta (`QuotaBand`:
+  verificar el email o cargar saldo), no como falta de permiso; «I verified it» pide un ID
+  token nuevo y reintenta la cola.
+- **Rate limiting por UID e IP en memoria** (`server/src/rateLimit.mjs`):
+  - Billing (`/v1/billing/checkout`, `/v1/billing/portal`, `/v1/billing/subscribe`,
+    `/v1/team/checkout`): **10/min por UID** y **30/min por IP** (protege la API de Polar).
+  - Notas (`POST /v1/notes/{id}/(blocks|body|compact)`, `DELETE /v1/notes/{id}`):
+    **1200/min por UID** y **2400/min por IP**.
+  - Cuenta (`GET /v1/account`): **120/min por UID** y **300/min por IP**.
+  - Exceder el límite responde `429 Too Many Requests` con header `Retry-After` y cuerpo
+    `{ error: 'rate-limited', retryAfterSec }`.
+  - El contador vive en cada instancia de Cloud Run: los límites son por instancia, no globales.
+- **Tope de 5 personas por documento, dueño incluido** (dueño + 4 invitados) en
+  `firestore.rules` (`memberCapHolds`), alineado con `teams/{ownerUid}` (D14/D18, #8).
+- **Documentos anteriores al tope (6 a 50 miembros): se conservan, sin migración.** El tope
+  se compara contra la lista anterior: contenido, nombre y acceso se siguen editando, y la
+  lista solo puede achicarse (ni sumar ni reemplazar a nadie) hasta quedar en 5 o menos;
+  desde ahí rige el tope normal. Una nota que hereda de una carpeta anterior al tope copia
+  la lista de esa carpeta, así que crear o mover notas ahí también sigue funcionando. No hace
+  falta contar ni recortar documentos antes de desplegar las reglas.
+
+### Camino para activar App Check *enforced* (una vez completados E2/E4/D4)
+
+1. **Mover CLI/MCP (E4) y Desktop (D4) al proxy**: todos los clientes no web se autentican
+   contra el proxy con ID token (sin escrituras REST directas a Firestore).
+2. **Prender E2 (`config/proxy.enforced = true`)**: las escrituras del canal caliente sólo
+   entran por el proxy (Admin SDK).
+3. **Compilar la web con `VITE_APPCHECK_ENFORCE=true`**: en `src/firebase.ts`, esto saltea
+   `onAuthStateChanged` y `scheduleAppCheck` e inicializa App Check en el arranque, antes
+   del primer request a Auth/Firestore.
+4. **Verificación opcional en el proxy**: si se requiere proteger el proxy además de
+   Firestore, validar `X-Firebase-AppCheck` con `getAppCheck().verifyToken(token)` para
+   tráfico web, manteniendo autenticación/rate-limit propios para CLI/Desktop.
+5. **Confirmar en consola y activar *enforced***: comprobar que el tráfico web sin token en
+   modo *monitor* sea ~0% y pasar Firestore (y luego Identity Toolkit si CLI/Desktop ya no
+   lo usan directo) a *enforced*.
