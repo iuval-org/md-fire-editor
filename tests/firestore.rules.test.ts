@@ -1030,6 +1030,79 @@ describe('profiles', () => {
     })
     await assertFails(getDoc(doc(db(), 'profiles', OWNER)))
   })
+
+  // El entitlement del plan mensual (D15) vive en este documento y lo escribe
+  // solo el proxy. Si un cliente pudiera crearlo, cambiarlo o borrarlo,
+  // regalarse el plan sería un `setDoc`.
+  const subscription = {
+    status: 'active',
+    currentPeriodEnd: '2099-01-01T00:00:00.000Z',
+    provider: 'polar',
+  }
+
+  it('a client cannot create itself a plan', async () => {
+    await assertFails(
+      setDoc(doc(db(OWNER), 'profiles', OWNER), {
+        name: 'Ana',
+        updatedAt: ts(),
+        subscription,
+      })
+    )
+  })
+
+  it('the name update keeps the server-written subscription', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'profiles', OWNER), {
+        name: 'Ana',
+        updatedAt: ts(),
+        subscription,
+      })
+    })
+    // Con merge, como escribe `directory.ts`: el campo prohibido viaja igual.
+    await assertSucceeds(
+      setDoc(doc(db(OWNER), 'profiles', OWNER), { name: 'Ana María', updatedAt: ts() }, { merge: true })
+    )
+  })
+
+  it('a client cannot change the plan nor wipe it with a full write', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'profiles', OWNER), {
+        name: 'Ana',
+        updatedAt: ts(),
+        subscription,
+      })
+    })
+    // Cambiarlo: no.
+    await assertFails(
+      setDoc(doc(db(OWNER), 'profiles', OWNER), {
+        name: 'Ana',
+        updatedAt: ts(),
+        subscription: { ...subscription, currentPeriodEnd: '2100-01-01T00:00:00.000Z' },
+      })
+    )
+    // Escribir el documento entero sin el campo: tampoco.
+    await assertFails(
+      setDoc(doc(db(OWNER), 'profiles', OWNER), { name: 'Ana', updatedAt: ts() })
+    )
+    await assertFails(updateDoc(doc(db(OWNER), 'profiles', OWNER), { subscription: null }))
+  })
+
+  it('a client cannot delete a profile that carries a plan', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'profiles', OWNER), {
+        name: 'Ana',
+        updatedAt: ts(),
+        subscription,
+      })
+    })
+    await assertFails(deleteDoc(doc(db(OWNER), 'profiles', OWNER)))
+    // El proxy, con el Admin SDK, sí puede: la regla no es un muro del servidor.
+    await assertSucceeds(
+      env.withSecurityRulesDisabled(async (ctx) => {
+        await deleteDoc(doc(ctx.firestore(), 'profiles', OWNER))
+      })
+    )
+  })
 })
 
 describe('agents', () => {

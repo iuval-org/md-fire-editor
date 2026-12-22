@@ -169,6 +169,7 @@ describe('webhook', () => {
     const polar = createPolar({ ...config, now })
     const event = await polar.parseWebhook(orderEvent, signStandard(orderEvent))
     expect(event).toEqual({
+      kind: 'order',
       uid: 'owner',
       eventId: 'order_1',
       amountUsd: 5,
@@ -207,5 +208,154 @@ describe('webhook', () => {
       data: { id: 'order_4', paid: true, net_amount: 0, metadata: {} },
     })
     await expect(polar.parseWebhook(event, signStandard(event))).rejects.toMatchObject({ status: 400 })
+  })
+})
+
+describe('suscripción mensual (D15)', () => {
+  const subConfig = { ...config, subscriptionProductId: 'prod_sub_monthly' }
+
+  const subEvent = (overrides: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      type: 'subscription.created',
+      timestamp: '2026-11-24T12:00:00Z',
+      data: {
+        id: 'sub_1',
+        status: 'active',
+        current_period_end: '2026-12-24T12:00:00Z',
+        cancel_at_period_end: false,
+        metadata: { uid: 'owner', kind: 'subscription' },
+        customer: { external_id: 'owner' },
+        ...overrides,
+      },
+    })
+
+  it('el checkout usa el producto recurrente y marca el evento como suscripción', async () => {
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ id: 'cs_sub', url: 'https://polar.sh/checkout/cs_sub' }),
+    }))
+    const polar = createPolar({ ...subConfig, fetchImpl })
+    expect(polar.subscriptionEnabled).toBe(true)
+
+    const session = await polar.createSubscriptionSession({
+      uid: 'owner',
+      email: 'o@x.test',
+      successUrl: 'https://app.test/?sub=ok',
+    })
+    expect(session.url).toBe('https://polar.sh/checkout/cs_sub')
+    const [, init] = fetchImpl.mock.calls[0] as [string, RequestInit]
+    const body = JSON.parse(String(init.body))
+    expect(body.products).toEqual(['prod_sub_monthly'])
+    expect(body.metadata).toEqual({ uid: 'owner', kind: 'subscription' })
+    expect(body.external_customer_id).toBe('owner')
+    expect(body.success_url).toBe('https://app.test/?sub=ok')
+    // Sin monto ad-hoc: el precio lo pone el catálogo recurrente.
+    expect(body.prices).toBeUndefined()
+    expect(body.amount).toBeUndefined()
+  })
+
+  it('sin producto recurrente el checkout de la suscripción no se inventa', async () => {
+    const polar = createPolar({ ...config, now })
+    expect(polar.subscriptionEnabled).toBe(false)
+    await expect(polar.createSubscriptionSession({ uid: 'owner' })).rejects.toMatchObject({
+      status: 503,
+    })
+  })
+
+  it('traduce los eventos de suscripción al entitlement, con el período absoluto', async () => {
+    const polar = createPolar({ ...subConfig, now })
+    const raw = subEvent({ id: 'sub_1', status: 'active' })
+    const event = await polar.parseWebhook(raw, signStandard(raw))
+
+    expect(event).toMatchObject({
+      kind: 'subscription',
+      uid: 'owner',
+      status: 'active',
+      currentPeriodEnd: '2026-12-24T12:00:00Z',
+      subscriptionId: 'sub_1',
+      provider: 'polar',
+      cancelAtPeriodEnd: false,
+      eventAt: '2026-11-24T12:00:00Z',
+    })
+    expect(event.eventId).toBeTruthy()
+  })
+
+  it('cada estado del proveedor cae en uno de los cuatro de D15', async () => {
+    const polar = createPolar({ ...subConfig, now })
+    const statusFor = async (type: string, data: Record<string, unknown> = {}) => {
+      const raw = JSON.stringify({
+        type,
+        timestamp: '2026-11-24T12:00:00Z',
+        data: { id: 'sub_1', ...data, metadata: { uid: 'owner' } },
+      })
+      const parsed = (await polar.parseWebhook(raw, signStandard(raw))) as { status?: string }
+      return parsed?.status
+    }
+
+    expect(await statusFor('subscription.active', { current_period_end: '2026-12-24T12:00:00Z' })).toBe('active')
+    // Cancelar a fin de período: el proveedor todavía dice `active`, pero el
+    // plan ya está cancelado y el acceso dura hasta la fecha.
+    expect(
+      await statusFor('subscription.canceled', {
+        status: 'active',
+        current_period_end: '2026-12-24T12:00:00Z',
+      })
+    ).toBe('cancelled')
+    expect(await statusFor('subscription.past_due', { status: 'past_due' })).toBe('grace')
+    expect(await statusFor('subscription.revoked', { status: 'canceled' })).toBe('expired')
+  })
+
+  it('el uid cae al cliente externo y sin uid el evento se ignora', async () => {
+    const polar = createPolar({ ...subConfig, now })
+    const fromCustomer = JSON.stringify({
+      type: 'subscription.active',
+      timestamp: '2026-11-24T12:00:00Z',
+      data: { id: 'sub_2', status: 'active', customer: { external_id: 'owner' } },
+    })
+    const event = (await polar.parseWebhook(fromCustomer, signStandard(fromCustomer))) as {
+      uid?: string
+    }
+    expect(event.uid).toBe('owner')
+
+    const orphan = JSON.stringify({
+      type: 'subscription.active',
+      timestamp: '2026-11-24T12:00:00Z',
+      data: { id: 'sub_3', status: 'active' },
+    })
+    expect(await polar.parseWebhook(orphan, signStandard(orphan))).toMatchObject({
+      ignored: true,
+      reason: 'no-uid',
+    })
+  })
+
+  it('sin id de evento, la huella del cuerpo sirve de marca estable', async () => {
+    const polar = createPolar({ ...subConfig, now })
+    const raw = subEvent({ id: 'sub_1' })
+    const first = (await polar.parseWebhook(raw, signStandard(raw))) as { eventId: string }
+    const second = (await polar.parseWebhook(raw, signStandard(raw, 'msg_2'))) as { eventId: string }
+
+    expect(first.eventId).toMatch(/^[A-Za-z0-9_-]{1,128}$/)
+    expect(first.eventId).toBe(second.eventId)
+  })
+
+  it('el cobro de la suscripción no acredita saldo prepago', async () => {
+    const polar = createPolar({ ...subConfig, now })
+    const raw = JSON.stringify({
+      type: 'order.paid',
+      timestamp: '2026-11-24T12:00:00Z',
+      data: {
+        id: 'order_sub_1',
+        paid: true,
+        status: 'paid',
+        net_amount: 500,
+        subscription_id: 'sub_1',
+        metadata: { uid: 'owner', kind: 'subscription' },
+      },
+    })
+    expect(await polar.parseWebhook(raw, signStandard(raw))).toMatchObject({
+      ignored: true,
+      eventName: 'order.paid',
+      reason: 'subscription-order',
+    })
   })
 })

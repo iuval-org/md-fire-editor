@@ -44,11 +44,27 @@ async function start(seed: Record<string, unknown> = {}, options: Record<string,
       url: `https://checkout.test/${packUsd}?uid=${uid}`,
       id: 'cs_1',
     })),
+    createSubscriptionSession: vi.fn(async ({ uid }: { uid: string }) => ({
+      url: `https://checkout.test/sub?uid=${uid}`,
+      id: 'cs_sub',
+    })),
+    subscriptionEnabled: true,
     parseWebhook: vi.fn(async (raw: string) => JSON.parse(raw)),
   }
   const handler = createProxyHandler({
     store,
-    verifyIdToken: async (token: string) => (token === 'good' ? { uid: 'owner', email: 'o@x' } : null),
+    verifyIdToken: async (token: string) => {
+      if (token === 'good') return { uid: 'owner', email: 'o@x' }
+      // Token con el claim del plan (D15): el proxy no lee nada extra.
+      if (token === 'sub') {
+        return {
+          uid: 'owner',
+          email: 'o@x',
+          claims: { subscription: true, subscriptionUntil: Math.floor(now.getTime() / 1000) + 30 * 86_400 },
+        }
+      }
+      return null
+    },
     checkout,
     now: () => now,
     allowedOrigins: ['https://app.test'],
@@ -354,5 +370,95 @@ describe('borrado de una nota por HTTP', () => {
     expect(response.status).toBe(400)
     expect(await response.json()).toMatchObject({ error: 'invalid-note' })
     expect(store.docs.has('notes/n1')).toBe(true)
+  })
+})
+
+describe('suscripción individual por HTTP (D15)', () => {
+  const periodEnd = '2026-12-23T10:00:00.000Z'
+
+  it('abre el checkout recurrente, con la vuelta restringida al origen de la app', async () => {
+    await start({}, {})
+    const response = await post('/v1/billing/subscribe', { successUrl: 'https://app.test/?sub=ok' })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ url: expect.stringContaining('/sub') })
+    expect(checkout.createSubscriptionSession).toHaveBeenCalledWith(
+      expect.objectContaining({ uid: 'owner', email: 'o@x', successUrl: 'https://app.test/?sub=ok' })
+    )
+
+    await post('/v1/billing/subscribe', { successUrl: 'https://evil.test/steal' })
+    expect(checkout.createSubscriptionSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({ successUrl: undefined })
+    )
+  })
+
+  it('sin producto recurrente responde 503 en vez de inventar un plan', async () => {
+    await start({}, { checkout: { ...checkout, subscriptionEnabled: false } })
+    expect((await post('/v1/billing/subscribe', {})).status).toBe(503)
+  })
+
+  it('el webhook escribe el entitlement y el claim, y un duplicado no duplica el período', async () => {
+    const setClaim = vi.fn()
+    await start({}, { setClaim })
+    const event = {
+      kind: 'subscription',
+      uid: 'owner',
+      eventId: 'evt_sub_1',
+      status: 'active',
+      currentPeriodEnd: periodEnd,
+      provider: 'polar',
+      subscriptionId: 'sub_1',
+      eventAt: '2026-11-23T09:00:00.000Z',
+    }
+
+    const first = await post('/v1/billing/webhook', event, '')
+    expect(first.status).toBe(200)
+    expect(await first.json()).toMatchObject({ ok: true, idempotent: false, state: 'active' })
+    expect(store.docs.get('profiles/owner').subscription).toMatchObject({
+      status: 'active',
+      currentPeriodEnd: periodEnd,
+    })
+    expect(setClaim).toHaveBeenCalledWith('owner', {
+      subscription: true,
+      subscriptionUntil: Math.floor(Date.parse(periodEnd) / 1000),
+    })
+
+    const again = await post('/v1/billing/webhook', event, '')
+    expect(await again.json()).toMatchObject({ ok: true, idempotent: true })
+    expect(store.docs.get('profiles/owner').subscription.currentPeriodEnd).toBe(periodEnd)
+  })
+
+  it('con plan, el proxy no cobra ni consume cuota', async () => {
+    await start({ 'credits/owner': { balanceUsd: 0 } }, { quota: 0 })
+    const response = await post('/v1/notes/n1/blocks', { opId: 'op_subblock001', block }, 'sub')
+    const receipt = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(receipt).toMatchObject({
+      ok: true,
+      chargeUsd: 0,
+      subscribed: true,
+      state: 'subscribed',
+    })
+    expect(receipt.allowance.humanOps).toBe(0)
+    expect(store.docs.get('credits/owner').balanceUsd).toBe(0)
+
+    // El mismo pedido sin el claim muere en el muro, con la cuota en cero.
+    const blocked = await post('/v1/notes/n1/blocks', { opId: 'op_subblock002', block })
+    expect(blocked.status).toBe(402)
+    expect(await blocked.json()).toMatchObject({ error: 'no-funds' })
+  })
+
+  it('la cuenta expone el plan y hasta cuándo', async () => {
+    await start({
+      'profiles/owner': {
+        subscription: { status: 'grace', currentPeriodEnd: periodEnd, provider: 'polar' },
+      },
+    })
+    const response = await fetch(`${base}/v1/account`, { headers: { Authorization: 'Bearer good' } })
+    expect(await response.json()).toMatchObject({
+      subscribed: true,
+      state: 'subscribed',
+      subscription: { status: 'grace', active: true, currentPeriodEnd: periodEnd, priceUsd: 5 },
+    })
   })
 })
