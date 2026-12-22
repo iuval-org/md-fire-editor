@@ -341,6 +341,18 @@ export function CollaborativeEditor({
           if (files.length === 0) return false
           return uploadAndInsertFiles(editor, files)
         },
+        // Tiptap's setOptions replaces editorProps wholesale, so the click
+        // handler from useEditor must be repeated here or it is silently lost.
+        handleClick: (_view, _pos, event) => {
+          const target = event.target as HTMLElement | null
+          const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null
+          if (!anchor) return false
+          const href = anchor.getAttribute('href') ?? ''
+          if (!isProxyAttachmentUrl(href)) return false
+          event.preventDefault()
+          void openProxyAttachment(href)
+          return true
+        },
       },
     })
   }, [editor, editable, t])
