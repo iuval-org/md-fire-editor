@@ -3,8 +3,10 @@
 // Reproduce dos juegos de supuestos para el mismo producto:
 //   base  = las premisas del documento original (2 escrituras/s, heartbeat 20 s)
 //   code  = las constantes del diagnóstico de pricing.md §2-§3 (throttle 350 ms, heartbeat 10 s)
-// y cierra con la sensibilidad al throttle del CRDT (§5.1), que es la constante
-// vigente: 600 ms, elegida midiendo latencia y costo de 350 / 500 / 600.
+// sigue con la sensibilidad al throttle del CRDT (§5.1), que es la constante
+// vigente: 600 ms, elegida midiendo latencia y costo de 350 / 500 / 600, y
+// cierra con el ARPU del modelo dual y el costo de la cuenta gratis al tope
+// (`docs/prepaid-usage-model.md` §2.5, `docs/pricing.md` §2.1).
 //
 // El documento docs/pricing.md cita la salida de este script. Si cambia una
 // constante del sync (provider.ts, awareness.ts, NotePane.tsx), actualizala acá
@@ -151,4 +153,64 @@ for (const flushMs of THROTTLES) {
 }
 console.log(
   'Vigente: 600 ms (`DEFAULT_FLUSH_MS` en src/lib/collab/provider.ts), así que la fila de 600 ms es el costo que corre hoy.'
+)
+
+// --- ARPU y conversión: modelo dual (`docs/prepaid-usage-model.md` §2.7) -------
+// La pregunta ya no es cuánto cuesta un usuario (centavos) sino cuánto paga. Se
+// cotiza el mismo usuario intensivo con el tarifario cost-plus de §2.1 de ese
+// documento (lo que pagaría en prepago puro, sin descontar la cuota gratis, que
+// lo baja todavía más) y se lo compara con la suscripción de $5/mes.
+const TARIFF = { writes: 0.5, reads: 0.3, deletes: 0.1, storage: 0.6 } // USD por 100k / GiB-mes
+const SUBSCRIPTION_USD = 5
+const TEAM_USD = 12 // hasta 5 personas
+const MOR = { pct: 0.05, fixed: 0.5 } // Polar: 5 % + $0,50 por transacción
+const TARGET_USD = 500 // ingreso bruto mensual objetivo
+const CONVERSION = 0.04 // MAU que pagan
+
+const tariffed = (user) =>
+  (user.writes / 100_000) * TARIFF.writes +
+  (user.reads / 100_000) * TARIFF.reads +
+  (user.deletes / 100_000) * TARIFF.deletes +
+  STORAGE_GIB * TARIFF.storage
+
+const humanCost = users.code.total // $0,18: el costo conservador (350 ms, §2)
+const prepaid = { 350: tariffed(users.code), 600: tariffed(perUser(codeFor(600))) }
+const payersFor = (arpu) => Math.ceil(TARGET_USD / arpu)
+const mauFor = (arpu) => Math.ceil(payersFor(arpu) / CONVERSION)
+const net = (price) => price - (price * MOR.pct + MOR.fixed)
+
+console.log('')
+console.log(`ARPU y conversión (objetivo ${usd(TARGET_USD, 0)}/mes brutos, conversión ${CONVERSION * 100} %):`)
+for (const [flushMs, arpu] of Object.entries(prepaid)) {
+  console.log(
+    `  prepago puro, usuario intensivo a ${flushMs} ms: ARPU ${usd(arpu, 2)} -> ${payersFor(arpu)} pagos, ${mauFor(arpu)} MAU; un pack de $5 dura ${(5 / arpu).toFixed(1)} meses`
+  )
+}
+console.log(
+  `  suscripción $${SUBSCRIPTION_USD}: ARPU ${usd(SUBSCRIPTION_USD, 2)} -> ${payersFor(SUBSCRIPTION_USD)} pagos, ${mauFor(SUBSCRIPTION_USD)} MAU`
+)
+console.log(
+  `  equipo $${TEAM_USD} (hasta 5): ARPU ${usd(TEAM_USD, 2)} por equipo -> ${payersFor(TEAM_USD)} equipos`
+)
+console.log(
+  `  margen humano: costo ${usd(humanCost, 2)} sobre $${SUBSCRIPTION_USD} = ${(((SUBSCRIPTION_USD - humanCost) / SUBSCRIPTION_USD) * 100).toFixed(1)} % bruto; neto del MoR ${usd(net(SUBSCRIPTION_USD), 2)} - ${usd(humanCost, 2)} = ${usd(net(SUBSCRIPTION_USD) - humanCost, 2)} (${(((net(SUBSCRIPTION_USD) - humanCost) / SUBSCRIPTION_USD) * 100).toFixed(1)} % del precio)`
+)
+
+// Costo de una cuenta gratis con cada muro de la cuota diaria al tope
+// (`src/lib/quota.ts`: 100 MB, 6.000 ops humanas, 700 de agente), 30 días.
+const STORAGE_WITH_BACKUPS = STORAGE_COST_PER_GIB // $0,33/GiB-mes: storage + PITR + backup
+const free = {
+  storage: (100 / 1024) * STORAGE_WITH_BACKUPS,
+  agents: ((700 * MONTH_DAYS) / 100_000) * RATES.writes,
+  humanTypical: ((170 * MONTH_DAYS) / 100_000) * RATES.writes,
+  humanMax: ((6_000 * MONTH_DAYS) / 100_000) * RATES.writes,
+}
+const freeAtWalls = free.storage + free.agents + free.humanTypical
+console.log('')
+console.log('Cuenta gratis al tope (30 días):')
+console.log(
+  `  storage 100 MB ${usd(free.storage, 3)} + agentes 700/día ${usd(free.agents, 3)} + humano típico 170/día ${usd(free.humanTypical, 3)} = ${usd(freeAtWalls, 3)}`
+)
+console.log(
+  `  con escritura humana al tope (6.000/día, ${usd(free.humanMax, 3)}): ${usd(freeAtWalls - free.humanTypical + free.humanMax, 3)}`
 )
