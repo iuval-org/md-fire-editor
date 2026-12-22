@@ -145,6 +145,58 @@ describe('operación dentro de la cuota', () => {
   })
 })
 
+describe('precondición de versión del push de escritorio', () => {
+  const bodyOp = (store: ReturnType<typeof seed>, payload: Record<string, unknown>, opId = 'op_bodyprecond') =>
+    executeNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      kind: 'body',
+      opId,
+      payload: { markdown: 'editado', version: 1, ...payload },
+      now,
+    })
+
+  it('escribe cuando la versión esperada es la del documento', async () => {
+    const store = seed()
+    const result = await bodyOp(store, { expectedVersion: 0 })
+
+    expect(result.ok).toBe(true)
+    expect(store.docs.get('notes/n1/body/main')).toMatchObject({ markdown: 'editado', version: 1 })
+    expect(store.docs.get('notes/n1')).toMatchObject({ version: 1 })
+  })
+
+  it('rechaza con 409 y no escribe cuando el remoto ya cambió', async () => {
+    const store = seed({ 'notes/n1': noteDoc({ version: 5 }) })
+    const result = await bodyOp(store, { expectedVersion: 2 })
+
+    expect(result).toMatchObject({ ok: false, status: 409, error: 'version-conflict', version: 5 })
+    // Nada se escribió: ni cuerpo, ni versión, ni cuota.
+    expect(store.docs.has('notes/n1/body/main')).toBe(false)
+    expect(store.docs.get('notes/n1')).toMatchObject({ version: 5 })
+    expect(store.docs.has(`allowance/owner/days/${DAY}`)).toBe(false)
+    expect([...store.docs.keys()].some((path) => path.startsWith('proxyOps/'))).toBe(false)
+  })
+
+  it('un reintento del mismo opId sigue siendo idempotente, no un conflicto', async () => {
+    const store = seed()
+    const first = await bodyOp(store, { expectedVersion: 0 })
+    expect(first.ok).toBe(true)
+
+    // El reintento llega con la nota ya en la versión siguiente.
+    const second = await bodyOp(store, { expectedVersion: 0 })
+    expect(second).toMatchObject({ ok: true, idempotent: true })
+    expect(store.docs.get('notes/n1')).toMatchObject({ version: 1 })
+  })
+
+  it('sin expectedVersion el body se aplica como siempre', async () => {
+    const store = seed({ 'notes/n1': noteDoc({ version: 5 }) })
+    const result = await bodyOp(store, {})
+
+    expect(result.ok).toBe(true)
+    expect(store.docs.get('notes/n1')).toMatchObject({ version: 1 })
+  })
+})
+
 describe('idempotencia', () => {
   it('reenviar el mismo bloque no vuelve a cobrar ni a contar', async () => {
     const store = seed({
