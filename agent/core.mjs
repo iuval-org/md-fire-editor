@@ -50,6 +50,9 @@ export function etagOf(data) {
 
 const MAX_TAGS = 30
 const MAX_TAG_LENGTH = 50
+// Mismos topes que las reglas: `title` hasta 300, `folders.name` hasta 120.
+const MAX_TITLE = 300
+const MAX_FOLDER_NAME = 120
 const FENCED_CODE = /^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t]*\1[^\n]*$/gm
 const INLINE_CODE = /`[^`\n]*`/g
 const INLINE_TAG = /(^|[\s([{,;:'"])#([\p{L}\p{N}_/-]+)/gu
@@ -508,7 +511,7 @@ export async function createNote(db, { title = 'Sin título', folder, body = '',
         folderId: target.id,
         aclSource: 'folder',
         ...acl,
-        title: String(title).slice(0, 300),
+        title: String(title).slice(0, MAX_TITLE),
         ...(kind === 'canvas' ? { kind: 'canvas' } : {}),
         markdownBytes: markdown.length,
         tags: kind === 'canvas' ? [] : extractTags(markdown),
@@ -535,6 +538,96 @@ export async function deleteNote(db, ref) {
   await db.remove('notes', doc.id)
   await db.remove(`notes/${doc.id}/body`, 'main').catch(() => undefined)
   return { id: doc.id }
+}
+
+/**
+ * Renames a note. The rules treat the title as content, so an editor can rename
+ * too; only the owner can do the things that move access around (see `moveNote`).
+ * The etag does not move because the body does not change.
+ */
+export async function renameNote(db, ref, title) {
+  if (!ref) throw new AgentError('falta el id de la nota', 'E_USAGE')
+  const next = String(title ?? '').trim()
+  if (!next) throw new AgentError('falta el título nuevo', 'E_USAGE')
+  if (next.length > MAX_TITLE) {
+    throw new AgentError(`el título no puede pasar de ${MAX_TITLE} caracteres`, 'E_USAGE')
+  }
+
+  const doc = await resolveNote(db, ref)
+  await db.patch('notes', doc.id, { title: next }, {
+    transforms: [{ fieldPath: 'updatedAt' }],
+  })
+  return { id: doc.id, title: next }
+}
+
+/**
+ * Moves a note into a folder (inheriting its ACL) or to the root, where it goes
+ * back to being private to its author. Mirrors `moveNoteTo` in the app.
+ *
+ * Only the note's owner may do it: the rules read a folder move as an ACL change.
+ */
+export async function moveNote(db, ref, folder) {
+  if (!ref) throw new AgentError('falta el id de la nota', 'E_USAGE')
+  const wanted = String(folder ?? '').trim()
+  if (!wanted) throw new AgentError('falta la carpeta (o "root")', 'E_USAGE')
+
+  const doc = await resolveNote(db, ref)
+  const target = wanted.toLowerCase() === 'root' ? null : await resolveFolder(db, wanted)
+  const acl = target
+    ? { memberIds: target.data.memberIds, roles: target.data.roles, access: target.data.access }
+    : {
+        memberIds: [doc.data.ownerId],
+        roles: { [doc.data.ownerId]: 'owner' },
+        access: 'restricted',
+      }
+
+  await db.patch(
+    'notes',
+    doc.id,
+    { folderId: target ? target.id : null, aclSource: target ? 'folder' : 'own', ...acl },
+    { transforms: [{ fieldPath: 'updatedAt' }] }
+  )
+
+  if (!target) return { id: doc.id, folder: '-' }
+  const path = (await folderNames(db)).get(target.id) ?? shortId(target.id)
+  return { id: doc.id, folder: path }
+}
+
+/**
+ * Creates a folder owned by the agent's own identity, which is what the rules
+ * accept (`notAnonymous()`): an anonymous agent mirrors the ACLs it was granted,
+ * it cannot mint new documents. Mirrors `createFolder` in the app.
+ */
+export async function createFolder(db, { name, parent } = {}) {
+  const clean = String(name ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!clean) throw new AgentError('falta el nombre de la carpeta', 'E_USAGE')
+  if (clean.length > MAX_FOLDER_NAME) {
+    throw new AgentError(`el nombre no puede pasar de ${MAX_FOLDER_NAME} caracteres`, 'E_USAGE')
+  }
+  if (!db.uid) throw new AgentError('no se pudo determinar la identidad del agente', 'E_USAGE')
+
+  const parentDoc = parent ? await resolveFolder(db, parent) : null
+  const id = db.newId()
+  await db.create(
+    'folders',
+    id,
+    {
+      ownerId: db.uid,
+      name: clean,
+      parentId: parentDoc ? parentDoc.id : null,
+      sort: 'name',
+      order: 0,
+      tags: [],
+      memberIds: [db.uid],
+      roles: { [db.uid]: 'owner' },
+      access: 'restricted',
+    },
+    { transforms: [{ fieldPath: 'createdAt' }, { fieldPath: 'updatedAt' }] }
+  )
+
+  return { id, short: shortId(id), name: clean }
 }
 
 /** Tag inventory with counts, from the notes this identity can see. */

@@ -70,11 +70,11 @@ for them to say it is done and confirm with `firemd whoami`: the first line is t
 That identity sees **only** the folder they picked, and they can take it away from Share
 when the task ends. Two limits to know before promising anything:
 
-- The rules refuse `create` for anonymous identities, so `firemd new` and a new file in
-  `vault push` fail with `PERMISSION_DENIED`. Ask for the normal login when the task needs
-  new notes.
-- Editing (`patch`, `append`, `rm`) works within the role, and `agent ops` count against the
-  user's daily quota.
+- The rules refuse `create` for anonymous identities, so `firemd new`, `firemd mkdir` and a
+  new file in `vault push` fail with `PERMISSION_DENIED`. Ask for the normal login when the
+  task needs new notes or folders.
+- Editing (`patch`, `append`, `rename`, `rm`) works within the role, and `agent ops` count
+  against the user's daily quota.
 
 The session lives in `~/.config/firemd/credentials.json` (mode 0600) and refreshes itself.
 
@@ -158,12 +158,15 @@ up in the app.
 | `firemd logout` | Revoke the token and delete the credentials |
 | `firemd ls [--folder <f\|root>] [--limit n]` | List notes: `id`, title, date, folder |
 | `firemd folders` | List folders: `id`, name |
+| `firemd mkdir <name> [--parent <folder>]` | Create a folder |
 | `firemd tags` | Tags with their note count |
 | `firemd cat <id> [--max-bytes n] [--etag]` | Raw Markdown (or JSON Canvas) of one note |
 | `firemd find <text> [--tag t] [--context n] [--limit n]` | Search and return `id:line: text` |
 | `firemd patch <id> [--etag e] [--find a --replace b]... [--all]` | Replace text |
 | `firemd append <id> [--text t]` | Append at the end (or from stdin) |
 | `firemd new --folder f --title t [--body t]` | Create a note |
+| `firemd rename <id> <title>` | Change the title of a note |
+| `firemd mv <id> <folder\|root>` | Move a note into a folder, or back to the root |
 | `firemd rm <id>` | Delete a note |
 | `firemd vault pull [--dir path] [--prune]` | Cloud → `.md` files |
 | `firemd vault push [--dir path]` | `.md` files → cloud |
@@ -182,6 +185,9 @@ firemd cat --etag    etag on the first line, then the raw body
 firemd new           3f9a1c2b                (just the short id)
 firemd patch         ok 3f9a1c2b 2 edits +7 4-9f2c1a5b6d7e
 firemd append        ok 3f9a1c2b +7 4-9f2c1a5b6d7e
+firemd rename        ok 3f9a1c2b Sourdough
+firemd mv            ok 3f9a1c2b Recipes/Bread    (- is the root)
+firemd mkdir         9b7e4c10                (just the short id)
 firemd rm            ok 3f9a1c2b
 ```
 
@@ -213,6 +219,18 @@ firemd new --folder recipes --title "Sourdough" --body "## Ingredients"
 
 `new` requires a folder: a note with no folder has no access-control list, so the agent
 cannot create one. `--title` defaults to `Sin título` and `--body` to empty.
+
+`rename` takes the new title as the rest of the command line (up to 300 characters).
+Anybody who can edit the note can rename it, because a title is content.
+
+`mv` is an access change, not a content change: only the note's owner can move it. Inside a
+folder the note copies that folder's access list, so `mv` into a folder you can write to is
+how you hand a note over; `mv <id> root` detaches it and makes it private to its author
+again.
+
+`mkdir` creates a folder owned by the session, private to it, optionally inside another one
+with `--parent`. Like `new`, the rules refuse to create documents for an anonymous identity:
+run a normal `firemd login` when the task needs new folders.
 
 ---
 
@@ -316,9 +334,9 @@ that note. Ask the user to check the role in the app. Do not try to work around 
 
 ## 8. MCP (optional)
 
-If the agent speaks MCP, FireMD ships a server with eight text tools: `notes_list`,
-`notes_read`, `notes_patch`, `notes_append`, `notes_search`, `notes_create`, `tags_list`,
-`folders_list`.
+If the agent speaks MCP, FireMD ships a server with twelve text tools: `notes_list`,
+`notes_read`, `notes_patch`, `notes_append`, `notes_search`, `notes_create`, `notes_delete`,
+`notes_rename`, `notes_move`, `tags_list`, `folders_list`, `folders_create`.
 
 ```jsonc
 // .mcp.json
@@ -340,9 +358,10 @@ authenticated. Two behaviours differ from the CLI:
 - `notes_patch` takes one `find`/`replace` pair per call (`all: true` replaces every
   occurrence), so batch several edits in separate calls.
 
-`notes_create` needs a folder for the same reason `new` does. There is no delete tool: use
-`firemd rm <id>` for that. Tool failures come back as normal text content with
-`isError: true`, not as JSON-RPC errors.
+`notes_create` needs a folder for the same reason `new` does. The destructive and structural
+tools match their CLI counterparts: `notes_delete` is `rm`, `notes_rename` is `rename`,
+`notes_move` is `mv` (with `folder: "root"` to detach) and `folders_create` is `mkdir`. Tool
+failures come back as normal text content with `isError: true`, not as JSON-RPC errors.
 
 ---
 
