@@ -1516,8 +1516,15 @@ describe('usage and credits', () => {
   })
 
   it('a user can request a top-up but not mark it paid', async () => {
-    // Pack de entrada de $1: el piso bajó, el techo de quien escribe no cambió.
+    // Pack de entrada de $5: el piso subió, el techo de quien escribe no cambió.
     await assertSucceeds(
+      addDoc(collection(db(OWNER), 'credits', OWNER, 'topups'), {
+        amountUsd: 5,
+        status: 'pending',
+        requestedAt: ts(),
+      })
+    )
+    await assertFails(
       addDoc(collection(db(OWNER), 'credits', OWNER, 'topups'), {
         amountUsd: 1,
         status: 'pending',
@@ -1526,7 +1533,7 @@ describe('usage and credits', () => {
     )
     await assertFails(
       addDoc(collection(db(OWNER), 'credits', OWNER, 'topups'), {
-        amountUsd: 0.5,
+        amountUsd: 4.99,
         status: 'pending',
         requestedAt: ts(),
       })

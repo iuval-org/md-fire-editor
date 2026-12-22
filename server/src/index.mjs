@@ -3,6 +3,7 @@
 import http from 'node:http'
 import { setSubscriptionClaim, verifyFirebaseIdToken } from './auth.mjs'
 import { createFirestoreStore } from './firestore.mjs'
+import { CREDIT_PACKS } from './core.mjs'
 import { createProxyHandler } from './http.mjs'
 import { createPolar } from './providers/polar.mjs'
 import { createSubscriptionLimiter } from './subscription.mjs'
@@ -23,16 +24,15 @@ function buildCheckout() {
     POLAR_SERVER,
   } = process.env
   if (!POLAR_ACCESS_TOKEN) return null
-  // Un producto por pack: así el dashboard de Polar muestra los tres. La
-  // suscripción es su propio producto recurrente (D15).
+  // Un producto por pack: así el dashboard de Polar muestra uno por cada pack.
+  // La suscripción es su propio producto recurrente (D15).
   return createPolar({
     accessToken: POLAR_ACCESS_TOKEN,
     productId: POLAR_PRODUCT_ID,
     customProductId: POLAR_CUSTOM_PRODUCT_ID,
     subscriptionProductId: POLAR_SUBSCRIPTION_PRODUCT,
     products: Object.fromEntries(
-      [1, 5, 20]
-        .map((pack) => [pack, process.env[`POLAR_PRODUCT_${pack}`]])
+      CREDIT_PACKS.map((pack) => [pack, process.env[`POLAR_PRODUCT_${pack}`]])
         .filter(([, id]) => Boolean(id))
     ),
     webhookSecret: POLAR_WEBHOOK_SECRET,

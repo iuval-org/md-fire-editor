@@ -117,10 +117,10 @@ describe('sesión de checkout', () => {
     const fetchImpl = vi.fn(async () => ({ ok: true, json: async () => ({ url: 'https://x.test/c' }) }))
     const polar = createPolar({ ...config, productId: undefined, customProductId: 'prod-custom', fetchImpl })
 
-    await polar.createSession({ uid: 'owner', packUsd: 3.5 })
+    await polar.createSession({ uid: 'owner', packUsd: 7.5 })
     const body = JSON.parse(String((fetchImpl.mock.calls[0] as [string, RequestInit])[1].body))
     expect(body.products).toEqual(['prod-custom'])
-    expect(body.amount).toBe(350)
+    expect(body.amount).toBe(750)
     expect(body.prices).toBeUndefined()
     expect(body.metadata).toEqual({ uid: 'owner' })
   })
@@ -130,7 +130,7 @@ describe('sesión de checkout', () => {
     const polar = createPolar({
       ...config,
       productId: undefined,
-      products: { 1: 'prod-1', 5: 'prod-5', 20: 'prod-20' },
+      products: { 5: 'prod-5', 20: 'prod-20' },
       fetchImpl,
     })
 
@@ -143,9 +143,19 @@ describe('sesión de checkout', () => {
     await expect(polar.createSession({ uid: 'owner', packUsd: 7 })).rejects.toThrow('pack 7')
   })
 
+  it('no abre checkout por debajo del piso publicado', async () => {
+    const fetchImpl = vi.fn(async () => ({ ok: true, json: async () => ({ url: 'https://x.test/c' }) }))
+    const polar = createPolar({ ...config, fetchImpl })
+
+    // El pack de $1 se retiró: con el fee del MoR deja 45 % neto.
+    await expect(polar.createSession({ uid: 'owner', packUsd: 1 })).rejects.toThrow('pack mínimo')
+    await expect(polar.createSession({ uid: 'owner', packUsd: 4.99 })).rejects.toThrow('pack mínimo')
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
   it('usa el sandbox cuando se pide', async () => {
     const fetchImpl = vi.fn(async () => ({ ok: true, json: async () => ({ url: 'https://x.test/c' }) }))
-    await createPolar({ ...config, server: 'sandbox', fetchImpl }).createSession({ uid: 'o', packUsd: 1 })
+    await createPolar({ ...config, server: 'sandbox', fetchImpl }).createSession({ uid: 'o', packUsd: 20 })
     expect((fetchImpl.mock.calls[0] as [string])[0]).toBe('https://sandbox-api.polar.sh/v1/checkouts/')
   })
 

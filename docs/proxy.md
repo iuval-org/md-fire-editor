@@ -18,7 +18,7 @@ Código: `server/` (JS ESM, sin framework). Tests: `tests/proxy-core.test.ts`,
 | **E1** proxy del canal caliente | **parcial** | `block` (1 escritura), `body` (3), `compact` (1 + N borrados) y `DELETE` de nota (0) por HTTP. Presencia sigue del cliente: cobrarla antes de separar modo liviano rompería la cuota gratuita (§7). |
 | **E2** cerrar escrituras directas | **hecho, apagado** | Interruptor `config/proxy.enforced` en las rules: bloques y `body` update. Se prende después del despliegue. |
 | **E3** cuota + débito + libro | **hecho** | `allowance/{uid}/days/{d}`, débito del saldo, libro inmutable, idempotencia por `opId`, reserva por operación (nunca negativo) y aviso de saldo bajo en el cliente. |
-| **E6** checkout MoR | **hecho (Polar)** | Checkout con precio ad-hoc por pack, webhook `order.paid` con Standard Webhooks, packs $1/$5/$20 y vencimiento a 24 meses. |
+| **E6** checkout MoR | **hecho (Polar)** | Checkout con precio ad-hoc por pack, webhook `order.paid` con Standard Webhooks, packs $5/$20 y vencimiento a 24 meses. |
 | **D15** suscripción $5/mes | **hecho** | Producto recurrente, webhook `subscription.*`, entitlement en `profiles/{uid}.subscription` + Custom Claim, y escritura humana sin cuota ni débito (con techo antiabuso). Los agentes siguen en prepago. |
 | E4 agents/MCP por el proxy | pendiente | Hoy los agentes escriben por REST con su propio token. |
 | **E5** storage exacto + compactación server-side | **parcial** | El stock se mueve en cada `body` y en cada `DELETE` de nota; la compactación (manifest + borrados) ya la escribe el proxy, cobrando los borrados. Falta el cargo mensual por MB extra. |
@@ -209,8 +209,8 @@ Variables:
 | `GOOGLE_CLOUD_PROJECT` | proyecto de Firestore (o el default de Cloud Run) |
 | `ALLOWED_ORIGINS` | lista separada por comas para CORS. La app llama por `/api` en su mismo origen (rewrite de Hosting), así que sólo hace falta para llamadas directas a la URL de Cloud Run |
 | `POLAR_ACCESS_TOKEN` | OAT de Polar (`polar_oat_…`), scope `checkouts:write` (E6) |
-| `POLAR_CUSTOM_PRODUCT_ID` | producto "Firemd Credits" con precio libre (`custom`, mínimo $1) |
-| `POLAR_PRODUCT_1/5/20` | opcional: un producto por pack, si algún día se vuelve a precios fijos |
+| `POLAR_CUSTOM_PRODUCT_ID` | producto "Firemd Credits" con precio libre (`custom`, mínimo $5) |
+| `POLAR_PRODUCT_5/20` | opcional: un producto por pack, si algún día se vuelve a precios fijos |
 | `POLAR_SUBSCRIPTION_PRODUCT` | producto **recurrente** mensual de $5 (D15). Sin él, `/v1/billing/subscribe` responde 503 |
 | `POLAR_WEBHOOK_SECRET` | secreto del endpoint (`whsec_…`), firma Standard Webhooks |
 | `POLAR_SERVER` | `production` (default) o `sandbox` |
@@ -228,7 +228,7 @@ Lemon Squeezy ya no acepta altas nuevas y cierra el 31-mar-2027; el adaptador es
 polar auth login --production
 # Un producto con precio libre: el monto lo elige el usuario en la app
 polar products create --name "Firemd Credits" --visibility private \
-  --prices '[{"amount_type":"custom","minimum_amount":100,"maximum_amount":10000,"preset_amount":500}]' --json
+  --prices '[{"amount_type":"custom","minimum_amount":500,"maximum_amount":10000,"preset_amount":500}]' --json
 # Producto recurrente del plan de $5/mes (D15): mensual y cancelable
 polar products create --name "FireMD Plan" --visibility private \
   --prices '[{"amount_type":"fixed","price_amount":500,"recurring_interval":"month"}]' --json
@@ -252,9 +252,9 @@ gcloud run services update firemd-proxy --region southamerica-east1 \
   --update-env-vars POLAR_CUSTOM_PRODUCT_ID=<product_id>,POLAR_SERVER=production
 ```
 
-Hay **un** producto con **precio libre** (`amount_type: custom`, mínimo $1, máximo
+Hay **un** producto con **precio libre** (`amount_type: custom`, mínimo $5, máximo
 $100, preset $5): el monto viaja en `amount` en cada checkout, así que la app
-ofrece presets ($1/$5/$20) y deja escribir cualquier número. Cambiar el rango es
+ofrece presets ($5/$20) y deja escribir cualquier número. Cambiar el rango es
 editar el producto en el dashboard.
 
 El saldo se acredita con el **neto** de la orden (`net_amount`), sin impuestos ni

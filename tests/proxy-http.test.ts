@@ -188,15 +188,17 @@ describe('proxy HTTP', () => {
     expect(await ok.json()).toMatchObject({ url: 'https://checkout.test/20?uid=owner', amountUsd: 20 })
 
     // Monto libre y decimal: los presets son de la UI.
-    const custom = await post('/v1/billing/checkout', { amountUsd: 3.5 })
+    const custom = await post('/v1/billing/checkout', { amountUsd: 7.5 })
     expect(custom.status).toBe(200)
-    expect(await custom.json()).toMatchObject({ amountUsd: 3.5 })
+    expect(await custom.json()).toMatchObject({ amountUsd: 7.5 })
     expect(checkout.createSession).toHaveBeenCalledWith(
-      expect.objectContaining({ uid: 'owner', packUsd: 3.5 })
+      expect.objectContaining({ uid: 'owner', packUsd: 7.5 })
     )
 
-    // Fuera de rango no hay checkout.
-    expect((await post('/v1/billing/checkout', { amountUsd: 0.5 })).status).toBe(400)
+    // Fuera de rango no hay checkout: el piso es $5, no $1.
+    expect((await post('/v1/billing/checkout', { amountUsd: 1 })).status).toBe(400)
+    expect((await post('/v1/billing/checkout', { amountUsd: 4.99 })).status).toBe(400)
+    expect((await post('/v1/billing/checkout', { amountUsd: 5 })).status).toBe(200)
     expect((await post('/v1/billing/checkout', { amountUsd: 100.01 })).status).toBe(400)
   })
 

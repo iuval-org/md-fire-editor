@@ -3,8 +3,9 @@
 // Cobra, factura y liquida (Stripe Connect Express), y acepta comercios en
 // Uruguay. Lemon Squeezy cerró las altas nuevas y apaga el 31-mar-2027.
 //
-// Un producto por pack (`POLAR_PRODUCT_1/5/20`) es el modo normal: cada pack se
-// ve y se edita en el dashboard de Polar como cualquier producto.
+// Un producto por pack (`POLAR_PRODUCT_5/20`) es el modo normal: cada pack se
+// ve y se edita en el dashboard de Polar como cualquier producto. El pack de $1
+// se retiró: con el fee del MoR deja 45 % neto (ticket #6).
 // Si en cambio se pasa un solo `productId`, el monto va como precio ad-hoc:
 //   products: [PRODUCT_ID]
 //   prices:   { [PRODUCT_ID]: [{ amount_type: 'fixed', price_amount: cents }] }
@@ -14,10 +15,11 @@
 // `subscription.*` mantiene `profiles/{uid}.subscription`. Un `order.paid` de
 // ese checkout **no** acredita saldo: el plan no es prepago.
 //
-// Variables: POLAR_ACCESS_TOKEN (polar_oat_…), POLAR_PRODUCT_1/5/20 (o
+// Variables: POLAR_ACCESS_TOKEN (polar_oat_…), POLAR_PRODUCT_5/20 (o
 // POLAR_PRODUCT_ID para el modo ad-hoc), POLAR_SUBSCRIPTION_PRODUCT,
 // POLAR_WEBHOOK_SECRET y POLAR_SERVER.
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
+import { MIN_TOP_UP_USD } from '../core.mjs'
 
 const BASE_URLS = {
   production: 'https://api.polar.sh/v1',
@@ -127,7 +129,7 @@ export function createPolar({
   )
   if (!accessToken || (!productId && !customProductId && Object.keys(byPack).length === 0)) {
     throw new Error(
-      'polar: faltan POLAR_ACCESS_TOKEN y POLAR_CUSTOM_PRODUCT_ID (o POLAR_PRODUCT_1/5/20)'
+      'polar: faltan POLAR_ACCESS_TOKEN y POLAR_CUSTOM_PRODUCT_ID (o POLAR_PRODUCT_5/20)'
     )
   }
   if (!webhookSecret) throw new Error('polar: falta POLAR_WEBHOOK_SECRET')
@@ -142,6 +144,9 @@ export function createPolar({
       const pack = Number(packUsd)
       const cents = Math.round(pack * 100)
       if (!Number.isInteger(cents) || cents <= 0) throw new Error('polar: pack inválido')
+      // No se crea checkout por debajo del piso publicado: el fee del MoR se
+      // come el margen y entrena el hábito de recargar de a poco.
+      if (cents < MIN_TOP_UP_USD * 100) throw new Error(`polar: el pack mínimo es $${MIN_TOP_UP_USD}`)
 
       // Un producto de precio libre acepta cualquier monto: es el modo normal.
       const custom = Boolean(customProductId)
