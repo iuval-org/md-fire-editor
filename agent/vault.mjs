@@ -104,6 +104,34 @@ function mimeForFile(file) {
   return map[ext] ?? 'application/octet-stream'
 }
 
+export function safeAttachmentName(name, hash) {
+  const fallback = String(hash ?? '').slice(0, 12) || 'attachment'
+  const cleaned = safeName(name, fallback)
+  if (!cleaned || cleaned === '.' || cleaned === '..' || cleaned.startsWith('.')) {
+    return fallback
+  }
+  return cleaned
+}
+
+function dedupedAttachmentPath(baseName, hash, claimedByHash) {
+  const baseRel = join('attachments', baseName)
+  const baseKey = baseRel.toLowerCase()
+  const existingHash = claimedByHash.get(baseKey)
+  if (!existingHash || existingHash === hash) {
+    claimedByHash.set(baseKey, hash)
+    return baseRel
+  }
+  const short = String(hash ?? '').slice(0, 8)
+  const dot = baseName.lastIndexOf('.')
+  const dedupedName =
+    dot > 0
+      ? `${baseName.slice(0, dot)}-${short}${baseName.slice(dot)}`
+      : `${baseName}-${short}`
+  const dedupedRel = join('attachments', dedupedName)
+  claimedByHash.set(dedupedRel.toLowerCase(), hash)
+  return dedupedRel
+}
+
 /**
  * Sync binary attachments from the proxy to disk (`attachments/<name>`).
  * Skipped gracefully when the proxy is not configured on `db`.
@@ -111,47 +139,95 @@ function mimeForFile(file) {
 export async function pullAttachments(db, { dir, notes, manifest, nextManifest, fetchFn = fetch }) {
   const proxyUrl = (db?.proxyUrl ?? process.env.FIREMD_PROXY_URL ?? '').replace(/\/+$/, '')
   const token = db?.idToken ?? null
-  if (!proxyUrl || !token || !notes.length) return { written: 0, skipped: 0 }
+  if (!proxyUrl || !token || !notes.length) return { written: 0, skipped: 0, errors: [] }
 
+  const target = resolve(dir)
+  nextManifest.attachments = nextManifest.attachments ?? {}
   let written = 0
   let skipped = 0
+  const errors = []
+  const claimedByHash = new Map()
   const headers = { Authorization: `Bearer ${token}` }
 
   for (const noteId of notes) {
-    const res = await fetchFn(`${proxyUrl}/v1/notes/${encodeURIComponent(noteId)}/attachments`, { headers }).catch(() => null)
-    if (!res?.ok) continue
+    let res
+    try {
+      res = await fetchFn(`${proxyUrl}/v1/notes/${encodeURIComponent(noteId)}/attachments`, { headers })
+    } catch (err) {
+      errors.push(`${noteId}: ${err?.message ?? 'list attachments failed'}`)
+      continue
+    }
+    if (!res?.ok) {
+      errors.push(`${noteId}: ${res?.statusText ?? 'list attachments failed'}`)
+      continue
+    }
     const data = await res.json().catch(() => ({}))
-    for (const att of data.attachments ?? []) {
-      const relPath = join('attachments', safeName(att.name, att.hash.slice(0, 12)))
-      const full = join(dir, relPath)
+    const list = [...(data.attachments ?? [])].sort((a, b) =>
+      String(a.name ?? '').localeCompare(String(b.name ?? '')) || String(a.hash ?? '').localeCompare(String(b.hash ?? ''))
+    )
+    for (const att of list) {
+      const baseName = safeAttachmentName(att.name, att.hash)
+      const relPath = dedupedAttachmentPath(baseName, att.hash, claimedByHash)
+      const full = resolve(target, relPath)
+      if (full === target || !full.startsWith(`${target}${sep}`)) {
+        errors.push(`${relPath}: unsafe attachment path`)
+        continue
+      }
+
+      const already = nextManifest.attachments[relPath]
+      if (already?.hash === att.hash) {
+        const noteIds = new Set(Array.isArray(already.noteIds) ? already.noteIds : already.noteId ? [already.noteId] : [])
+        noteIds.add(noteId)
+        already.noteIds = [...noteIds].sort()
+        skipped++
+        continue
+      }
+
       const prev = manifest.attachments?.[relPath]
       if (prev?.hash === att.hash) {
         try {
           await stat(full)
-          nextManifest.attachments[relPath] = prev
+          const noteIds = new Set(Array.isArray(prev.noteIds) ? prev.noteIds : prev.noteId ? [prev.noteId] : [])
+          noteIds.add(noteId)
+          nextManifest.attachments[relPath] = { ...prev, noteIds: [...noteIds].sort() }
           skipped++
           continue
         } catch {
           // Missing locally: re-download.
         }
       }
-      const dl = await fetchFn(`${proxyUrl}/v1/notes/${encodeURIComponent(noteId)}/attachments/${att.hash}`, { headers }).catch(() => null)
-      if (!dl?.ok) continue
-      const buf = Buffer.from(await dl.arrayBuffer())
-      await mkdir(dirname(full), { recursive: true })
-      await writeFile(full, buf)
-      const info = await stat(full)
-      nextManifest.attachments[relPath] = {
-        noteId,
-        hash: att.hash,
-        path: relPath,
-        bytes: buf.length,
-        mtime: info.mtimeMs,
+
+      let dl
+      try {
+        dl = await fetchFn(`${proxyUrl}/v1/notes/${encodeURIComponent(noteId)}/attachments/${att.hash}`, { headers })
+      } catch (err) {
+        errors.push(`${relPath}: ${err?.message ?? 'download failed'}`)
+        continue
       }
-      written++
+      if (!dl?.ok) {
+        errors.push(`${relPath}: ${dl?.statusText ?? 'download failed'}`)
+        continue
+      }
+      try {
+        const buf = Buffer.from(await dl.arrayBuffer())
+        await mkdir(dirname(full), { recursive: true })
+        await writeFile(full, buf)
+        const info = await stat(full)
+        nextManifest.attachments[relPath] = {
+          noteId,
+          noteIds: [noteId],
+          hash: att.hash,
+          path: relPath,
+          bytes: buf.length,
+          mtime: info.mtimeMs,
+        }
+        written++
+      } catch (err) {
+        errors.push(`${relPath}: ${err?.message ?? 'write failed'}`)
+      }
     }
   }
-  return { written, skipped }
+  return { written, skipped, errors }
 }
 
 function attachmentTargetKeys(raw) {

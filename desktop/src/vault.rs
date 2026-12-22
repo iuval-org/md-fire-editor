@@ -41,6 +41,56 @@ pub fn safe_name(name: &str, fallback: &str) -> String {
     }
 }
 
+/// Nombre seguro para un adjunto binario: rechaza `.`, `..` y nombres con
+/// punto inicial para evitar escribir en un directorio o archivo oculto.
+pub fn safe_attachment_name(name: &str, hash: &str) -> String {
+    let fallback = &hash[..hash.len().min(12)];
+    let fallback = if fallback.is_empty() {
+        "attachment"
+    } else {
+        fallback
+    };
+    let cleaned = safe_name(name, fallback);
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." || cleaned.starts_with('.') {
+        fallback.to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Ruta `attachments/<nombre>` sin colisiones: si otro adjunto con distinto
+/// hash ya tomó el nombre, añade `-<hash8>` antes de la extensión.
+pub fn deduped_attachment_path(
+    base_name: &str,
+    hash: &str,
+    claimed_by_hash: &mut BTreeMap<String, String>,
+) -> String {
+    let base_rel = format!("attachments/{base_name}");
+    let base_key = base_rel.to_lowercase();
+    if let Some(existing) = claimed_by_hash.get(&base_key) {
+        if existing == hash {
+            return base_rel;
+        }
+        let short = &hash[..hash.len().min(8)];
+        let deduped_name = match base_name.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() => format!("{stem}-{short}.{ext}"),
+            _ => format!("{base_name}-{short}"),
+        };
+        let deduped_rel = format!("attachments/{deduped_name}");
+        claimed_by_hash.insert(deduped_rel.to_lowercase(), hash.to_string());
+        return deduped_rel;
+    }
+    claimed_by_hash.insert(base_key, hash.to_string());
+    base_rel
+}
+
+/// SHA-256 hexadecimal completo de un adjunto binario (64 hex).
+pub fn bytes_sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// `<nota>.conflicto-AAAAAMMDDHHMM.md` al lado del original.
 pub fn conflict_path(path: &str, stamp: &str) -> String {
     match path.rsplit_once('.') {

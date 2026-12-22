@@ -15,7 +15,7 @@ import {
   uploadAttachmentOperation,
 } from '../server/src/attachments.mjs'
 import { createProxyHandler } from '../server/src/http.mjs'
-import { pushAttachments } from '../agent/vault.mjs'
+import { pullAttachments, pushAttachments } from '../agent/vault.mjs'
 import { parseInline } from '../src/lib/canvas/markdownCard'
 const mockAuthState = vi.hoisted(() => ({
   currentUser: null as { getIdToken: () => Promise<string> } | null,
@@ -28,6 +28,7 @@ vi.mock('../src/firebase', () => ({
 
 import {
   attachmentMarkdown,
+  buildAttachmentLinkMap,
   findReferencedAttachments,
   isAttachmentPath,
   isImagePath,
@@ -498,6 +499,8 @@ describe('markdown, canvas, and link helpers', () => {
       const [, init] = fetchSpy.mock.calls[0]
       expect((init?.headers as Record<string, string>)?.Authorization).toBe('Bearer secret-token')
       expect(createObjectURL).toHaveBeenCalledTimes(1)
+      const passedBlob = createObjectURL.mock.calls[0][0] as Blob
+      expect(passedBlob.type).toBe('application/pdf')
       expect(openSpy).toHaveBeenCalledWith('blob:mock-pdf-url', '_blank', 'noopener,noreferrer')
     } finally {
       fetchSpy.mockRestore()
@@ -505,5 +508,135 @@ describe('markdown, canvas, and link helpers', () => {
       ;(globalThis as { window?: unknown }).window = origWindow
       mockAuthState.currentUser = null
     }
+  })
+
+  it('openProxyAttachment re-wraps image/svg+xml blobs as application/octet-stream', async () => {
+    const hash = 'b'.repeat(64)
+    const url = `/api/v1/notes/n1/attachments/${hash}`
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(svg, { status: 200, headers: { 'Content-Type': 'image/svg+xml' } })
+    )
+    const createObjectURL = vi.fn(() => 'blob:mock-safe-url')
+    const openSpy = vi.fn()
+    const origUrl = globalThis.URL.createObjectURL
+    const origWindow = (globalThis as { window?: unknown }).window
+    globalThis.URL.createObjectURL = createObjectURL
+    ;(globalThis as { window?: unknown }).window = { open: openSpy }
+
+    mockAuthState.currentUser = { getIdToken: async () => 'secret-token' }
+
+    try {
+      const opened = await openProxyAttachment(url)
+      expect(opened).toBe(true)
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      const passedBlob = createObjectURL.mock.calls[0][0] as Blob
+      expect(passedBlob.type).toBe('application/octet-stream')
+      expect(passedBlob.type).not.toBe('image/svg+xml')
+      expect(openSpy).toHaveBeenCalledWith('blob:mock-safe-url', '_blank', 'noopener,noreferrer')
+    } finally {
+      fetchSpy.mockRestore()
+      globalThis.URL.createObjectURL = origUrl
+      ;(globalThis as { window?: unknown }).window = origWindow
+      mockAuthState.currentUser = null
+    }
+  })
+
+  it('CLI pullAttachments dedupes colliding filenames with <name>-<hash8><ext>', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'firemd-cli-collide-'))
+    const bytes1 = Buffer.from('AAAA-note1-image')
+    const bytes2 = Buffer.from('BBBB-note2-image')
+    const hash1 = sha256Hex(bytes1)
+    const hash2 = sha256Hex(bytes2)
+    try {
+      const fetchFn = async (url: string) => {
+        if (url.endsWith('/notes/n1/attachments')) {
+          return new Response(
+            JSON.stringify({ attachments: [{ name: 'image.png', hash: hash1, bytes: bytes1.length }] }),
+            { status: 200 }
+          )
+        }
+        if (url.endsWith('/notes/n2/attachments')) {
+          return new Response(
+            JSON.stringify({ attachments: [{ name: 'image.png', hash: hash2, bytes: bytes2.length }] }),
+            { status: 200 }
+          )
+        }
+        if (url.endsWith(`/notes/n1/attachments/${hash1}`)) return new Response(bytes1, { status: 200 })
+        if (url.endsWith(`/notes/n2/attachments/${hash2}`)) return new Response(bytes2, { status: 200 })
+        return new Response('not found', { status: 404 })
+      }
+      const nextManifest = { version: 1, files: {}, attachments: {} as Record<string, { hash: string; path: string }> }
+      const res = await pullAttachments(
+        { proxyUrl: 'https://proxy.example', idToken: 'tok' },
+        { dir, notes: ['n1', 'n2'], manifest: { version: 1, files: {}, attachments: {} }, nextManifest, fetchFn }
+      )
+      expect(res.written).toBe(2)
+      expect(res.errors).toEqual([])
+      const paths = Object.keys(nextManifest.attachments).sort()
+      expect(paths).toEqual([`attachments/image-${hash2.slice(0, 8)}.png`, 'attachments/image.png'])
+      const { readFile } = await import('node:fs/promises')
+      expect((await readFile(join(dir, 'attachments/image.png'))).equals(bytes1)).toBe(true)
+      expect((await readFile(join(dir, `attachments/image-${hash2.slice(0, 8)}.png`))).equals(bytes2)).toBe(true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('CLI pullAttachments rejects dot/dotdot names and falls back to hash without crashing', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'firemd-cli-dotdot-'))
+    const bytes = Buffer.from('dotdot-attachment-bytes')
+    const hash = sha256Hex(bytes)
+    try {
+      const fetchFn = async (url: string) => {
+        if (url.endsWith('/notes/n1/attachments')) {
+          return new Response(
+            JSON.stringify({ attachments: [{ name: '..', hash, bytes: bytes.length }] }),
+            { status: 200 }
+          )
+        }
+        if (url.endsWith(`/notes/n1/attachments/${hash}`)) return new Response(bytes, { status: 200 })
+        return new Response('not found', { status: 404 })
+      }
+      const nextManifest = { version: 1, files: {}, attachments: {} as Record<string, { hash: string; path: string }> }
+      const res = await pullAttachments(
+        { proxyUrl: 'https://proxy.example', idToken: 'tok' },
+        { dir, notes: ['n1'], manifest: { version: 1, files: {}, attachments: {} }, nextManifest, fetchFn }
+      )
+      expect(res.written).toBe(1)
+      expect(res.errors).toEqual([])
+      const expectedRel = `attachments/${hash.slice(0, 12)}`
+      expect(Object.keys(nextManifest.attachments)).toEqual([expectedRel])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('buildAttachmentLinkMap avoids last-wins collision for same-basename attachments', () => {
+    const allAttachments = [
+      { path: 'folder-a/image.png', name: 'image.png' },
+      { path: 'folder-b/image.png', name: 'image.png' },
+      { path: 'assets/unique.png', name: 'unique.png' },
+    ]
+    const uploaded = [
+      { path: 'folder-a/image.png', name: 'image.png', url: '/api/v1/notes/n1/attachments/aaa' },
+      { path: 'folder-b/image.png', name: 'image.png', url: '/api/v1/notes/n1/attachments/bbb' },
+      { path: 'assets/unique.png', name: 'unique.png', url: '/api/v1/notes/n1/attachments/ccc' },
+    ]
+    const linkMap = buildAttachmentLinkMap(uploaded, allAttachments)
+    expect(linkMap.get('folder-a/image.png')).toBe('/api/v1/notes/n1/attachments/aaa')
+    expect(linkMap.get('folder-b/image.png')).toBe('/api/v1/notes/n1/attachments/bbb')
+    // Ambiguous bare basename must not be mapped (no last-wins overwrite).
+    expect(linkMap.has('image.png')).toBe(false)
+    // Unique bare basename is still mapped for Obsidian ![[unique.png]] embeds.
+    expect(linkMap.get('unique.png')).toBe('/api/v1/notes/n1/attachments/ccc')
+
+    const rewritten = rewriteAttachmentLinks(
+      '![a](folder-a/image.png) ![b](folder-b/image.png) ![[unique.png]] ![[image.png]]',
+      linkMap
+    )
+    expect(rewritten).toBe(
+      '![a](/api/v1/notes/n1/attachments/aaa) ![b](/api/v1/notes/n1/attachments/bbb) ![unique.png](/api/v1/notes/n1/attachments/ccc) ![[image.png]]'
+    )
   })
 })

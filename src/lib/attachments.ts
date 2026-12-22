@@ -269,12 +269,61 @@ export async function resolveAttachmentObjectUrl(src: string): Promise<string | 
   }
 }
 
+/**
+ * Builds a markdown link rewrite map from uploaded attachments keyed by
+ * normalized vault path. Bare basenames are only added when unique across
+ * `allAttachments` so same-basename files in different folders never overwrite
+ * each other (last-wins).
+ */
+export function buildAttachmentLinkMap(
+  uploaded: ReadonlyArray<{ path: string; name: string; url: string }>,
+  allAttachments: ReadonlyArray<{ path: string; name: string }> = uploaded
+): Map<string, string> {
+  const nameCounts = new Map<string, number>()
+  for (const att of allAttachments) {
+    nameCounts.set(att.name, (nameCounts.get(att.name) ?? 0) + 1)
+  }
+  const linkMap = new Map<string, string>()
+  for (const att of uploaded) {
+    linkMap.set(att.path, att.url)
+    if (nameCounts.get(att.name) === 1 && !linkMap.has(att.name)) {
+      linkMap.set(att.name, att.url)
+    }
+  }
+  return linkMap
+}
+
+const SAFE_OPEN_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/bmp',
+  'image/x-icon',
+  'application/pdf',
+])
+
 export async function openProxyAttachment(src: string): Promise<boolean> {
   if (!isProxyAttachmentUrl(src)) return false
-  const objectUrl = await resolveAttachmentObjectUrl(src)
-  if (!objectUrl) return false
-  window.open(objectUrl, '_blank', 'noopener,noreferrer')
-  return true
+  try {
+    const response = await fetch(apiUrlFor(src), {
+      headers: { Authorization: await authHeader() },
+    })
+    if (!response.ok) return false
+    const blob = await response.blob()
+    const rawType = (blob.type || response.headers?.get?.('content-type') || '').split(';')[0].trim().toLowerCase()
+    // Active content like image/svg+xml must never open top-level in the app
+    // origin where blob: URLs ignore the proxy CSP.
+    const safeBlob = SAFE_OPEN_TYPES.has(rawType)
+      ? blob
+      : new Blob([blob], { type: 'application/octet-stream' })
+    const objectUrl = URL.createObjectURL(safeBlob)
+    window.open(objectUrl, '_blank', 'noopener,noreferrer')
+    return true
+  } catch {
+    return false
+  }
 }
 
 export function clearAttachmentCache(): void {

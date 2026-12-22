@@ -46,6 +46,7 @@ import {
   type VaultAttachment,
 } from './lib/vault'
 import {
+  buildAttachmentLinkMap,
   downloadAttachmentBytes,
   findReferencedAttachments,
   listNoteAttachments,
@@ -1257,7 +1258,7 @@ function AppTree() {
                 publishProgress()
                 const noteId = created[0]
                 if (!noteId) continue
-                const linkMap = new Map<string, string>()
+                const uploadedForNote: { path: string; name: string; url: string }[] = []
                 for (const att of referenced) {
                   try {
                     const blob = new Blob([new Uint8Array(att.bytes)], { type: att.contentType })
@@ -1265,12 +1266,12 @@ function AppTree() {
                       noteId,
                       Object.assign(blob, { name: att.name })
                     )
-                    linkMap.set(att.path, uploaded.url)
-                    linkMap.set(att.name, uploaded.url)
+                    uploadedForNote.push({ path: att.path, name: att.name, url: uploaded.url })
                   } catch {
                     failedAttachmentPaths.add(att.path)
                   }
                 }
+                const linkMap = buildAttachmentLinkMap(uploadedForNote, vaultAttachments)
                 if (linkMap.size > 0) {
                   const updated = rewriteAttachmentLinks(n.markdown, linkMap)
                   if (updated !== n.markdown) {
