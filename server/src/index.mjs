@@ -3,6 +3,7 @@
 import http from 'node:http'
 import { verifyFirebaseIdToken } from './auth.mjs'
 import { createFirestoreStore } from './firestore.mjs'
+import { CREDIT_PACKS } from './core.mjs'
 import { createProxyHandler } from './http.mjs'
 import { createPolar } from './providers/polar.mjs'
 
@@ -22,7 +23,7 @@ function buildCheckout() {
     POLAR_SERVER,
   } = process.env
   if (!POLAR_ACCESS_TOKEN) return null
-  // Un producto por pack: así el dashboard de Polar muestra los tres.
+  // Un producto por pack: así el dashboard de Polar muestra uno por cada pack.
   return createPolar({
     accessToken: POLAR_ACCESS_TOKEN,
     productId: POLAR_PRODUCT_ID,
@@ -30,8 +31,7 @@ function buildCheckout() {
     // Suscripción recurrente del plan Equipo ($12/mes, hasta 5 seats).
     teamProductId: POLAR_TEAM_PRODUCT_ID,
     products: Object.fromEntries(
-      [1, 5, 20]
-        .map((pack) => [pack, process.env[`POLAR_PRODUCT_${pack}`]])
+      CREDIT_PACKS.map((pack) => [pack, process.env[`POLAR_PRODUCT_${pack}`]])
         .filter(([, id]) => Boolean(id))
     ),
     webhookSecret: POLAR_WEBHOOK_SECRET,

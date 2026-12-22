@@ -104,13 +104,14 @@ a la tarifa publicada (§2.1), que ya incluye el margen de la app. Día sin uso 
 cargo $0. Día con uso sobre la cuota → cargo = uso extra + margen. Es un prepago puro: no hay
 suscripción, no hay tiers, no hay "incluye".
 
-- **Packs: $1 / $5 / $20.** El de $1 es el precio de entrada: una cuenta nueva prueba el
-  modo de saldo sin decidir un gasto. El de $20 es el que sostiene el margen.
-  El piso de compra es **$1**, y es a propósito.
+- **Packs: $5 / $20.** El piso de compra es **$5**: con el fee del MoR (5 % + $0,50) deja
+  **$4,25 netos (85 %)** y el de $20, **$18,50 (92,5 %)**. Un pack de $1 deja $0,45 (45 %):
+  es costo de adquisición disfrazado de producto y entrena el hábito de recargar de a $1, así
+  que se retiró (#6). El margen por pack está en [`pricing.md`](pricing.md) §4B.
 - **No hay recarga automática.** El usuario compra cuando quiere; si el saldo baja de **$1**
   la app muestra un aviso. Así ninguna tarjeta se cobra sin una acción explícita del usuario.
-- **El procesamiento del MoR se cubre con el pack de $5 en adelante.** Con $1 el fee fijo se
-  come el margen (queda ~$0,55 netos): se acepta como costo de adquisición, no como hábito.
+- **El procesamiento del MoR se cubre desde el pack de $5.** No queda ningún pack por debajo
+  que se acepte como pérdida: el fee fijo deja de comerse el margen en $5.
 - **El saldo vence a los 24 meses.** "No vence" es un pasivo contable infinito y una promesa
   que no conviene hacer.
 
@@ -406,7 +407,7 @@ nota, con su `id` y su `etag`, no un borrador suelto) ni la cola CRDT.
 | **E3** | `allowance` + débito + ledger + reserva por mensaje + aviso de saldo bajo | E2 | M |
 | **E4** | Agentes CLI/MCP por el proxy; rate limit server-side | E3 | S/M |
 | **E5** | Storage exacto y compactación server-side | E2 | M |
-| **E6** | Checkout MoR (packs $1/$5/$20, cargo diario, vigencia 24 meses, factura) | E3 | L |
+| **E6** | Checkout MoR (packs $5/$20, cargo diario, vigencia 24 meses, factura) | E3 | L |
 | **E7** | Retirar `entitlements`/`hasPaidPlan`/`UpgradeDialog`; reescribir el copy de "gratis para siempre" | E3, E6 | S |
 
 **Estado observado en el árbol de trabajo (23-nov-2026).** E7 está hecha: `entitlements` y
@@ -426,7 +427,7 @@ escribe por el proxy cuando `VITE_PROXY_URL` está configurado (ver [`proxy.md`]
 - **E3**: `allowance/{uid}/days/{d}` + débito del saldo + libro inmutable + reserva por
   operación + aviso de saldo bajo. El cliente lee la cuota del servidor y muestra el cargo con
   esos números.
-- **E6**: checkout de Lemon Squeezy y webhook firmado que acredita saldo (packs $1/$5/$20,
+- **E6**: checkout de Lemon Squeezy y webhook firmado que acredita saldo (packs $5/$20,
   vencimiento 24 meses). Falta cargar las claves del MoR.
 
 Lo que sigue afuera del medidor: presencia, compactación, agentes CLI/MCP (E4) y el sync de
