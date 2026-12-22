@@ -7,10 +7,10 @@ import {
   type Locale,
 } from '../i18n/index.ts'
 
-const LOCALES: Locale[] = ['en', 'es', 'pt']
+const LOCALES: Locale[] = ['en', 'es', 'fr', 'pt']
 
 /** Two letters, so the tile says which language without saying it in one. */
-const ISO: Record<Locale, string> = { en: 'EN', es: 'ES', pt: 'PT' }
+const ISO: Record<Locale, string> = { en: 'EN', es: 'ES', fr: 'FR', pt: 'PT' }
 
 /**
  * The interface language, as a list of choices.

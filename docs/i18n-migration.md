@@ -28,26 +28,54 @@ plural(n, { one: '{count} note', other: '{count} notes' })
 - Placeholders are `{name}` and come from the params object. A missing param leaves
   the placeholder visible instead of printing `undefined`.
 - In development a missing key throws (`i18n: missing key "…"`).
-- `tests/i18n.test.ts` asserts both catalogues have the same keys and the same
+- `tests/i18n.test.ts` asserts every catalogue has the same keys and the same
   `{placeholders}`, that no value is blank, and that neither is a copy of the other.
   A translation that drops a parameter or blanks a label fails there.
 
 ## Languages
 
-English is the default and the only catalogue in the boot chunk. Spanish ships as a
-lazy chunk (`import('./es.ts')` inside `LOADERS`), so it costs nothing until someone
-picks it.
+English is the default and the only catalogue in the boot chunk. Spanish, French and
+Portuguese each ship as a lazy chunk (`import('./es.ts')` inside `LOADERS`), so a
+catalogue costs nothing until someone picks it.
 
 The choice lives in `localStorage['firemd-locale']` and is applied by `startLocale()`
 before the tree mounts, so a returning visitor never sees a flash of the other
 language. With nothing stored, it comes from `navigator.languages`: the first tag with
-a translation wins (Spanish or Portuguese), anything else gets English. `setLocale()` also rewrites the
-`lang` of `<html>`, which is what a screen reader reads out loud.
+a translation wins (Spanish, French or Portuguese), anything else gets English.
+`setLocale()` also rewrites the `lang` of `<html>`, which is what a screen reader
+reads out loud.
 
 The selector is **Settings → Language**: one card per language, each language named in its own
 language (`LOCALE_NAMES`, deliberately outside the catalogue — a selector whose labels
 come from the catalogue translates itself). Switching re-renders every component that
 used `useT()`, so no reload and no stale copy.
+
+## French (`fr`, fr-FR)
+
+`src/i18n/fr.ts` ships as its own lazy chunk, like Spanish. Its header holds the
+glossary, the typography rules and who reviewed it; read it before editing a value.
+
+**It ships web-only.** Decided per surface in #29:
+
+| Surface | French | Why |
+|---|---|---|
+| Web app | yes | the whole catalogue |
+| CLI and MCP (`agent/`) | no, English | output and tool descriptions are a contract read by agents |
+| Desktop (`desktop/`) | no, English | French copy quotes its buttons in English ("Sign in with my account") |
+| Landing, pricing, downloads | no, English | static pages: a translation means new URLs and `hreflang`, not a catalogue |
+| Privacy, terms, refund | no, English | legal text: the English version is the one that binds |
+
+**Plurals.** `plural()` takes an optional `many`, the third CLDR category of French and
+Spanish: `Intl` selects it for exact millions ("1 000 000 de notes"). Zero is singular
+in French ("0 note"). `{count}` is formatted by `plural()` itself, so callers pass the
+raw template: `one: t('note.tagOne')`. A sentence that shows a count *outside*
+`plural()` is worded so nothing agrees with it ("Notes importées : 1").
+
+**Numbers.** `formatBytes()` and `formatUsd()` follow `localeTag()`: "2,0 Ko",
+"5,00 $US". The byte units live in the catalogue (`units.*`).
+
+`tests/i18n-fr.test.ts` covers the three plural forms, `Intl` output, non-breaking
+spaces, values left in English and the length of fixed-size labels.
 
 ## Brazilian Portuguese (`pt`, pt-BR)
 
@@ -79,7 +107,7 @@ Portuguese forms, values left in English and the length of fixed-size labels.
 
 ## Adding a language
 
-`es` is the worked example. In short:
+`es`, `fr` and `pt` are the worked examples. In short:
 
 1. Copy `src/i18n/en.ts` to `xx.ts`, translate the values, keep every key.
 2. Type it as `Messages` — a missing or extra key fails `tsc`.
@@ -98,9 +126,10 @@ Portuguese forms, values left in English and the length of fixed-size labels.
 
 ## Where the strings live
 
-- `src/i18n/en.ts` is the source catalogue and `src/i18n/es.ts` its Spanish pair.
-  Menus, dialogs and the shell read from them through `t()`/`useT()`; `aria-label`,
-  `title` and `placeholder` go through them too.
+- `src/i18n/en.ts` is the source catalogue; `es.ts`, `fr.ts` and `pt.ts` are its
+  Spanish, French and Portuguese pairs. Menus, dialogs and the shell read from them
+  through `t()`/`useT()`; `aria-label`, `title` and `placeholder` go through them
+  too.
 - `src/DesktopLink.tsx` (the desktop handshake page) is fully migrated and lazy-loads
   its own copy, so it never drags Firebase into the boot chunk.
 - Canvas colours, connection labels and property fields all use catalogue keys.
