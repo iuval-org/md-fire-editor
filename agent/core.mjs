@@ -465,7 +465,9 @@ export async function patchNote(db, ref, edits, { etag, replaceAll = false, opId
     // instead of silently overwriting. Body and note commit together.
     await writeNoteBody(db, doc, next, { opId })
   } catch (error) {
-    if (error instanceof AgentError) throw error
+    // Errores del proxy (400 de validación, 403, 5xx) no son un etag vencido:
+    // solo el 409 de precondición se traduce a E_ETAG (en mapProxyError).
+    if (error instanceof AgentError || error instanceof ProxyError) throw error
     if (error.status === 400 || error.code === 'FAILED_PRECONDITION') {
       throw new AgentError('la nota cambió mientras editabas (reintentá con un etag nuevo)', 'E_ETAG')
     }
@@ -509,7 +511,9 @@ export async function replaceNote(db, ref, markdown, { etag, canvas = false, opI
   try {
     await writeNoteBody(db, doc, next, { opId })
   } catch (error) {
-    if (error instanceof AgentError) throw error
+    // Errores del proxy (400 de validación, 403, 5xx) no son un etag vencido:
+    // solo el 409 de precondición se traduce a E_ETAG (en mapProxyError).
+    if (error instanceof AgentError || error instanceof ProxyError) throw error
     if (error.status === 400 || error.code === 'FAILED_PRECONDITION') {
       throw new AgentError('la nota cambió mientras editabas (reintentá con un etag nuevo)', 'E_ETAG')
     }
@@ -535,7 +539,9 @@ export async function appendNote(db, ref, text, { opId } = {}) {
   try {
     await writeNoteBody(db, doc, next, { opId })
   } catch (error) {
-    if (error instanceof AgentError) throw error
+    // Errores del proxy (400 de validación, 403, 5xx) no son un etag vencido:
+    // solo el 409 de precondición se traduce a E_ETAG (en mapProxyError).
+    if (error instanceof AgentError || error instanceof ProxyError) throw error
     if (error.status === 400 || error.code === 'FAILED_PRECONDITION') {
       throw new AgentError('la nota cambió mientras editabas (reintentá con un etag nuevo)', 'E_ETAG')
     }
