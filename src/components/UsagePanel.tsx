@@ -126,14 +126,17 @@ export function UsagePanel({
     agentOps: 0,
   }
   // Cuando el proxy ya contó el día, su cuenta es la que se cobra: el contador
-  // del cliente queda como referencia y para dispositivos sin proxy. El agente
-  // no pasa por el proxy, así que su línea sigue viniendo del bucket del cliente.
+  // del cliente queda como referencia y para dispositivos sin proxy. Con E4, el
+  // proxy también cuenta `agentOps` server-side en `allowance`.
   const chargedTotals: UsageTotals = serverAllowance
     ? {
         ...totals,
         writes: serverAllowance.writes,
         deletes: serverAllowance.deletes,
         humanOps: serverAllowance.humanOps,
+        ...(serverAllowance.agentOps !== undefined
+          ? { agentOps: Math.max(totals.agentOps, serverAllowance.agentOps) }
+          : {}),
       }
     : totals
   // Se cobra solo lo que pasa la cuota diaria; el uso dentro de la cuota es gratis.

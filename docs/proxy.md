@@ -20,7 +20,7 @@ Código: `server/` (JS ESM, sin framework). Tests: `tests/proxy-core.test.ts`,
 | **E3** cuota + débito + libro | **hecho** | `allowance/{uid}/days/{d}`, débito del saldo, libro inmutable, idempotencia por `opId`, reserva por operación (nunca negativo) y aviso de saldo bajo en el cliente. |
 | **E6** checkout MoR | **hecho (Polar)** | Checkout con precio ad-hoc por pack, webhook `order.paid` con Standard Webhooks, packs $5/$20 y vencimiento a 24 meses. |
 | **D15** suscripción $5/mes | **hecho** | Producto recurrente, webhook `subscription.*`, entitlement en `profiles/{uid}.subscription` + Custom Claim, y escritura humana sin cuota ni débito (con techo antiabuso). Los agentes siguen en prepago. |
-| E4 agents/MCP por el proxy | pendiente | Hoy los agentes escriben por REST con su propio token. |
+| **E4** agents/MCP por el proxy | **hecho** | `agent/proxy.mjs` enruta `patch`, `append`, `replace` (`vault push`) y `delete` por el proxy (`FIREMD_PROXY_URL`, default `https://firemd.app/api` en producción) con `opId` idempotente, precondición `expectedVersion`/`expectedUpdateTime`, y conteo server-side en `allowance/{uid}/days/{d}.agentOps` (700/día + prepago). |
 | **E5** storage exacto + compactación server-side | **parcial** | El stock se mueve en cada `body` y en cada `DELETE` de nota; la compactación (manifest + borrados) ya la escribe el proxy, cobrando los borrados. Falta el cargo mensual por MB extra. |
 | E7 retirar `usage`/copy | pendiente | `usage` sigue siendo el contador de transparencia del cliente. |
 
@@ -357,14 +357,13 @@ El adaptador real (`server/src/firestore.mjs`: transacción, `DELETE_FIELD`,
 npm run test:proxy:store
 ```
 
-## 7. Por qué el corte (E2) sigue apagado
+## 7. Estado del corte (E2)
 
-`config/proxy.enforced` ya no rompería la compactación ni el body del cliente
-web, pero **rompería a los agentes CLI/MCP**: `agent/core.mjs:writeNoteBody`
-escribe `notes/{id}/body/main` con un patch directo (y el `vault push`). El
-corte se prende después de E4. Mientras tanto el medidor cobra igual: el
-cliente web escribe por el proxy, y la escritura directa que quede (agentes,
-escritorio) es la que E2/E4 van a cerrar.
+Con E4 completado, `agent/core.mjs` (`patchNote`, `appendNote`, `replaceNote` / `vault push` y
+`deleteNote`) escribe a través del proxy con `actor: 'agent'` y `opId` idempotente, por lo que
+`config/proxy.enforced == true` ya no rompe los agentes CLI/MCP (verificado en `test:agent` y
+`test:vault`). Solo queda la app de escritorio (D4) con pull/push directo antes de prender el
+corte global en producción.
 
 ## 8. Lo que falta para cerrar E1/E5
 
