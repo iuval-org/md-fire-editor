@@ -18,6 +18,10 @@ import {
   patchNote,
   appendNote,
   createNote,
+  deleteNote,
+  renameNote,
+  moveNote,
+  createFolder,
   searchNotes,
 } from './core.mjs'
 
@@ -89,6 +93,33 @@ const TOOLS = [
     },
   },
   {
+    name: 'notes_delete',
+    description: 'Borra una nota (solo el dueño). Devuelve ok y el id corto.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'notes_rename',
+    description: 'Cambia el título de una nota.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' }, title: { type: 'string' } },
+      required: ['id', 'title'],
+    },
+  },
+  {
+    name: 'notes_move',
+    description: 'Mueve una nota a una carpeta, o a la raíz con folder: "root".',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' }, folder: { type: 'string' } },
+      required: ['id', 'folder'],
+    },
+  },
+  {
     name: 'tags_list',
     description: 'Etiquetas con cantidad de notas: etiqueta\\tnotas.',
     inputSchema: { type: 'object', properties: {} },
@@ -97,6 +128,15 @@ const TOOLS = [
     name: 'folders_list',
     description: 'Lista carpetas: id y nombre.',
     inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'folders_create',
+    description: 'Crea una carpeta (opcional: parent). Devuelve el id corto.',
+    inputSchema: {
+      type: 'object',
+      properties: { name: { type: 'string' }, parent: { type: 'string' } },
+      required: ['name'],
+    },
   },
 ]
 
@@ -134,10 +174,24 @@ async function callTool(db, name, a) {
       const result = await createNote(db, { title: a.title, folder: a.folder, body: a.body })
       return text(result.short)
     }
+    case 'notes_delete': {
+      const result = await deleteNote(db, a.id)
+      return text(`ok ${result.id.slice(0, 8)}`)
+    }
+    case 'notes_rename': {
+      const result = await renameNote(db, a.id, a.title)
+      return text(`ok ${result.id.slice(0, 8)} ${result.title}`)
+    }
+    case 'notes_move': {
+      const result = await moveNote(db, a.id, a.folder)
+      return text(`ok ${result.id.slice(0, 8)} ${result.folder}`)
+    }
     case 'tags_list':
       return text((await listTags(db)) || '(sin etiquetas)')
     case 'folders_list':
       return text((await listFolders(db)) || '(sin carpetas)')
+    case 'folders_create':
+      return text((await createFolder(db, { name: a.name, parent: a.parent })).short)
     default:
       throw new AgentError(`tool desconocida: ${name}`, 'E_USAGE')
   }
