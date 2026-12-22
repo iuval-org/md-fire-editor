@@ -1,5 +1,6 @@
-// Acreditar saldo y aplicar la suscripción: las dos piezas del proxy que
-// cambian el estado comercial de una cuenta. Todo lo demás resta (débito por
+// Acreditar saldo y aplicar la suscripción: las piezas del proxy que cambian el
+// estado comercial de una cuenta — suman plata, activan el plan Equipo (D14) y
+// aplican la suscripción individual (D15). Todo lo demás resta (débito por
 // operación) o lee.
 import {
   CREDIT_EXPIRY_MONTHS,
@@ -7,6 +8,7 @@ import {
   docPath,
   roundUsd,
 } from './core.mjs'
+import { TEAM_MAX_SEATS, TEAM_PLAN, TEAM_PRICE_USD, validTeam } from './teams.mjs'
 import {
   SUBSCRIPTION_PRICE_USD,
   nextSubscription,
@@ -69,6 +71,99 @@ export async function creditTopUp(
       creditedAt: now.toISOString(),
     })
     return { ok: true, idempotent: false, eventId, balanceUsd, expiresAt }
+  })
+}
+
+/**
+ * Marca al dueño como pagador de su equipo. Se llama al abrir el checkout y al
+ * activarse la suscripción: `credits/{uid}.teamId` es lo que lee el proxy en
+ * cada operación para atribuir el gasto sin una lectura extra (D14).
+ */
+export async function linkTeamPayer(store, { teamId, uid, now = new Date() }) {
+  if (typeof teamId !== 'string' || !teamId) throw new Error('missing-team-id')
+  if (typeof uid !== 'string' || !uid) throw new Error('missing-uid')
+  if (teamId !== uid) return { ok: false, status: 403, error: 'not-team-owner' }
+
+  return store.runTransaction(async (tx) => {
+    const team = await tx.get(docPath.team(teamId))
+    if (!team) return { ok: false, status: 404, error: 'team-not-found' }
+    if (team.ownerId !== uid) return { ok: false, status: 403, error: 'not-team-owner' }
+    const invalid = validTeam(team)
+    if (invalid) return { ok: false, status: 400, error: invalid }
+
+    tx.set(docPath.credits(uid), { teamId, updatedAt: now }, { merge: true })
+    return { ok: true, teamId, team }
+  })
+}
+
+/**
+ * Activa, actualiza o cancela el plan Equipo desde el webhook firmado. Es
+ * idempotente por evento del proveedor: un reintento no vuelve a escribir.
+ *
+ * Un equipo borrado o con otro dueño no se reintenta: el evento se ignora, no
+ * se responde 404 (Polar reintentaría para siempre un documento que ya no va a
+ * existir).
+ */
+export async function activateTeamSubscription(
+  store,
+  {
+    teamId,
+    uid,
+    eventId,
+    provider = 'unknown',
+    status = 'active',
+    subscriptionId = null,
+    currentPeriodEnd = null,
+    now = new Date(),
+  }
+) {
+  if (typeof teamId !== 'string' || !teamId) throw new Error('missing-team-id')
+  if (typeof uid !== 'string' || !uid) throw new Error('missing-uid')
+  if (typeof eventId !== 'string' || !eventId) throw new Error('missing-event-id')
+  if (teamId !== uid) return { ok: true, ignored: true, reason: 'not-team-owner' }
+
+  const paymentPath = docPath.payment(provider, eventId)
+  return store.runTransaction(async (tx) => {
+    if (await tx.get(paymentPath)) {
+      return { ok: true, idempotent: true, eventId, teamId }
+    }
+    const team = await tx.get(docPath.team(teamId))
+    if (!team) return { ok: true, ignored: true, reason: 'team-not-found' }
+    if (team.ownerId !== uid) return { ok: true, ignored: true, reason: 'not-team-owner' }
+
+    const subscription = {
+      provider,
+      id: subscriptionId,
+      status,
+      currentPeriodEnd,
+      updatedAt: now.toISOString(),
+    }
+    tx.set(
+      docPath.team(teamId),
+      {
+        plan: TEAM_PLAN,
+        priceUsd: TEAM_PRICE_USD,
+        maxSeats: TEAM_MAX_SEATS,
+        subscription,
+        updatedAt: now,
+      },
+      { merge: true }
+    )
+    // El pagador del equipo es el dueño: el proxy atribuye el gasto leyendo el
+    // saldo, que ya tiene `teamId` (linkTeamPayer). Se re-escribe acá para que
+    // una suscripción creada desde el dashboard de Polar también atribuya.
+    tx.set(docPath.credits(uid), { teamId, updatedAt: now }, { merge: true })
+    tx.set(paymentPath, {
+      kind: 'team-subscription',
+      teamId,
+      uid,
+      provider,
+      eventId,
+      status,
+      subscriptionId,
+      at: now.toISOString(),
+    })
+    return { ok: true, idempotent: false, eventId, teamId, status }
   })
 }
 

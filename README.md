@@ -1,7 +1,25 @@
 # FireMD Editor
 
-Editor de Markdown colaborativo en tiempo real. Notas guardadas en Firestore, edición
-simultánea con CRDT (Yjs), login con Google, PWA instalable y fallback offline.
+Espacio de trabajo Markdown compartido entre personas y agentes de IA. Lo que lo distingue es
+la combinación: **carpetas con permisos que se revocan al instante** (las reglas leen la carpeta
+en cada operación), **edición simultánea con CRDT** (Yjs) y una **CLI y un servidor MCP que
+responden en texto plano con guarda de etag**, así que un agente trabaja con los mismos permisos
+que una persona y gasta pocos tokens.
+
+- **Para quién:** equipos técnicos de 2 a 5, devs que conectan Claude o Cursor a sus notas,
+  freelancers con documentación viva compartida con clientes.
+- **Precios:** cuota gratis diaria (100 MB, 6.000 acciones de escritura y 700 operaciones de
+  agente por día), saldo prepago en packs de $5 y $20, que es lo que paga el uso de agentes, y la
+  suscripción individual de $5/mes (#7), ya a la venta, que levanta el tope diario de escritura
+  humana, colaboración y sync. La suscripción de equipo de $12/mes hasta 5 personas (#8) está
+  planeada y todavía no se vende. Modelo y números en
+  [`docs/prepaid-usage-model.md`](docs/prepaid-usage-model.md) y
+  [`docs/pricing.md`](docs/pricing.md).
+- **Privacidad:** **sin cifrado de extremo a extremo (E2EE), por diseño**: las reglas de carpeta
+  y los agentes necesitan leer el contenido. En su lugar hay permisos por carpeta y por nota que
+  el servidor aplica en cada operación y revocación inmediata. La landing lo dice explícitamente.
+
+Por dentro: notas en Firestore, CRDT (Yjs), login con Google, PWA instalable y fallback offline.
 
 - **Live:** https://firemd.app (heredado: https://md-sync-app.web.app)
 - **Stack:** React 19 + Vite + TypeScript · Tiptap (ProseMirror) · Yjs · Firebase Auth +

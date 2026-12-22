@@ -2,13 +2,15 @@
 
 **Estado**: decisiones confirmadas; implementación en curso. **El modelo es dual (D16)**: el
 uso humano se paga con la cuota gratis diaria y una suscripción de $5/mes ($12 equipo hasta 5,
-D18); el uso automatizado (CLI/MCP, sync realtime de escritorio) se paga en prepago por
+D14/D18); el uso automatizado (CLI/MCP, sync realtime de escritorio) se paga en prepago por
 operación real, con piso de compra de $5 (D17). El prepago **no** es el modelo único: era el
 diseño de noviembre y no cerraba por ARPU (§2.5). D1, D6, D8 y D12 están confirmadas; **el
 cobro del prepago es diario** (23-nov-2026); E7 y el bootstrap admin están hechos; E0 está
 parcial; **D15 (suscripción individual de $5/mes) está implementada** en el proxy, el webhook
-y la UI (ver §2.6 y §3.6); el plan de equipo (D18) todavía no. Reemplaza el modelo comercial
-de [`pricing.md`](pricing.md) §4 y el orden de [`pricing.md`](pricing.md) §7.
+y la UI (ver §2.7 y §3.6); el **plan Equipo** (D14, $12/mes hasta 5 personas) también está
+implementado: seats, tope en reglas, checkout recurrente y atribución de gasto (ver §2.6).
+Reemplaza el modelo comercial de [`pricing.md`](pricing.md) §4 y el orden de
+[`pricing.md`](pricing.md) §7.
 **Fecha**: 22-nov-2026. **Actualizado**: 23-nov-2026 (cobro diario, no fee mensual),
 24-nov-2026 (D15: uso humano por suscripción, agentes prepago), 21-dic-2026 (throttle del
 CRDT en 600 ms, medido en `pricing.md` §5.1) y 21-dic-2026 (D16-D18: modelo dual, piso de $5
@@ -43,10 +45,11 @@ decisión posterior puede acotar a una anterior: cuando pasa, la anterior lo dic
 | **D11** | Las **cuentas admin no pagan** ni tienen tope. El admin se marca en `admins/{uid}`, que sólo escribe el Admin SDK (`node scripts/set-admin.mjs <email>`). | `freeTierStatus()` y `agentOpsAllowed()` reciben `admin`; el proxy no debita. |
 | **D12** | El proxy corre en **Cloud Run**. | Se reusa el stack actual (Node/TypeScript), y la decisión es reversible. |
 | **D13** | **No hay cuentas legacy**: la app no está en producción. Se migra todo al modelo nuevo. | `entitlements` se elimina; no hay datos que preservar. |
-| **D15** | El **uso humano** puede pagarse con una **suscripción individual de $5/mes**; los **agentes siguen en prepago** por operación real. | El precio de referencia del mercado es Obsidian Sync ($4–5/mes por usuario). Un plan, mensual y cancelable; **no** es un tier ni un "incluye X": apaga la cuota y el saldo **solo** para escribir y colaborar. **Acotada por D16**: el sync realtime de escritorio sale del plan y va a prepago. |
+| **D14** | El **plan Equipo** es **$12/mes hasta 5 seats**, precio plano (no $5 × persona). El equipo es `teams/{ownerUid}`; el dueño paga el uso de todos. | Invitar no cuesta: el seat 6 se rechaza en las reglas, no se cobra. La atribución va en el libro que ya se escribe. |
+| **D15** | El **uso humano** puede pagarse con una **suscripción individual de $5/mes**; los **agentes siguen en prepago** por operación real. | El precio de referencia del mercado es Obsidian Sync ($4–5/mes por usuario). Un plan, mensual y cancelable; **no** es un tier ni un "incluye X": apaga la cuota y el saldo **solo** para escribir, colaborar y sincronizar. **Acotada por D16**: el sync realtime de escritorio sale del plan y va a prepago. |
 | **D16** | **Modelo dual.** El **uso humano** (editor web: escritura, presencia, colaboración) se paga con la cuota gratis diaria y, pasada, con la suscripción. El **uso automatizado** (CLI/MCP y sync realtime de escritorio) se paga en **prepago por operación real**, con o sin plan. El prepago deja de ser el modelo único. | Con tarifas cost-plus un humano intensivo cuesta $0,18/mes y consume ~$0,80–1,20 de tarifario: el prepago puro necesitaba >10.000 MAU para $500/mes; la suscripción, ~2.500 (§2.5). El sync de escritorio es un proceso desatendido con consumo variable, como un agente: va con ellos. |
 | **D17** | **Piso de compra $5**: no hay pack de $1. Packs $5 / $20, monto libre $5–$100. | Con el fee del MoR (5 % + $0,50) el pack de $1 dejaba 45 % neto; $5 deja 85 % (`pricing.md` §4B, ticket #6). Vale para saldo y para la suscripción. |
-| **D18** | **Plan de equipo $12/mes hasta 5 personas.** Mismo alcance que D15 para cada miembro; los agentes de cada miembro siguen en prepago. | Coincide con el tope de 5 invitados por documento (§2.4). **No implementado**: hoy solo existe el plan individual (`SUBSCRIPTION_PRICE_USD = 5`). |
+| **D18** | **Plan de equipo $12/mes hasta 5 personas**: es la misma decisión que **D14**, vista desde el modelo dual. Mismo alcance que D15 para cada miembro; los agentes de cada miembro siguen en prepago. | Coincide con el tope de 5 invitados por documento (§2.4). **Acotada por D14**, que fija el precio plano y la unidad de facturación; está **implementada** (seats, tope en reglas, checkout y atribución, §2.6). |
 
 ---
 
@@ -98,7 +101,7 @@ Dos puertas, según **quién** produce el uso:
 |---|---|---|
 | Qué es | el editor web: escribir, presencia, colaborar | CLI y MCP (agentes), sync realtime de escritorio |
 | Gratis | cuota diaria: 6.000 ops humanas + 100 MB (§2.3) | cuota diaria: 700 ops de agente (§2.3); el escritorio no tiene cuota propia |
-| Pasada la cuota | **suscripción $5/mes** (individual, §2.6) o **$12/mes** (equipo hasta 5, D18); sin plan, el saldo a tarifario | **saldo prepago**, por operación real a tarifario (§2.1) |
+| Pasada la cuota | **suscripción $5/mes** (individual, §2.7) o **$12/mes** (equipo hasta 5, D14/D18); sin plan, el saldo a tarifario | **saldo prepago**, por operación real a tarifario (§2.1) |
 | Cobro | mensual, recurrente, cancelable | por día, sobre el uso que pasa la cuota (§2.2) |
 | Compra mínima | $5 (el plan) | $5 (el pack, D17) |
 | Por qué | el humano no puede mirar un taxímetro mientras escribe, y su ARPU a tarifario es ~$1/mes (§2.5) | el consumo es variable, legítimo y puede ser enorme: se cobra lo que produce |
@@ -129,7 +132,7 @@ magnitud y hacía falso el margen de 82-94 %.
 El saldo no tiene fee mensual. Se cobra **por día**: el uso que pasa la cuota diaria se
 debita del saldo a la tarifa publicada (§2.1), que ya incluye el margen de la app. Día sin uso
 sobre la cuota → cargo $0. Día con uso sobre la cuota → cargo = uso extra + margen. Dentro del
-saldo no hay tiers ni "incluye"; la suscripción humana es otra puerta (§2.6), no un tier del
+saldo no hay tiers ni "incluye"; la suscripción humana es otra puerta (§2.7), no un tier del
 saldo.
 
 - **Packs: $5 / $20.** El piso de compra es **$5** (D17): con el fee del MoR (5 % + $0,50) deja
@@ -198,12 +201,14 @@ pesada y se ofrece export. **Nunca se borra.**
 | Lectura de un link compartido | gratis (es barata y es el canal de adquisición) |
 | Escritura de un invitado en un doc ajeno | **la cuota/saldo del dueño** (D7) |
 | Edición propia pasada la cuota, con plan | la suscripción (D15/D18): sin débito |
+| Escritura de un miembro del equipo en un doc del dueño | **la cuota/saldo del dueño**, atribuida al equipo (D14) |
 | Agentes CLI/MCP | el saldo del que corre el agente (su uid), por operación real, **con o sin plan** |
 | Sync de escritorio en modo pull/push | cuota/saldo del dueño, batcheado |
 | Sync de escritorio realtime | saldo, **con o sin plan** (D1 + D4 + D16) |
 
-Tope de invitados por documento: **5** (coincide con el plan de equipo de $12 hasta 5, D18),
-para que un dueño no hospede 50 personas gratis.
+Tope de invitados por documento: **5** (coincide con el plan de equipo de $12 hasta 5,
+D14/D18), para que un dueño no hospede 50 personas gratis. Es el mismo número que el tope
+de seats del plan Equipo (D14).
 
 ### 2.5 ARPU y conversión (por qué el modelo es dual)
 
@@ -220,7 +225,7 @@ Objetivo: **$500/mes brutos**, conversión **4 %** de MAU a pagos.
 | Prepago puro, humano intensivo a 350 ms | $1,22 | 409 | **10.225** |
 | Prepago puro, humano intensivo a 600 ms (vigente) | $0,79 | 631 | **15.775** |
 | **Suscripción individual (D15)** | **$5,00** | **100** | **2.500** |
-| Plan de equipo, hasta 5 (D18) | $12,00 por equipo | 42 equipos | — (depende del tamaño del equipo) |
+| Plan de equipo, hasta 5 (D14/D18) | $12,00 por equipo | 42 equipos | — (depende del tamaño del equipo) |
 
 El issue #10 citaba «~$1,10» como ARPU del prepago: es el rango de arriba redondeado. Con
 cualquiera de los dos throttles hacen falta **más de 10.000 MAU**; con la suscripción, 2.500.
@@ -244,7 +249,33 @@ El negocio humano depende de convertir a la suscripción, no de que el uso pago 
 negocio de automatización depende de que el saldo sea fácil de cargar y de que el agente
 consuma (que es lo esperado).
 
-### 2.6 Suscripción humana ($5/mes individual, D15; $12/mes equipo, D18)
+### 2.6 Plan Equipo: $12/mes hasta 5 personas (D14)
+
+El cliente ideal no es quien toma notas solo: son equipos técnicos chicos (2–5), devs que
+conectan Claude/Cursor a sus notas y freelancers con documentación viva. Cobrar por persona
+($5 × 5) desincentiva invitar, y el loop viral vive de invitar. El plan es **precio plano**:
+$12/mes hasta 5 personas, con seats reales.
+
+| Pieza | Decisión |
+|---|---|
+| Documento | `teams/{ownerUid}`: `ownerId`, `memberIds[]`, `seatCount`, `plan: 'team'`, `priceUsd: 12`, `maxSeats: 5`, `subscription` (solo el proxy). Un equipo por dueño: el id es su uid, así el proxy no necesita un índice `profiles/{uid}.teamId`. |
+| Quién paga | El dueño. El saldo prepago sigue siendo uno solo (`credits/{ownerUid}`); el equipo es la unidad de facturación, no una segunda billetera. |
+| Atribución | Al abrir el checkout, el proxy escribe `credits/{ownerUid}.teamId = ownerUid`. Cada operación ya lee el saldo, así que el libro (`credits/{uid}/ledger`) y el recibo llevan `teamId` sin una lectura extra por operación. |
+| Tope | 5 seats, validado en `firestore.rules` (`memberIds.size() <= 5`, `seatCount == memberIds.size()`, sin duplicados, dueño incluido) y en `server/src/teams.mjs`. El sexto se rechaza con `seat-limit`; no hay cobro que ajustar porque el precio es plano. |
+| Checkout | `POST /v1/team/checkout` → suscripción recurrente de Polar (`POLAR_TEAM_PRODUCT_ID`). El webhook `subscription.*` activa/cancela el plan y es idempotente por `webhook-id`. El primer `order.paid` del plan **no** acredita saldo. |
+| Revocar | Libera el seat en el acto. La persona conserva el acceso a lo compartido con ella de forma individual: los seats son facturación, no ACL. |
+
+**Margen.** El peor caso medido ([`comercial-review.md`](comercial-review.md) §2: equipo de
+5 con 5 activos, 20 h c/u) cuesta ≈ **$7,37/mes** en Firestore y paga **$12** → **38,6 %**
+de margen. El caso típico (2 activos) cuesta ≈ $2,17 → 82 %. El precio plano es lo que hace
+que invitar no cueste: el seat 5 no agrega precio, solo uso.
+
+**Por qué no hay un contador de uso por equipo.** Escribir `teams/{id}/usage/{day}` en cada
+operación agrega una escritura por operación (≈ $5,85/mes en el peor caso) y se come el
+margen. La atribución va en el libro que ya se escribe cuando hay cobro, y el uso del equipo
+es el de su pagador (`allowance/{ownerUid}`), que ya se cuenta.
+
+### 2.7 Suscripción individual ($5/mes, D15)
 
 El prepago puro funciona para agentes y automatizaciones, pero es antinatural para humanos:
 obliga a recargar a mano y a vigilar un taxímetro mientras se escribe, y su ARPU no alcanza
@@ -262,8 +293,8 @@ de referencia del mercado: Obsidian Sync, $4–5/mes por usuario.
 | Storage | 100 MB | **igual**: 100 MB (es válvula antabuso, no gancho) |
 
 **Dos planes**, mensuales y cancelables: individual (`SUBSCRIPTION_PRICE_USD = 5`,
-implementado) y equipo (**$12 hasta 5 personas**, D18, no implementado: cada miembro tiene el
-mismo alcance que el individual y el dueño del equipo paga). No hay tiers: ningún plan
+implementado) y equipo (**$12 hasta 5 personas**, D14/D18, implementado: cada miembro tiene el
+mismo alcance que el individual y el dueño del equipo paga; ver §2.6). No hay tiers: ningún plan
 "incluye X" operaciones, apaga el medidor humano mientras esté activo.
 
 Estados (los cuatro se evalúan contra `currentPeriodEnd`, que manda el proveedor en
@@ -296,7 +327,7 @@ datos propios nunca se cobran (D9), y **nada se borra** al vencer. Los agentes C
 sync realtime de escritorio no miran la suscripción: su tarifario y su tope de 700/día son los
 mismos.
 
-### 2.7 Qué sigue siendo cierto del modelo prepago puro
+### 2.8 Qué sigue siendo cierto del modelo prepago puro
 
 Para que nadie implemente contra texto superado: el modelo dual **cambia a quién se le cobra
 qué**, no cómo se mide ni cuánto cuesta.
@@ -620,7 +651,8 @@ Sin el 6, la cuota es una sugerencia. Sin el 2 y el 3, se pierden datos.
 | 4 | ¿12 meses de dormancia es razonable antes de borrar? | legal/producto | Pendiente. |
 | 5 | ¿Qué pasa con las cuentas que hoy tienen `entitlements.plan = 'paid'`? | producto | **No hay**: la app no está en producción (D13). |
 | 6 | ¿El invitado de un link de **escritura** cuenta para el tope de 5 aunque no tenga cuenta? | producto | Pendiente. |
-| 7 | ¿Se publica el tarifario por operación o se traduce a "horas de edición" para el usuario? | marketing | Pendiente. |
+| 7 | ¿El plan Equipo incluye el uso de los 5 seats o solo los seats? | producto | **Incluye el uso**: el dueño paga todo (D14); el precio plano cubre el peor caso medido con 38,6 % de margen. |
+| 8 | ¿Se publica el tarifario por operación o se traduce a "horas de edición" para el usuario? | marketing | Pendiente. |
 
 ---
 
@@ -637,7 +669,7 @@ Este documento **reemplaza**:
 - `comercial-review.md` §2 tabla de márgenes con precio flat $4/$12 → suscripción $5/$12
   para humanos y tarifario por uso para automatización (§2.5 tiene el ARPU).
 - El propio §2 de este documento en su versión de noviembre (prepago puro, pack de $1,
-  conversión a ~$1,50 por cuenta) → §2 dual; qué sigue vigente está en §2.7.
+  conversión a ~$1,50 por cuenta) → §2 dual; qué sigue vigente está en §2.8.
 
 Lo que **sigue vigente** de `pricing.md`: §1 tarifas, §2 medición del costo por usuario (y
 §2.1, costo de la cuenta gratis), §3 discrepancias, §4B margen por pack, §4E suscripción, §5

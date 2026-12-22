@@ -155,7 +155,7 @@ console.log(
   'Vigente: 600 ms (`DEFAULT_FLUSH_MS` en src/lib/collab/provider.ts), así que la fila de 600 ms es el costo que corre hoy.'
 )
 
-// --- ARPU y conversión: modelo dual (`docs/prepaid-usage-model.md` §2.7) -------
+// --- ARPU y conversión: modelo dual (`docs/prepaid-usage-model.md` §2.5) -------
 // La pregunta ya no es cuánto cuesta un usuario (centavos) sino cuánto paga. Se
 // cotiza el mismo usuario intensivo con el tarifario cost-plus de §2.1 de ese
 // documento (lo que pagaría en prepago puro, sin descontar la cuota gratis, que

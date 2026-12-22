@@ -153,9 +153,9 @@ tabla queda como registro del diagnóstico original, no como estado actual.
 > reemplazó en noviembre son el modelo vigente:
 >
 > - **Uso humano**: cuota gratis **diaria** (100 MB + 6.000 operaciones humanas) y, pasada,
->   **suscripción $5/mes** individual (§4E, implementada) o **$12/mes equipo hasta 5** (D18,
->   pendiente). El tiempo real es parte del uso humano: la «colaboración ilimitada» de §4A ya
->   no es gratuita sin tope.
+>   **suscripción $5/mes** individual (§4E, implementada) o **$12/mes equipo hasta 5**
+>   (§4C, implementada; D14/D18). El tiempo real es parte del uso humano: la «colaboración
+>   ilimitada» de §4A ya no es gratuita sin tope.
 > - **Uso automatizado** (CLI/MCP y sync realtime de escritorio): 700 ops de agente gratis por
 >   día y después **saldo prepago** por operación real, cobrado **por día** a tarifario.
 > - **Piso de compra $5** (D17): packs $5/$20, sin pack de $1 (§4B), vencimiento 24 meses.
@@ -208,14 +208,18 @@ Un pack de $1 deja menos de la mitad y entrena el hábito de recargar de a $1: e
 adquisición disfrazado de producto. Se retiró (ticket #6); $5 es el punto donde el fee fijo
 deja de comerse el margen y $20 el que lo sostiene.
 
-### C. Planes flat: decisión pendiente
+### C. Plan Equipo: $12/mes hasta 5 personas (D14)
 
-La UI todavía muestra **planes flat de $4 (solo) y $12 (hasta 5 personas)**
-(`UpgradeDialog.tsx`), y `entitlements` bloquea compartir y agentes con `plan === 'paid'`.
-El modelo elegido es free tier + créditos, así que ese gating **sobra**: compartir es el
-loop viral y no debería pagarse. Queda pendiente retirarlo (reglas `sharingUnlocked`,
-`UpgradeDialog`, los tres puntos de `AppTree` y sus tests). Mientras siga, la promesa de
-"colaboración ilimitada" del free tier no se cumple en el código.
+El gating por plan de `UpgradeDialog`/`entitlements` se retiró (D8): compartir y agentes son
+gratis. El plan flat que queda es el **Equipo**, explícito y con seats reales: **$12/mes
+hasta 5 personas**, precio plano (no $5 × persona). El dueño paga el uso de todos; el tope
+de 5 se valida en `firestore.rules` y en `server/src/teams.mjs`, y el sexto seat se rechaza
+con `seat-limit` sin cobrar de más. El primer `order.paid` de la suscripción no acredita
+saldo: el plan se activa con `subscription.*`.
+
+Margen: el peor caso medido (§2 de [`comercial-review.md`](comercial-review.md): 5 activos,
+20 h c/u) cuesta ≈ $7,37/mes → **38,6 %**; el caso típico (2 activos) cuesta ≈ $2,17 → 82 %.
+El diseño completo está en [`prepaid-usage-model.md`](prepaid-usage-model.md) §2.6.
 
 ### D. Proveedor de pagos
 
@@ -242,8 +246,8 @@ tiene una segunda puerta: **$5/mes**, mensual, cancelable, sin tiers (D15 de
 - **Precio de referencia:** Obsidian Sync, $4–5/mes por usuario. El costo real de la cuenta
   intensa es $0,18/mes (§2), así que el margen bruto del plan es **96 %**; neto del fee del
   MoR ($4,25) quedan $4,07 por usuario, 81 % del precio.
-- **Plan de equipo:** $12/mes hasta 5 personas (D18), mismo alcance por miembro. Decidido, no
-  implementado.
+- **Plan de equipo:** $12/mes hasta 5 personas (D14/D18, §4C: seats, tope en reglas,
+  checkout recurrente y atribución), mismo alcance por miembro.
 - **Mecánica de cobro:** producto recurrente en Polar junto a los packs de saldo. El webhook
   `subscription.*` escribe `profiles/{uid}.subscription` y el Custom Claim; el proxy no cobra
   ni consume cuota para escritura humana mientras el plan esté vigente, con un techo
@@ -403,7 +407,7 @@ se agregó después y el gating flat se retiró. Queda:
 |---|---|---|---|
 | 1 | **Datos** | No perder texto: cola CRDT persistida, `storage.persist()`, borrador local durable (E0) | lo de datos, hecho; faltan los estados y mensajes de corte |
 | 2 | **Cuota humana** | Cuota diaria con `humanOps` separado de `agentOps`, medida y cortada por el proxy (E1-E3) | hecho en el proxy; el corte duro espera `config/proxy.enforced` |
-| 3 | **Suscripción** | Plan individual $5/mes (D15); después el de equipo, $12 hasta 5 (D18) | individual hecho; equipo pendiente |
+| 3 | **Suscripción** | Plan individual $5/mes (D15) y plan de equipo $12 hasta 5 personas (D14/D18) | ambos hechos |
 | 4 | **Checkout** | MoR (Polar) para el plan y para los packs $5/$20 de la automatización (E6) | código hecho; faltan las claves del MoR |
 | 5 | **Analítica** | MAU, conversión a plan, ARPU y churn, contra la tabla de `prepaid-usage-model.md` §2.5 | pendiente |
 
