@@ -775,3 +775,164 @@ describe('borrar una nota (P0 #15)', () => {
     ).toEqual({ a: 15, b: 4, c: 0 })
   })
 })
+
+describe('operaciones de agente (Stage E4)', () => {
+  it('cuenta agentOps en allowance sin tocar humanOps', async () => {
+    const store = seed({ 'notes/n1': noteDoc({ version: 2 }) })
+    const result = await executeNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      kind: 'body',
+      opId: 'op_agent000001',
+      actor: 'agent',
+      payload: { markdown: '# agente', version: 3, expectedVersion: 2 },
+      now,
+    })
+
+    expect(result.ok).toBe(true)
+    expect(result.chargeUsd).toBe(0)
+    expect(result.state).toBe('free')
+    expect(result.allowance).toMatchObject({
+      day: DAY,
+      humanOps: 0,
+      agentOps: 1,
+      agentQuota: FREE_AGENT_OPS,
+      agentRemaining: FREE_AGENT_OPS - 1,
+    })
+    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({
+      humanOps: 0,
+      agentOps: 1,
+    })
+
+    const account = await describeAccount(store, 'owner', { now })
+    expect(account).toMatchObject({
+      humanOps: 0,
+      agentOps: 1,
+      agentQuota: FREE_AGENT_OPS,
+      agentRemaining: FREE_AGENT_OPS - 1,
+    })
+  })
+
+  it('el plan humano (D15) no cubre operaciones de agente', async () => {
+    const store = seed({
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: FREE_AGENT_OPS },
+      'credits/owner': { balanceUsd: 0 },
+    })
+    const claims = {
+      subscription: true,
+      subscriptionUntil: Math.floor(now.getTime() / 1000) + 86_400,
+    }
+
+    const rejected = await executeNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      kind: 'body',
+      opId: 'op_agent_sub_01',
+      actor: 'agent',
+      claims,
+      payload: { markdown: 'hola' },
+      now,
+    })
+
+    expect(rejected).toMatchObject({
+      ok: false,
+      status: 402,
+      error: 'no-funds',
+      state: 'free-exhausted',
+    })
+    expect(store.docs.has('notes/n1/body/main')).toBe(false)
+  })
+
+  it('pasada la cuota de agente debita del saldo prepago y registra actor: agent', async () => {
+    const store = seed({
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: FREE_AGENT_OPS },
+      'credits/owner': { balanceUsd: 2, totalToppedUpUsd: 5 },
+    })
+
+    const result = await executeNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      kind: 'body',
+      opId: 'op_agent_pay_01',
+      actor: 'agent',
+      payload: { markdown: 'contenido pago' },
+      now,
+    })
+
+    expect(result.ok).toBe(true)
+    expect(result.chargeUsd).toBe(roundUsd(3 * PRICES.write))
+    expect(result.balanceUsd).toBe(roundUsd(2 - 3 * PRICES.write))
+    expect(result.state).toBe('paid')
+    expect(result.allowance).toMatchObject({ humanOps: 0, agentOps: FREE_AGENT_OPS + 1 })
+
+    const ledger = [...store.docs.entries()].filter(([path]) =>
+      path.startsWith('credits/owner/ledger/')
+    )
+    expect(ledger).toHaveLength(1)
+    expect(ledger[0][1]).toMatchObject({
+      kind: 'usage',
+      actor: 'agent',
+      amountUsd: -roundUsd(3 * PRICES.write),
+    })
+  })
+
+  it('rechaza con 409 precondition-failed sin cobrar cuando expectedVersion o expectedUpdateTime no coinciden', async () => {
+    const updatedAt = new Date('2026-11-23T09:00:00.000Z')
+    const store = seed({ 'notes/n1': noteDoc({ version: 4, updatedAt }) })
+
+    const staleVersion = await executeNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      kind: 'body',
+      opId: 'op_stale_ver_01',
+      actor: 'agent',
+      payload: { markdown: 'nuevo', version: 4, expectedVersion: 3 },
+      now,
+    })
+    expect(staleVersion).toMatchObject({
+      ok: false,
+      status: 409,
+      error: 'precondition-failed',
+      currentVersion: 4,
+    })
+
+    const staleTime = await executeNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      kind: 'body',
+      opId: 'op_stale_time_1',
+      actor: 'agent',
+      payload: {
+        markdown: 'nuevo',
+        version: 5,
+        expectedVersion: 4,
+        expectedUpdateTime: '2026-11-23T08:00:00.000Z',
+      },
+      now,
+    })
+    expect(staleTime).toMatchObject({ ok: false, status: 409, error: 'precondition-failed' })
+    expect(store.docs.has(`allowance/owner/days/${DAY}`)).toBe(false)
+
+    // Matching preconditions succeed, and replaying the same opId is idempotent
+    // even though the note version has now advanced to 5.
+    const okInput = {
+      senderUid: 'owner',
+      noteId: 'n1',
+      kind: 'body',
+      opId: 'op_good_cas_001',
+      actor: 'agent',
+      payload: {
+        markdown: 'nuevo',
+        version: 5,
+        expectedVersion: 4,
+        expectedUpdateTime: updatedAt.toISOString(),
+      },
+      now,
+    }
+    const first = await executeNoteOperation(store, okInput)
+    expect(first.ok).toBe(true)
+    const replay = await executeNoteOperation(store, okInput)
+    expect(replay).toMatchObject({ ok: true, idempotent: true, chargeUsd: 0 })
+    expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ agentOps: 1 })
+  })
+})

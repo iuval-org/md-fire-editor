@@ -463,4 +463,55 @@ describe('suscripción individual por HTTP (D15)', () => {
       subscription: { status: 'grace', active: true, currentPeriodEnd: periodEnd, priceUsd: 5 },
     })
   })
+
+  it('enruta escrituras de agente por actor/header y responde 409 y 402', async () => {
+    await start({ 'notes/n1': noteDoc({ version: 2 }) })
+
+    const conflict = await post(
+      '/v1/notes/n1/body',
+      {
+        opId: 'op_http_cas_001',
+        actor: 'agent',
+        body: { markdown: 'x', version: 2, expectedVersion: 1 },
+      },
+      'good',
+      { 'X-FireMD-Actor': 'agent' }
+    )
+    expect(conflict.status).toBe(409)
+    expect(await conflict.json()).toMatchObject({ error: 'precondition-failed', currentVersion: 2 })
+
+    const ok = await post(
+      '/v1/notes/n1/body',
+      {
+        opId: 'op_http_cas_002',
+        actor: 'agent',
+        body: { markdown: '# desde agente', version: 3, expectedVersion: 2 },
+      },
+      'good',
+      { 'X-FireMD-Actor': 'agent' }
+    )
+    expect(ok.status).toBe(200)
+    expect(await ok.json()).toMatchObject({
+      ok: true,
+      allowance: { humanOps: 0, agentOps: 1 },
+    })
+
+    // Agotar la cuota de agente corta con 402 aunque el usuario tenga plan humano.
+    await start({
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: 700 },
+      'credits/owner': { balanceUsd: 0 },
+    })
+    const blocked = await post(
+      '/v1/notes/n1/body',
+      {
+        opId: 'op_http_402_001',
+        actor: 'agent',
+        body: { markdown: 'bloqueado' },
+      },
+      'sub',
+      { 'X-FireMD-Actor': 'agent' }
+    )
+    expect(blocked.status).toBe(402)
+    expect(await blocked.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+  })
 })

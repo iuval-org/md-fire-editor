@@ -2,7 +2,7 @@
 // Existe para probar el core sin emulador y sin red: mismas garantías (la
 // transacción ve un snapshot y solo se publica si la operación no fue rechazada).
 import { randomUUID } from 'node:crypto'
-import { DELETE_FIELD } from './core.mjs'
+import { DELETE_FIELD, UPDATE_TIME } from './core.mjs'
 
 export function createMemoryStore(seed = {}) {
   const docs = new Map()
@@ -29,7 +29,15 @@ export function createMemoryStore(seed = {}) {
       const view = new Map([...docs].map(([path, data]) => [path, structuredClone(data)]))
       const tx = {
         async get(path) {
-          return view.has(path) ? structuredClone(view.get(path)) : null
+          if (!view.has(path)) return null
+          const data = structuredClone(view.get(path))
+          if (data && typeof data === 'object' && data.updatedAt !== undefined) {
+            Object.defineProperty(data, UPDATE_TIME, {
+              value: data.updatedAt,
+              enumerable: false,
+            })
+          }
+          return data
         },
         set(path, data, opts) {
           const entries = Object.entries(data).filter(([, value]) => value !== DELETE_FIELD)

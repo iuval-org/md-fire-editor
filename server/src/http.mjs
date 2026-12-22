@@ -14,7 +14,7 @@ const MAX_BODY_BYTES = 1024 * 1024
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Op-Id',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Op-Id, X-FireMD-Actor',
   'Access-Control-Max-Age': '600',
 }
 
@@ -194,6 +194,8 @@ export function createProxyHandler({
         const opId = payload.opId ?? req.headers['x-op-id']
         const opPayload =
           kind === 'block' ? payload.block : kind === 'body' ? payload.body : payload.compact
+        const actor =
+          payload.actor === 'agent' || req.headers['x-firemd-actor'] === 'agent' ? 'agent' : 'human'
         const result = await executeNoteOperation(store, {
           senderUid: identity.uid,
           noteId,
@@ -202,6 +204,7 @@ export function createProxyHandler({
           payload: opPayload,
           now: now(),
           quota,
+          actor,
           // El claim de la suscripción viaja en el token verificado: el proxy
           // no gasta una lectura por operación para saber si el plan está activo.
           claims: identity.claims ?? null,

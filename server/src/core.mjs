@@ -76,6 +76,8 @@ const DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/
 
 /** Sentinela para borrar un campo en un `set` con merge. */
 export const DELETE_FIELD = Symbol.for('firemd.delete-field')
+/** Metadato no enumerable con el `updateTime` real del documento en Firestore. */
+export const UPDATE_TIME = Symbol.for('firemd.update-time')
 
 /** Firestore auto-ids (20 chars) and anything the clients mint: one plain segment. */
 const NOTE_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -175,6 +177,24 @@ export function chargeFor({ humanOps = 0, writes = 0, deletes = 0, quota = FREE_
 }
 
 /**
+ * Parte del costo que cae fuera de la cuota gratuita de agente (700/día).
+ * Cada operación de agente consume 1 unidad del pool `agentOps` sin tocar
+ * `humanOps`; una vez agotada la cuota, se cobran las escrituras/borrados
+ * reales del saldo prepago.
+ */
+export function chargeForAgent({ agentOps = 0, writes = 0, deletes = 0, agentQuota = FREE_AGENT_OPS } = {}) {
+  if (Math.max(0, agentOps) < Math.max(0, agentQuota)) {
+    return { chargeableWrites: 0, chargeableDeletes: 0, costUsd: 0 }
+  }
+  const chargeableWrites = Math.max(0, writes)
+  const chargeableDeletes = Math.max(0, deletes)
+  const costUsd = roundUsd(
+    chargeableWrites * PRICES.write + chargeableDeletes * PRICES.delete
+  )
+  return { chargeableWrites, chargeableDeletes, costUsd }
+}
+
+/**
  * Estado de la cuenta después de una operación. `paid` no está en la tabla del
  * documento de diseño (§4) porque ahí solo aparecen los estados que la UI
  * muestra con un aviso; se agrega para no mentir con `free` cuando ya se cobró.
@@ -182,12 +202,21 @@ export function chargeFor({ humanOps = 0, writes = 0, deletes = 0, quota = FREE_
 export function accountState({
   humanOps = 0,
   quota = FREE_HUMAN_OPS,
+  agentOps = 0,
+  agentQuota = FREE_AGENT_OPS,
+  actor = 'human',
   balanceUsd = 0,
   totalToppedUpUsd = 0,
   admin = false,
   subscribed = false,
 } = {}) {
   if (admin) return 'admin'
+  if (actor === 'agent') {
+    if (agentOps <= agentQuota) return 'free'
+    if (balanceUsd <= 0) return totalToppedUpUsd > 0 ? 'pay-exhausted' : 'free-exhausted'
+    if (balanceUsd < LOW_BALANCE_USD) return 'low'
+    return 'paid'
+  }
   if (subscribed) return 'subscribed'
   if (humanOps <= quota) return 'free'
   if (balanceUsd <= 0) return totalToppedUpUsd > 0 ? 'pay-exhausted' : 'free-exhausted'
@@ -204,9 +233,21 @@ function humanOpsOf(allowanceDay) {
   return Math.max(0, Number(allowanceDay?.humanOps ?? allowanceDay?.opsUsed ?? 0))
 }
 
+function agentOpsOf(allowanceDay) {
+  return Math.max(0, Number(allowanceDay?.agentOps ?? 0))
+}
+
 export function allowanceOf(
   day,
-  { humanOps = 0, writes = 0, deletes = 0, quota = FREE_HUMAN_OPS, now = new Date() } = {}
+  {
+    humanOps = 0,
+    agentOps = 0,
+    writes = 0,
+    deletes = 0,
+    quota = FREE_HUMAN_OPS,
+    agentQuota = FREE_AGENT_OPS,
+    now = new Date(),
+  } = {}
 ) {
   return {
     day,
@@ -214,10 +255,13 @@ export function allowanceOf(
     // Alias histórico: el proxy solo cuenta escritura humana, así que `opsUsed`
     // y `humanOps` son el mismo número. Se mantiene para clientes cacheados.
     opsUsed: humanOps,
+    agentOps,
     writes,
     deletes,
     quota,
     remaining: Math.max(0, quota - humanOps),
+    agentQuota,
+    agentRemaining: Math.max(0, agentQuota - agentOps),
     renewsAt: renewalAt(now).toISOString(),
   }
 }
@@ -288,7 +332,55 @@ export function validBody(body) {
     }
   }
   if (body.version !== undefined && !Number.isInteger(body.version)) return 'invalid-version'
+  if (
+    body.expectedVersion !== undefined &&
+    (!Number.isInteger(body.expectedVersion) || body.expectedVersion < 0)
+  ) {
+    return 'invalid-expected-version'
+  }
+  if (
+    body.expectedUpdateTime !== undefined &&
+    (typeof body.expectedUpdateTime !== 'string' ||
+      !body.expectedUpdateTime ||
+      body.expectedUpdateTime.length > 64)
+  ) {
+    return 'invalid-expected-update-time'
+  }
   return null
+}
+
+function parseTimestamp(value) {
+  if (!value) return null
+  if (typeof value === 'object' && typeof value.seconds === 'number' && typeof value.nanoseconds === 'number') {
+    return { seconds: value.seconds, nanoseconds: value.nanoseconds, exactNanos: true }
+  }
+  if (value instanceof Date) {
+    const ms = value.getTime()
+    if (Number.isNaN(ms)) return null
+    return { seconds: Math.floor(ms / 1000), nanoseconds: (ms % 1000) * 1_000_000, exactNanos: false }
+  }
+  if (typeof value === 'string') {
+    const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/.exec(value)
+    if (!match) return null
+    const baseMs = Date.parse(`${match[1]}${match[3]}`)
+    if (Number.isNaN(baseMs)) return null
+    const frac = (match[2] ?? '').slice(0, 9).padEnd(9, '0')
+    return {
+      seconds: Math.floor(baseMs / 1000),
+      nanoseconds: Number(frac),
+      exactNanos: (match[2]?.length ?? 0) > 3,
+    }
+  }
+  return null
+}
+
+function sameTimestamp(expected, actual) {
+  const a = parseTimestamp(expected)
+  const b = parseTimestamp(actual)
+  if (!a || !b) return false
+  if (a.seconds !== b.seconds) return false
+  if (a.exactNanos && b.exactNanos) return a.nanoseconds === b.nanoseconds
+  return Math.floor(a.nanoseconds / 1_000_000) === Math.floor(b.nanoseconds / 1_000_000)
 }
 
 const DOC_ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -377,6 +469,9 @@ export async function executeNoteOperation(store, input) {
     payload = {},
     now = new Date(),
     quota = FREE_HUMAN_OPS,
+    agentQuota = FREE_AGENT_OPS,
+    /** `'agent'` para escrituras CLI/MCP; cuenta en `agentOps` y no usa el plan humano. */
+    actor = 'human',
     /** Claims del ID token ya verificado (trae el entitlement de la suscripción). */
     claims = null,
     /** Techo antiabuso de las operaciones cubiertas por el plan (D15). */
@@ -398,6 +493,9 @@ export async function executeNoteOperation(store, input) {
 
   const day = dayKey(now)
   if (!DAY.test(day)) return failure(500, 'invalid-day')
+
+  const isAgent = actor === 'agent' || claims?.firebase?.sign_in_provider === 'anonymous'
+  const effectiveActor = isAgent ? 'agent' : 'human'
 
   return store.runTransaction(async (tx) => {
     const note = await tx.get(docPath.note(noteId))
@@ -425,8 +523,10 @@ export async function executeNoteOperation(store, input) {
       // Un reintento del mismo opId no gasta cupo del techo antiabuso.
       const subscribed =
         !admin &&
+        !isAgent &&
         (await subscriptionCovers(tx, { senderUid, payerUid, claims, now, limiter: null }))
       const humanOps = humanOpsOf(allowanceDay)
+      const agentOps = agentOpsOf(allowanceDay)
       return {
         ok: true,
         id: opId,
@@ -438,20 +538,45 @@ export async function executeNoteOperation(store, input) {
         state: accountState({
           humanOps,
           quota,
+          agentOps,
+          agentQuota,
+          actor: effectiveActor,
           balanceUsd: credits.balanceUsd ?? 0,
           totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
           admin,
           subscribed,
         }),
-        allowance: allowanceOf(day, { humanOps, quota, now }),
+        allowance: allowanceOf(day, { humanOps, agentOps, quota, agentQuota, now }),
+      }
+    }
+
+    // Compare-and-swap para escrituras de body (CLI/MCP y vault push): si otra
+    // sesión modificó la nota mientras tanto, se rechaza con 409 sin cobrar.
+    if (kind === 'body') {
+      if (
+        payload.expectedVersion !== undefined &&
+        Number(note.version ?? 0) !== payload.expectedVersion
+      ) {
+        return failure(409, 'precondition-failed', {
+          currentVersion: Number(note.version ?? 0),
+        })
+      }
+      if (payload.expectedUpdateTime !== undefined && note[UPDATE_TIME] !== undefined) {
+        if (!sameTimestamp(payload.expectedUpdateTime, note[UPDATE_TIME])) {
+          return failure(409, 'precondition-failed', {
+            currentVersion: Number(note.version ?? 0),
+          })
+        }
       }
     }
 
     const admin =
       (await isAdminUid(tx, senderUid)) || (await isAdminUid(tx, payerUid))
-    // D15: el plan cubre la escritura humana (sin cuota ni saldo).
+    // D15: el plan cubre solo la escritura humana (sin cuota ni saldo). Los
+    // agentes siguen en su pool `agentOps` + prepago aun cuando el dueño tiene plan.
     const subscribed =
       !admin &&
+      !isAgent &&
       (await subscriptionCovers(tx, { senderUid, payerUid, claims, now, limiter: subscriptionLimiter }))
 
     // Muro de almacenamiento: se rechaza la escritura que cruza, nunca se borra.
@@ -478,12 +603,15 @@ export async function executeNoteOperation(store, input) {
     const deletes = kind === 'compact' ? payload.blockIds.length : 0
     const allowanceDay = await tx.get(docPath.allowanceDay(payerUid, day))
     const humanOpsBefore = humanOpsOf(allowanceDay)
+    const agentOpsBefore = agentOpsOf(allowanceDay)
     const credits = (await tx.get(docPath.credits(payerUid))) ?? {}
     const teamId = attributedTeamId({ payerUid, credits })
     const balanceBefore = Math.max(0, Number(credits.balanceUsd ?? 0))
     const charge = admin || subscribed
       ? { chargeableWrites: 0, chargeableDeletes: 0, costUsd: 0 }
-      : chargeFor({ humanOps: humanOpsBefore, writes, deletes, quota })
+      : isAgent
+        ? chargeForAgent({ agentOps: agentOpsBefore, writes, deletes, agentQuota })
+        : chargeFor({ humanOps: humanOpsBefore, writes, deletes, quota })
 
     if (charge.costUsd > 0 && balanceBefore < charge.costUsd) {
       const state = balanceBefore <= 0
@@ -493,7 +621,13 @@ export async function executeNoteOperation(store, input) {
         state,
         balanceUsd: roundUsd(balanceBefore),
         neededUsd: charge.costUsd,
-        allowance: allowanceOf(day, { humanOps: humanOpsBefore, quota, now }),
+        allowance: allowanceOf(day, {
+          humanOps: humanOpsBefore,
+          agentOps: agentOpsBefore,
+          quota,
+          agentQuota,
+          now,
+        }),
       })
     }
 
@@ -543,10 +677,12 @@ export async function executeNoteOperation(store, input) {
       tx.set(docPath.allowance(payerUid), { storageBytes: storageNow + storageDelta }, { merge: true })
     }
 
-    // Con plan, la operación no consume cuota (D15): el día en que vence, la
-    // cuenta arranca con la cuota gratuita entera, no con el muro ya encima.
+    // Con plan, la operación humana no consume cuota (D15): el día en que vence,
+    // la cuenta arranca con la cuota gratuita entera, no con el muro ya encima.
+    // Las operaciones de agente incrementan solo `agentOps` sin tocar `humanOps`.
     // `writes`/`deletes` sí se siguen sumando: son el uso real para mostrar.
-    const humanOps = subscribed ? humanOpsBefore : humanOpsBefore + writes + deletes
+    const humanOps = isAgent || subscribed ? humanOpsBefore : humanOpsBefore + writes + deletes
+    const agentOps = isAgent ? agentOpsBefore + 1 : agentOpsBefore
     const writesTotal = Math.max(0, Number(allowanceDay?.writes ?? humanOpsBefore)) + writes
     const deletesTotal = Math.max(0, Number(allowanceDay?.deletes ?? 0)) + deletes
     tx.set(
@@ -556,9 +692,11 @@ export async function executeNoteOperation(store, input) {
         humanOps,
         // Alias histórico del mismo contador, para bundles cacheados.
         opsUsed: humanOps,
+        agentOps,
         writes: writesTotal,
         deletes: deletesTotal,
         quota,
+        agentQuota,
         renewsAt: renewalAt(now).toISOString(),
         updatedAt: now.toISOString(),
       },
@@ -577,6 +715,7 @@ export async function executeNoteOperation(store, input) {
           opKind: kind,
           ops: writes,
           day,
+          ...(isAgent ? { actor: 'agent' } : {}),
           ...(teamId ? { teamId } : {}),
           at: now.toISOString(),
         })
@@ -592,6 +731,7 @@ export async function executeNoteOperation(store, input) {
         id: opId,
         ops: writes,
         chargeUsd: charge.costUsd,
+        ...(isAgent ? { actor: 'agent' } : {}),
         ...(teamId ? { teamId } : {}),
         at: now.toISOString(),
       })
@@ -609,6 +749,9 @@ export async function executeNoteOperation(store, input) {
       state: accountState({
         humanOps,
         quota,
+        agentOps,
+        agentQuota,
+        actor: effectiveActor,
         balanceUsd,
         totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
         admin,
@@ -616,9 +759,11 @@ export async function executeNoteOperation(store, input) {
       }),
       allowance: allowanceOf(day, {
         humanOps,
+        agentOps,
         writes: writesTotal,
         deletes: deletesTotal,
         quota,
+        agentQuota,
         now,
       }),
     }
@@ -704,7 +849,11 @@ export async function deleteNoteOperation(store, input) {
 }
 
 /** Lo que se muestra en la UI: cuota del día, saldo y estado, sin escribir nada. */
-export async function describeAccount(store, uid, { now = new Date(), quota = FREE_HUMAN_OPS } = {}) {
+export async function describeAccount(
+  store,
+  uid,
+  { now = new Date(), quota = FREE_HUMAN_OPS, agentQuota = FREE_AGENT_OPS } = {}
+) {
   const day = dayKey(now)
   const [dayDoc, credits, allowance, adminDoc, profile] = await Promise.all([
     store.readDoc(docPath.allowanceDay(uid, day)),
@@ -714,6 +863,7 @@ export async function describeAccount(store, uid, { now = new Date(), quota = FR
     store.readDoc(docPath.profile(uid)),
   ])
   const humanOps = humanOpsOf(dayDoc)
+  const agentOps = agentOpsOf(dayDoc)
   const balanceUsd = roundUsd(credits?.balanceUsd ?? 0)
   const admin = adminDoc != null
   const subscribed = subscriptionActiveAt(profile?.subscription, now)
@@ -723,10 +873,13 @@ export async function describeAccount(store, uid, { now = new Date(), quota = FR
     humanOps,
     // Alias histórico del mismo contador, para bundles cacheados.
     opsUsed: humanOps,
+    agentOps,
     writes: Math.max(0, Number(dayDoc?.writes ?? humanOps)),
     deletes: Math.max(0, Number(dayDoc?.deletes ?? 0)),
     quota,
     remaining: Math.max(0, quota - humanOps),
+    agentQuota,
+    agentRemaining: Math.max(0, agentQuota - agentOps),
     renewsAt: renewalAt(now).toISOString(),
     storageBytes: Math.max(0, Number(allowance?.storageBytes ?? 0)),
     storageLimit: STORAGE_LIMIT_BYTES,
