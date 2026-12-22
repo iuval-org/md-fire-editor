@@ -1,9 +1,10 @@
 name: Tests
 
-# The suites that need no secrets: the unit tests, and the two that run against
-# the Firebase emulators (rules and real-time collaboration). Nothing here talks
-# to a real project, so a fork's pull request runs the same thing a maintainer
-# does — and nobody has to remember whether their machine has a JDK.
+# Everything that needs no real project and no secret: the typecheck, the unit
+# suite (discovered from tests/, see vitest.unit.config.ts), the Firebase-emulator
+# suites and the desktop engine's Rust tests. A fork's pull request therefore runs
+# the same thing a maintainer does, and nobody has to remember whether their
+# machine has a JDK — or that the quick switcher's tests exist at all.
 on:
   push:
     branches: [main]
@@ -32,6 +33,10 @@ jobs:
 
       - run: npm ci
       - run: npm run lint
+      # `npm run build` también haría esto, pero además exige la clave web de
+      # Firebase, que no es un secreto de CI: el typecheck es la parte que se
+      # puede correr sin ella.
+      - run: npm run typecheck
       - run: npm run test:unit
 
   emulators:
@@ -78,3 +83,35 @@ jobs:
           name: firestore-debug-log
           path: firestore-debug.log
           retention-days: 7
+
+  desktop:
+    name: Escritorio (cargo test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      # Tauri linkea contra la webview del sistema: sin estas libs `cargo test`
+      # ni siquiera llega a correr, aunque los tests del motor sean puros.
+      - name: Dependencias de Tauri (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            libssl-dev
+
+      # El motor de sync (vault, conflictos, proxy, handshake) es Rust: sus
+      # tests no viajan en el CLI y hasta ahora sólo corrían al cortar un tag.
+      - name: Tests del motor
+        working-directory: desktop
+        run: cargo test
