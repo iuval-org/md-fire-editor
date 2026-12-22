@@ -135,6 +135,19 @@ describe('sidebar head', () => {
     expect(head.querySelector('[aria-label="Más acciones"]')).toBeNull()
   })
 
+  it('offers the quick switcher where the shortcut can be discovered', () => {
+    const calls: string[] = []
+    const el = render({ onSearch: () => calls.push('search') })
+    // Its own row, not a fifth icon: five 30px controls squeeze the wordmark
+    // below the 200px minimum width the panel allows.
+    const search = el.querySelector<HTMLButtonElement>('.sidebar-search')!
+    expect(search.textContent).toBe('Search notes…')
+    expect(search.title).toBe('Search notes, canvases, folders and tags (Cmd/Ctrl+K)')
+    act(() => search.click())
+    expect(calls).toEqual(['search'])
+    expect(el.querySelector('.sidebar-head .sidebar-search')).toBeNull()
+  })
+
   it('fires each create action from its own button', () => {
     const calls: string[] = []
     const el = render({
