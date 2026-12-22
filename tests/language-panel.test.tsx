@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * El selector de idioma del panel de ajustes: dos opciones, una apretada, y el
+ * El selector de idioma del panel de ajustes: una opción por idioma, una apretada, y el
  * cambio se ve en la pantalla sin recargar la página.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -77,6 +77,8 @@ describe('LanguagePanel', () => {
     expect(cards().map((button) => button.querySelector('.sort-title')?.textContent)).toEqual([
       'English',
       'Español',
+      'Français',
+      'Italiano',
     ])
     expect(card('English').getAttribute('aria-pressed')).toBe('true')
     expect(card('Español').getAttribute('aria-pressed')).toBe('false')
@@ -98,6 +100,28 @@ describe('LanguagePanel', () => {
     )
     expect(document.documentElement.lang).toBe('es-ES')
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('es')
+  })
+
+  it('switches to French without a reload', async () => {
+    mount()
+    await clickAndSettle('Français', () => currentLocale() === 'fr')
+
+    expect(card('Français').getAttribute('aria-pressed')).toBe('true')
+    expect(card('Français').getAttribute('lang')).toBe('fr')
+    expect(document.body.textContent).toContain('Enregistrée dans ce navigateur.')
+    expect(document.documentElement.lang).toBe('fr-FR')
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('fr')
+  })
+
+  it('switches to Italian without a reload', async () => {
+    mount()
+    await clickAndSettle('Italiano', () => currentLocale() === 'it')
+
+    expect(card('Italiano').getAttribute('aria-pressed')).toBe('true')
+    expect(card('Italiano').getAttribute('lang')).toBe('it')
+    expect(document.body.textContent).toContain('Salvata in questo browser.')
+    expect(document.documentElement.lang).toBe('it-IT')
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('it')
   })
 
   it('comes back to English and remembers that too', async () => {

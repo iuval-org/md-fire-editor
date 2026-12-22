@@ -45,7 +45,12 @@ const VOCABULARY = spanishVocabulary(
  */
 const SURFACES: Record<string, string[]> = {
   'web app': [
-    ...filesUnder(ROOT, 'src', ['.ts', '.tsx']).filter((file) => file !== 'src/i18n/es.ts'),
+    // Every non-English catalogue is Spanish, French or Italian on purpose; only the
+    // English source and the runtime are scanned for stray Spanish.
+    ...filesUnder(ROOT, 'src', ['.ts', '.tsx']).filter(
+      (file) =>
+        !file.startsWith('src/i18n/') || ['src/i18n/en.ts', 'src/i18n/index.ts'].includes(file)
+    ),
     'index.html',
     'vite.config.ts',
   ],

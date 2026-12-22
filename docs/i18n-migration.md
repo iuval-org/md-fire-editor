@@ -1,8 +1,8 @@
 # i18n migration
 
 Status: **done** across the frozen surface list below, with English (`en`) as the
-enforced default on every user-visible runtime. The web app ships in English and
-Spanish (`en` + lazy `es`); CLI, MCP, Desktop, landing and public pages ship with
+enforced default on every user-visible runtime. The web app ships in English, Spanish,
+French and Italian (`en` + lazy `es`, `fr`, `it`); CLI, MCP, Desktop, landing and public pages ship with
 English as the source of truth and their own catalogue/loader ready for per-language
 tickets (#25 and follow-ups).
 
@@ -121,7 +121,7 @@ authoritative, legally binding version**. Any translation added later is a court
 copy only; in case of conflict, the English text governs. This clause is stated
 directly in `<section id="language">` on all three legal pages.
 
-## Languages (web)
+## Languages
 
 English is the default and the only catalogue in the boot chunk. Spanish ships as a
 lazy chunk (`import('./es.ts')` inside `LOADERS`), so it costs nothing until someone
@@ -129,14 +129,68 @@ picks it.
 
 The choice lives in `localStorage['firemd-locale']` and is applied by `startLocale()`
 before the tree mounts, so a returning visitor never sees a flash of the other
-language. With nothing stored, it comes from `navigator.languages`: a browser asking
-in Spanish gets Spanish, anything else gets English. `setLocale()` also rewrites the
+language. With nothing stored, it comes from `navigator.languages`: the first tag with
+a translation wins (Spanish, French or Italian), anything else gets English. `setLocale()` also rewrites the
 `lang` of `<html>`, which is what a screen reader reads out loud.
 
-The selector is **Settings → Language**: two cards, each language named in its own
+The selector is **Settings → Language**: one card per language, each language named in its own
 language (`LOCALE_NAMES`, deliberately outside the catalogue — a selector whose labels
 come from the catalogue translates itself). Switching re-renders every component that
 used `useT()`, so no reload and no stale copy.
+
+## French (`fr`, fr-FR)
+
+`src/i18n/fr.ts` ships as its own lazy chunk, like Spanish. Its header holds the
+glossary, the typography rules and who reviewed it; read it before editing a value.
+
+**It ships web-only.** Decided per surface in #29:
+
+| Surface | French | Why |
+|---|---|---|
+| Web app | yes | the whole catalogue |
+| CLI and MCP (`agent/`) | no, English | output and tool descriptions are a contract read by agents |
+| Desktop (`desktop/`) | no, English | French copy quotes its buttons in English ("Sign in with my account") |
+| Landing, pricing, downloads | no, English | static pages: a translation means new URLs and `hreflang`, not a catalogue |
+| Privacy, terms, refund | no, English | legal text: the English version is the one that binds |
+
+**Plurals.** `plural()` takes an optional `many`, the third CLDR category of French,
+Italian and Spanish: `Intl` selects it for exact millions ("1 000 000 de notes"). Zero is singular
+in French ("0 note"). `{count}` is formatted by `plural()` itself, so callers pass the
+raw template: `one: t('note.tagOne')`. A sentence that shows a count *outside*
+`plural()` is worded so nothing agrees with it ("Notes importées : 1").
+
+**Numbers.** `formatBytes()` and `formatUsd()` follow `localeTag()`: "2,0 Ko",
+"5,00 $US". The byte units live in the catalogue (`units.*`).
+
+`tests/i18n-fr.test.ts` covers the three plural forms, `Intl` output, non-breaking
+spaces, values left in English and the length of fixed-size labels.
+
+## Italian (`it`, it-IT)
+
+`src/i18n/it.ts` ships as its own lazy chunk. Its header holds the glossary, the
+typography rules and who reviewed it; read it before editing a value.
+
+**It ships web-only.** Decided per surface in #32:
+
+| Surface | Italian | Why |
+|---|---|---|
+| Web app | yes | the whole catalogue |
+| CLI and MCP (`agent/`) | no, English | output and tool descriptions are a contract read by agents |
+| Desktop (`desktop/`) | no, English | Italian copy quotes its buttons in English ("Sign in with my account") |
+| Landing, pricing, downloads | no, English | static pages: a translation means new URLs and `hreflang`, not a catalogue |
+| Privacy, terms, refund | no, English | legal text: the English version is the one that binds |
+
+**Plurals.** Three categories, like French, but zero is plural ("0 note") and only 1 is
+singular. Exact millions take `many` ("1.000.000 di note").
+
+**Dates.** An article elides before 8 and 11 ("l’8 dicembre"), so no value puts "il", "al"
+or "del" right before `{date}`: it says "in data {date}" or uses a colon.
+
+**Numbers.** `Intl` groups Italian thousands from five digits ("6000", "12.345") and writes
+dollars as "5,00 USD"; the prose follows both.
+
+`tests/i18n-it.test.ts` covers the plural forms, `Intl` output, typography, elision
+before dates, values left in English and the length of fixed-size labels.
 
 ## Adding a language
 
