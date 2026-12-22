@@ -9,8 +9,12 @@
 //   products: [PRODUCT_ID]
 //   prices:   { [PRODUCT_ID]: [{ amount_type: 'fixed', price_amount: cents }] }
 //
+// El plan Equipo (D14) es una suscripción recurrente: un producto propio en el
+// dashboard (`POLAR_TEAM_PRODUCT_ID`, $12/mes) y eventos `subscription.*`.
+//
 // Variables: POLAR_ACCESS_TOKEN (polar_oat_…), POLAR_PRODUCT_1/5/20 (o
-// POLAR_PRODUCT_ID para el modo ad-hoc), POLAR_WEBHOOK_SECRET y POLAR_SERVER.
+// POLAR_PRODUCT_ID para el modo ad-hoc), POLAR_TEAM_PRODUCT_ID,
+// POLAR_WEBHOOK_SECRET y POLAR_SERVER.
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
 const BASE_URLS = {
@@ -63,10 +67,49 @@ export function verifySignature({ rawBody, headers, secret, now = Date.now }) {
   return safeEqual(signature.trim().toLowerCase(), legacy)
 }
 
+/**
+ * Eventos de suscripción → estado del plan. `webhook-id` es el id de entrega de
+ * Standard Webhooks: un reintento trae el mismo y no se aplica dos veces; cada
+ * cambio real de estado trae uno nuevo y sí se aplica.
+ */
+function parseSubscription(type, event, headers) {
+  const subscription = event?.data ?? {}
+  const uid = subscription?.metadata?.uid
+  const teamId = subscription?.metadata?.teamId ?? uid
+  const subscriptionId = subscription?.id
+  if (typeof uid !== 'string' || !uid || !subscriptionId) {
+    throw Object.assign(new Error('incomplete-event'), { status: 400 })
+  }
+  const status =
+    type === 'subscription.canceled' || type === 'subscription.revoked'
+      ? 'canceled'
+      : type === 'subscription.past_due'
+        ? 'past_due'
+        : 'active'
+  const eventId =
+    headers['webhook-id'] ??
+    headers['Webhook-Id'] ??
+    `${type}:${subscriptionId}:${status}:${subscription?.current_period_end ?? ''}`
+  return {
+    kind: 'team',
+    uid,
+    teamId: String(teamId),
+    eventId: String(eventId),
+    subscriptionId: String(subscriptionId),
+    status,
+    currentPeriodEnd:
+      typeof subscription?.current_period_end === 'string'
+        ? subscription.current_period_end
+        : null,
+    provider: 'polar',
+  }
+}
+
 export function createPolar({
   accessToken,
   productId,
   customProductId,
+  teamProductId,
   products = {},
   webhookSecret,
   server = 'production',
@@ -78,9 +121,12 @@ export function createPolar({
       .filter(([, id]) => typeof id === 'string' && id)
       .map(([pack, id]) => [Number(pack), id])
   )
-  if (!accessToken || (!productId && !customProductId && Object.keys(byPack).length === 0)) {
+  if (
+    !accessToken ||
+    (!productId && !customProductId && !teamProductId && Object.keys(byPack).length === 0)
+  ) {
     throw new Error(
-      'polar: faltan POLAR_ACCESS_TOKEN y POLAR_CUSTOM_PRODUCT_ID (o POLAR_PRODUCT_1/5/20)'
+      'polar: faltan POLAR_ACCESS_TOKEN y POLAR_CUSTOM_PRODUCT_ID (o POLAR_PRODUCT_1/5/20, POLAR_TEAM_PRODUCT_ID)'
     )
   }
   if (!webhookSecret) throw new Error('polar: falta POLAR_WEBHOOK_SECRET')
@@ -135,6 +181,45 @@ export function createPolar({
         throw new Error('polar: la sesión no trajo una URL https')
       }
       return { url, id: String(payload?.id ?? '') }
+    },
+
+    /**
+     * Suscripción del plan Equipo: producto recurrente de $12/mes. El `teamId`
+     * viaja en el metadata para que el webhook sepa qué equipo activar, y el
+     * `external_customer_id` es el uid del dueño (un cliente Polar por cuenta).
+     */
+    async createTeamSession({ uid, email, teamId, successUrl }) {
+      if (!teamProductId) throw new Error('polar: falta POLAR_TEAM_PRODUCT_ID')
+      if (typeof uid !== 'string' || !uid) throw new Error('polar: falta uid')
+      if (typeof teamId !== 'string' || !teamId) throw new Error('polar: falta teamId')
+
+      const response = await fetchImpl(`${apiBase}/checkouts/`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          products: [teamProductId],
+          allow_discount_codes: false,
+          metadata: { uid, teamId, kind: 'team' },
+          external_customer_id: uid,
+          ...(email ? { customer_email: email } : {}),
+          ...(successUrl ? { success_url: successUrl } : {}),
+        }),
+      })
+
+      if (!response.ok) {
+        const detail = await response.text().catch(() => '')
+        throw new Error(`polar team checkout ${response.status}: ${detail.slice(0, 200)}`)
+      }
+      const payload = await response.json()
+      const url = payload?.url
+      if (typeof url !== 'string' || !/^https:\/\//.test(url)) {
+        throw new Error('polar: la sesión no trajo una URL https')
+      }
+      return { url, id: String(payload?.id ?? ''), teamId }
     },
 
     /** Crea el cliente en Polar si todavía no existe; devuelve su id. */
@@ -207,11 +292,19 @@ export function createPolar({
         throw Object.assign(new Error('invalid-json'), { status: 400 })
       }
 
-      const type = event?.type
+      const type = String(event?.type ?? '')
+      if (type.startsWith('subscription.')) {
+        return parseSubscription(type, event, headers)
+      }
       if (type !== 'order.paid') {
-        return { ignored: true, eventName: String(type ?? '') }
+        return { ignored: true, eventName: type }
       }
       const order = event?.data ?? {}
+      // El primer cobro de una suscripción de equipo también llega como
+      // `order.paid`: acreditar ese monto al saldo sería regalar el plan.
+      if (order?.metadata?.kind === 'team') {
+        return { ignored: true, eventName: type, reason: 'team-order' }
+      }
       const uid = order?.metadata?.uid
       const eventId = order?.id
       const net = Number(order?.net_amount)

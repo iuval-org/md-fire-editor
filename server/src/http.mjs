@@ -1,6 +1,6 @@
 // Router del proxy: sin framework, sin dependencias, testeable con objetos
 // request/response falsos o con el servidor HTTP real.
-import { creditTopUp } from './billing.mjs'
+import { activateTeamSubscription, creditTopUp, linkTeamPayer } from './billing.mjs'
 import {
   MAX_TOP_UP_USD,
   MIN_TOP_UP_USD,
@@ -8,6 +8,7 @@ import {
   describeAccount,
   executeNoteOperation,
 } from './core.mjs'
+import { TEAM_MAX_SEATS, TEAM_PRICE_USD } from './teams.mjs'
 
 const MAX_BODY_BYTES = 1024 * 1024
 
@@ -156,7 +157,12 @@ export function createProxyHandler({
           json(res, 200, { ok: true, ignored: true, event: event.eventName }, cors)
           return
         }
-        const result = await creditTopUp(store, { ...event, now: now() })
+        // Un evento de suscripción activa el plan Equipo; una orden acredita
+        // saldo. El `kind` lo decide el proveedor (polar.mjs), no el cuerpo.
+        const result =
+          event.kind === 'team'
+            ? await activateTeamSubscription(store, { ...event, now: now() })
+            : await creditTopUp(store, { ...event, now: now() })
         json(res, 200, result, cors)
         return
       }
@@ -205,6 +211,33 @@ export function createProxyHandler({
           returnUrl: safeReturnUrl(payload.returnUrl, allowedOrigins),
         })
         json(res, 200, session, cors)
+        return
+      }
+
+      // Plan Equipo (D14): $12/mes hasta 5 personas. El equipo lo crea el
+      // dueño en Firestore (las reglas validan los invariantes); acá se marca
+      // quién paga y se abre la suscripción recurrente del MoR.
+      if (path === '/v1/team/checkout') {
+        if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        if (!checkout) throw new HttpError(503, 'checkout-not-configured')
+        const raw = await readBody(req)
+        const payload = parseJson(raw)
+        const teamId =
+          typeof payload.teamId === 'string' && payload.teamId ? payload.teamId : identity.uid
+        const linked = await linkTeamPayer(store, { teamId, uid: identity.uid, now: now() })
+        if (!linked.ok) throw new HttpError(linked.status ?? 400, linked.error)
+        const session = await checkout.createTeamSession({
+          uid: identity.uid,
+          email: identity.email,
+          teamId,
+          successUrl: safeReturnUrl(payload.successUrl, allowedOrigins),
+        })
+        json(
+          res,
+          200,
+          { ...session, teamId, priceUsd: TEAM_PRICE_USD, maxSeats: TEAM_MAX_SEATS },
+          cors
+        )
         return
       }
 

@@ -17,6 +17,7 @@ function buildCheckout() {
     POLAR_ACCESS_TOKEN,
     POLAR_PRODUCT_ID,
     POLAR_CUSTOM_PRODUCT_ID,
+    POLAR_TEAM_PRODUCT_ID,
     POLAR_WEBHOOK_SECRET,
     POLAR_SERVER,
   } = process.env
@@ -26,6 +27,8 @@ function buildCheckout() {
     accessToken: POLAR_ACCESS_TOKEN,
     productId: POLAR_PRODUCT_ID,
     customProductId: POLAR_CUSTOM_PRODUCT_ID,
+    // Suscripción recurrente del plan Equipo ($12/mes, hasta 5 seats).
+    teamProductId: POLAR_TEAM_PRODUCT_ID,
     products: Object.fromEntries(
       [1, 5, 20]
         .map((pack) => [pack, process.env[`POLAR_PRODUCT_${pack}`]])
