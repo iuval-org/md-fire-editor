@@ -18,6 +18,7 @@ import {
 } from '../lib/notes'
 import { publishOwnDirectoryEntry } from '../lib/directory'
 import { subscribeMyAgents, type Agent } from '../lib/agents'
+import { subscribeTeam, type Team } from '../lib/team'
 import { fetchIsAdmin } from '../lib/admin'
 import { isLocalMode, LOCAL_UID } from '../lib/localStore'
 import { t } from '../i18n/index.ts'
@@ -320,4 +321,30 @@ export function useAgents(uid: string | undefined) {
   }, [uid])
 
   return { agents, error }
+}
+
+/**
+ * El equipo del que esta cuenta es miembro (dueña o invitada). Un equipo por
+ * dueño; el listener trae seats y estado del plan en vivo (D14).
+ */
+export function useTeam(uid: string | undefined) {
+  const [team, setTeam] = useState<Team | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!uid || !isFirebaseReady()) {
+      setTeam(null)
+      return
+    }
+    return subscribeTeam(
+      uid,
+      (next) => {
+        setTeam(next)
+        setError(null)
+      },
+      (message) => setError(message)
+    )
+  }, [uid])
+
+  return { team, error }
 }
