@@ -8,7 +8,9 @@
 // It reads `src/index.css` as text on purpose: computed styles cannot see a
 // declaration that never applies to a mounted element, and most of the sheet is
 // dialogs, menus and phones.
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8')
@@ -163,5 +165,90 @@ describe('the spacing ladder', () => {
     // would survive a change to `--sidebar-w` and leave the pane misaligned.
     expect(css).toMatch(/margin-left: calc\(-1 \* var\(--rail-w, 44px\)\);/)
     expect(css).toMatch(/margin-left: calc\(-1 \* var\(--sidebar-w, 240px\)\);/)
+  })
+})
+
+/**
+ * The icon ladder (DESIGN §4, "Icons").
+ *
+ * Lucide icons had drifted to nine sizes (10 through 18), the same continuum of
+ * optical corrections the type scale once was. One step per job, and the
+ * container sets the ceiling:
+ *
+ *   12 - marks or dismisses something inside a dense line: tree marks, chevrons,
+ *        the X inside a tab (.tab-close), and the X that clears a filter or
+ *        removes a property, even in a 28px icon-btn--sm (PaneBar, NotePanels)
+ *   14 - a standalone control: menu items, labelled buttons, standalone 28px
+ *        icon-btn--sm buttons, and the X that closes a pane, a band, a notice or
+ *        a mobile sheet and the tabs it lists (FirstVisitBand, Sidebar, MobileBar)
+ *   16 - a tool: 32px icon buttons (or 30px header ones), the editor toolbar, a
+ *        dialog row's leading tile and its trailing chevron
+ *   18 - a 44px phone-chrome navigation control: the phone bar's floating buttons
+ *        and the mobile settings back button (.settings-back); other touch
+ *        targets keep their tier when they grow to 44px
+ */
+describe('icons keep their ladder', () => {
+  const ICON_SIZES = ['12', '14', '16', '18']
+
+  it('sizes every lucide icon on one of four steps', () => {
+    const offenders: string[] = []
+    let count = 0
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name)
+        if (entry.isDirectory()) walk(path)
+        else if (/\.tsx$/.test(entry.name)) {
+          const source = readFileSync(path, 'utf8')
+          const icons = new Set<string>()
+          for (const imp of source.matchAll(/import\s*(?!type\b)\{([^}]+)\}\s*from\s*['"]lucide-react['"]/g)) {
+            for (const spec of imp[1].split(',')) {
+              const trimmed = spec.trim()
+              if (!trimmed || /^type\s+/.test(trimmed)) continue
+              const parts = trimmed.split(/\s+as\s+/)
+              icons.add(parts[parts.length - 1].trim())
+            }
+          }
+          if (icons.size === 0) continue
+          const names = [...icons].sort((a, b) => b.length - a.length).join('|')
+          const startRe = new RegExp(`<(${names})(?=[\\s/>])`, 'g')
+          for (const match of source.matchAll(startRe)) {
+            const tag = match[1]
+            let i = match.index! + match[0].length
+            let depth = 0
+            let quote: string | null = null
+            while (i < source.length) {
+              const ch = source[i]
+              if (quote) {
+                if (ch === '\\') {
+                  i += 2
+                  continue
+                }
+                if (ch === quote) quote = null
+              } else if (ch === '"' || ch === "'") {
+                quote = ch
+              } else if (ch === '{') {
+                depth++
+              } else if (ch === '}') {
+                depth = Math.max(0, depth - 1)
+              } else if (ch === '>' && depth === 0) {
+                break
+              }
+              i++
+            }
+            const attrs = source.slice(match.index! + match[0].length, i)
+            count++
+            const sizeMatch = attrs.match(/\bsize=\{([^}]+)\}/)
+            if (!sizeMatch) {
+              offenders.push(`${path}: <${tag} /> has no size`)
+            } else if (!ICON_SIZES.includes(sizeMatch[1].trim())) {
+              offenders.push(`${path}: <${tag} size={${sizeMatch[1]}}>`)
+            }
+          }
+        }
+      }
+    }
+    walk(fileURLToPath(new URL('../src', import.meta.url)))
+    expect(count).toBeGreaterThan(150)
+    expect(offenders).toEqual([])
   })
 })

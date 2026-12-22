@@ -76,7 +76,7 @@ export function NotePanels({
           onClick={() => setTagsOpen((v) => !v)}
           aria-expanded={tagsOpen}
         >
-          <ChevronRight size={11} className={`chev${tagsOpen ? ' open' : ''}`} />
+          <ChevronRight size={12} className={`chev${tagsOpen ? ' open' : ''}`} />
           {plural(tags.length, {
             one: t('note.tagOne'),
             many: t('note.tagMany'),
@@ -102,7 +102,7 @@ export function NotePanels({
           onClick={() => setPropsOpen((v) => !v)}
           aria-expanded={propsOpen}
         >
-          <ChevronRight size={11} className={`chev${propsOpen ? ' open' : ''}`} />
+          <ChevronRight size={12} className={`chev${propsOpen ? ' open' : ''}`} />
           {plural(properties.length, {
             one: t('note.propertyOne'),
             many: t('note.propertyMany'),
@@ -220,7 +220,7 @@ export function NotePanels({
                 onClick={addProperty}
                 disabled={!newKey.trim()}
               >
-                <Plus size={13} />
+                <Plus size={14} />
               </button>
             </div>
           )}

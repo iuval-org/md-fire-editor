@@ -3,9 +3,8 @@ import {
   Bell,
   ChevronRight,
   FolderPlus,
-  Frame,
   Inbox,
-  SquareDashed,
+  Workflow,
   Link2,
   MoreHorizontal,
   PanelLeftClose,
@@ -668,11 +667,11 @@ export function Sidebar({
               canvas or a shared note hangs its glyph there instead of pushing its
               title right. */}
           <span className="file-mark" aria-hidden="true">
-            {note.kind === 'canvas' ? <Frame size={10} /> : shared ? <Link2 size={10} /> : null}
+            {note.kind === 'canvas' ? <Workflow size={12} /> : shared ? <Link2 size={12} /> : null}
           </span>
           <span className="file-name">
             {shared && note.kind === 'canvas' && (
-              <Link2 size={10} style={{ marginRight: 4, opacity: 0.55, verticalAlign: 'middle' }} />
+              <Link2 size={12} style={{ marginRight: 4, opacity: 0.55, verticalAlign: 'middle' }} />
             )}
             {title}
           </span>
@@ -701,13 +700,13 @@ export function Sidebar({
       <div className="sidebar-head">
         <span className="sidebar-title">FireMD</span>
         <button className="icon-btn" onClick={() => onNewNote()} aria-label={t('sidebar.newNote')} title={t('sidebar.newNote')}>
-          <Plus size={15} />
+          <Plus size={16} />
         </button>
         <button className="icon-btn" onClick={onNewFolder} aria-label={t('sidebar.newFolder')} title={t('sidebar.newFolder')}>
-          <FolderPlus size={15} />
+          <FolderPlus size={16} />
         </button>
         <button className="icon-btn" onClick={onNewCanvas} aria-label={t('sidebar.newCanvas')} title={t('sidebar.newCanvas')}>
-          <SquareDashed size={15} />
+          <Workflow size={16} />
         </button>
         <button
           className="icon-btn"
@@ -715,7 +714,7 @@ export function Sidebar({
           aria-label={isMobile ? t('sidebar.closePanel') : t('sidebar.hidePanel')}
           title={isMobile ? t('sidebar.closePanel') : t('sidebar.hidePanel')}
         >
-          <PanelLeftClose size={15} />
+          <PanelLeftClose size={16} />
         </button>
       </div>
 
@@ -725,7 +724,7 @@ export function Sidebar({
           onClick={onSearch}
           title={t('sidebar.searchHint')}
         >
-          <Search size={12} aria-hidden="true" />
+          <Search size={14} aria-hidden="true" />
           <span className="sidebar-search-label">{t('sidebar.search')}</span>
         </button>
       )}
@@ -740,7 +739,7 @@ export function Sidebar({
               aria-controls="tag-tree"
               title={tagsOpen ? t('sidebar.hideTags') : t('sidebar.showTags')}
             >
-              <ChevronRight size={11} className={`chev${tagsOpen ? ' open' : ''}`} />
+              <ChevronRight size={12} className={`chev${tagsOpen ? ' open' : ''}`} />
               <span className="sidebar-section-label">{t('sidebar.tags')}</span>
               <span className="tag-panel-count">{tagTree.length}</span>
             </button>
@@ -869,7 +868,7 @@ export function Sidebar({
                       <span className="folder-name" title={node.path}>
                         {name}
                       </span>
-                      {shared && <Link2 size={10} style={{ opacity: 0.55, flexShrink: 0 }} />}
+                      {shared && <Link2 size={12} style={{ opacity: 0.55, flexShrink: 0 }} />}
                       {/* The separator is a text node, not a CSS gap: axe compares
                           the row's *visible text* with its accessible name, and
                           "Project 19" against "Project 1 9" is the mismatch
@@ -955,7 +954,7 @@ export function Sidebar({
           (`body.tree-dragging`), so the panel gains no chrome at rest. */}
       {folders.length > 0 && (
         <div className={`root-drop${rootOver ? ' root-drop--over' : ''}`} {...rootDropProps}>
-          <Inbox size={13} aria-hidden="true" />
+          <Inbox size={14} aria-hidden="true" />
           <span>{t('sidebar.dropRoot')}</span>
         </div>
       )}
@@ -968,7 +967,7 @@ export function Sidebar({
             <img className="avatar" src={photoURL} alt="" referrerPolicy="no-referrer" />
           ) : (
             <span className="avatar" aria-hidden="true">
-              {uid ? <User size={11} /> : null}
+              {uid ? <User size={12} /> : null}
             </span>
           )}
           <button
@@ -998,7 +997,7 @@ export function Sidebar({
               aria-expanded={openNotice === notice}
               title={notice}
             >
-              <Bell size={13} aria-hidden="true" />
+              <Bell size={14} aria-hidden="true" />
             </button>
           )}
           {notice && openNotice === notice && (
@@ -1013,7 +1012,7 @@ export function Sidebar({
                 aria-label={t('notice.dismiss')}
                 title={t('notice.dismiss')}
               >
-                <X size={13} />
+                <X size={14} />
               </button>
             </div>
           )}
@@ -1027,7 +1026,7 @@ export function Sidebar({
         >
           {/* The same gear the collapsed rail uses: this is the preferences
               entry, not a row's "more" menu. */}
-          <Settings size={15} />
+          <Settings size={14} />
         </button>
       </div>
 

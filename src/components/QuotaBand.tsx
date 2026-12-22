@@ -82,7 +82,7 @@ export function QuotaBand({
 
   return (
     <div className="quota-band" role="region" aria-label={t('quotaBand.label')}>
-      <Icon className="quota-band-icon" size={13} aria-hidden="true" />
+      <Icon className="quota-band-icon" size={12} aria-hidden="true" />
       <p className="quota-band-text">{message}</p>
       <div className="quota-band-actions">
         {state === 'email-unverified' && (

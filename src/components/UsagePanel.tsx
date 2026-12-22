@@ -633,7 +633,7 @@ export function UsagePanel({
               </div>
               {planActive && onManageSubscription && (
                 <button className="btn ghost" onClick={() => void runPlanAction(onManageSubscription)}>
-                  <CalendarClock size={13} /> {t('usage.plan.manage')}
+                  <CalendarClock size={14} /> {t('usage.plan.manage')}
                 </button>
               )}
             </div>
@@ -810,7 +810,7 @@ export function UsagePanel({
               </button>
             )}
             <button className="btn ghost" onClick={onRefreshDiagnostics}>
-              <RefreshCw size={13} />
+              <RefreshCw size={14} />
               {t('usage.diagnostics.refresh')}
             </button>
           </div>

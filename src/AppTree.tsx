@@ -2306,7 +2306,7 @@ function AppTree() {
     {
       id: 'account',
       label: t('settings.tabs.account'),
-      icon: <User size={15} />,
+      icon: <User size={16} />,
       hint: guest ? t('account.guestSubtitle') : viewer.email ?? undefined,
       content: (
         <div className="settings-section">
@@ -2398,14 +2398,14 @@ function AppTree() {
     {
       id: 'appearance',
       label: t('settings.tabs.appearance'),
-      icon: <Palette size={15} />,
+      icon: <Palette size={16} />,
       hint: t('settings.hints.appearance'),
       content: <ThemePanel />,
     },
     {
       id: 'language',
       label: t('settings.tabs.language'),
-      icon: <Languages size={15} />,
+      icon: <Languages size={16} />,
       hint: t('settings.hints.language'),
       content: (
         <div className="settings-section">
@@ -2416,7 +2416,7 @@ function AppTree() {
     {
       id: 'order',
       label: t('settings.tabs.order'),
-      icon: <ArrowDownWideNarrow size={15} />,
+      icon: <ArrowDownWideNarrow size={16} />,
       hint: t('settings.hints.order'),
       content: (
         <div className="settings-section">
@@ -2434,7 +2434,7 @@ function AppTree() {
           {
             id: 'usage',
             label: t('settings.tabs.usage'),
-            icon: <Activity size={15} />,
+            icon: <Activity size={16} />,
             hint: t('settings.hints.usage'),
             content: (
               <UsagePanel
@@ -2490,7 +2490,7 @@ function AppTree() {
           {
             id: 'team',
             label: t('settings.tabs.team'),
-            icon: <Users size={15} />,
+            icon: <Users size={16} />,
             hint: t('settings.hints.team'),
             content: (
               <TeamPanel
@@ -2519,7 +2519,7 @@ function AppTree() {
           {
             id: 'agents',
             label: t('settings.tabs.agents'),
-            icon: <Bot size={15} />,
+            icon: <Bot size={16} />,
             hint: t('settings.hints.agents'),
             content: (
               <AgentsPanel
@@ -2538,7 +2538,7 @@ function AppTree() {
     {
       id: 'vault',
       label: t('settings.tabs.vault'),
-      icon: <HardDrive size={15} />,
+      icon: <HardDrive size={16} />,
       hint: t('settings.hints.vault'),
       content: (
         <div className="settings-section">
