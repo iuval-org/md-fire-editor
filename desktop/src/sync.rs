@@ -20,8 +20,9 @@ use crate::backend::{title_from_markdown, Backend};
 use crate::error::Result;
 use crate::model::{etag_of, NoteKind};
 use crate::vault::{
-    conflict_path, content_hash, file_mtime_ms, from_slash, is_conflict_copy, list_markdown,
-    read_manifest, safe_name, stamp_now, write_manifest, Manifest, ManifestEntry,
+    conflict_path, content_hash, file_mtime_ms, from_slash, is_conflict_copy, list_attachments,
+    list_markdown, mime_for_attachment, read_manifest, safe_name, stamp_now, write_manifest,
+    AttachmentManifestEntry, Manifest, ManifestEntry,
 };
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -150,6 +151,40 @@ pub fn pull(backend: &dyn Backend, dir: &Path, prune: bool) -> Result<PullReport
             continue;
         }
         next.insert(path, entry.clone());
+    }
+
+    // Sincronización de adjuntos binarios (imágenes, PDFs) desde la nube.
+    for note in &notes {
+        let Ok(atts) = backend.list_attachments(&note.id) else {
+            continue;
+        };
+        for att in atts {
+            let short = &att.hash[..att.hash.len().min(12)];
+            let rel = format!("attachments/{}", safe_name(&att.name, short));
+            let full = dir.join(from_slash(&rel));
+            if let Some(prev) = manifest.attachments.get(&rel) {
+                if prev.hash == att.hash && full.exists() {
+                    next.attachments.insert(rel, prev.clone());
+                    continue;
+                }
+            }
+            if let Ok(Some(bytes)) = backend.download_attachment(&note.id, &att.hash) {
+                if let Some(parent) = full.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(&full, &bytes)?;
+                next.attachments.insert(
+                    rel.clone(),
+                    AttachmentManifestEntry {
+                        note_id: note.id.clone(),
+                        hash: att.hash,
+                        path: rel,
+                        bytes: bytes.len(),
+                        mtime: file_mtime_ms(&full),
+                    },
+                );
+            }
+        }
     }
 
     write_manifest(dir, &next)?;
@@ -281,6 +316,50 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
                     }
                     Err(error) => report.errors.push(format!("{path}: {error}")),
                 }
+            }
+        }
+    }
+
+    // Adjuntos binarios locales → nube (usando la primera nota del manifiesto).
+    if let Some(anchor_note_id) = manifest.files.values().next().map(|entry| entry.id.clone()) {
+        for rel in list_attachments(dir)? {
+            let full = dir.join(from_slash(&rel));
+            let bytes = match fs::read(&full) {
+                Ok(bytes) if !bytes.is_empty() && bytes.len() <= 10 * 1024 * 1024 => bytes,
+                _ => continue,
+            };
+            let sha = {
+                use sha2::{Digest, Sha256};
+                Sha256::digest(&bytes)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            };
+            if manifest
+                .attachments
+                .get(&rel)
+                .map(|entry| entry.hash == sha)
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let name = rel.rsplit('/').next().unwrap_or(&rel);
+            let mime = mime_for_attachment(name);
+            match backend.upload_attachment(&anchor_note_id, name, mime, &bytes) {
+                Ok(Some(uploaded)) => {
+                    manifest.attachments.insert(
+                        rel.clone(),
+                        AttachmentManifestEntry {
+                            note_id: anchor_note_id.clone(),
+                            hash: uploaded.hash,
+                            path: rel,
+                            bytes: bytes.len(),
+                            mtime: file_mtime_ms(&full),
+                        },
+                    );
+                }
+                Ok(None) => {}
+                Err(error) => report.errors.push(format!("{rel}: {error}")),
             }
         }
     }

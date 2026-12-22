@@ -12,6 +12,14 @@ use crate::firestore::{Document, Query, RestStore, Transform, Value, Write};
 use crate::model::{etag_of, Folder, NoteBody, NoteKind, NoteMeta, NoteWrite};
 use crate::tags::extract_tags;
 
+#[derive(Debug, Clone)]
+pub struct AttachmentInfo {
+    pub hash: String,
+    pub name: String,
+    pub content_type: String,
+    pub bytes: usize,
+}
+
 pub trait Backend {
     fn uid(&self) -> &str;
     fn folders(&self) -> Result<Vec<Folder>>;
@@ -33,6 +41,24 @@ pub trait Backend {
         body: &str,
         kind: NoteKind,
     ) -> Result<NoteWrite>;
+    /// Lists binary attachments linked to a note (via proxy when configured).
+    fn list_attachments(&self, _note_id: &str) -> Result<Vec<AttachmentInfo>> {
+        Ok(Vec::new())
+    }
+    /// Downloads raw bytes for an attachment linked to `note_id`.
+    fn download_attachment(&self, _note_id: &str, _hash: &str) -> Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
+    /// Uploads raw attachment bytes linked to `note_id`, returning its metadata.
+    fn upload_attachment(
+        &self,
+        _note_id: &str,
+        _name: &str,
+        _content_type: &str,
+        _bytes: &[u8],
+    ) -> Result<Option<AttachmentInfo>> {
+        Ok(None)
+    }
 }
 
 /// Límites y validación de cuerpos, iguales a `core.mjs`.

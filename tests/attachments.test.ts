@@ -1,0 +1,367 @@
+import { describe, expect, it } from 'vitest'
+import { EventEmitter } from 'node:events'
+import { createMemoryStore } from '../server/src/memory.mjs'
+import { STORAGE_LIMIT_BYTES, deleteNoteOperation } from '../server/src/core.mjs'
+import {
+  blobPathFor,
+  createMemoryBlobStore,
+  deleteAttachmentOperation,
+  getAttachmentOperation,
+  listAttachmentsOperation,
+  sha256Hex,
+  uploadAttachmentOperation,
+} from '../server/src/attachments.mjs'
+import { createProxyHandler } from '../server/src/http.mjs'
+import { parseInline } from '../src/lib/canvas/markdownCard'
+import { attachmentMarkdown, isAttachmentPath, isImagePath } from '../src/lib/attachments'
+import { rewriteAttachmentLinks } from '../src/lib/vault'
+
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4])
+const PDF_BYTES = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n')
+
+function seedBase() {
+  return createMemoryStore({
+    'notes/n1': {
+      ownerId: 'owner',
+      folderId: null,
+      aclSource: 'own',
+      memberIds: ['owner', 'viewer', 'editor'],
+      roles: { owner: 'owner', viewer: 'viewer', editor: 'editor' },
+      access: 'restricted',
+      title: 'Note 1',
+    },
+    'notes/n2': {
+      ownerId: 'owner',
+      folderId: 'f1',
+      aclSource: 'folder',
+      memberIds: ['owner'],
+      roles: { owner: 'owner' },
+      access: 'restricted',
+      title: 'Folder Note',
+    },
+    'folders/f1': {
+      ownerId: 'owner',
+      memberIds: ['owner', 'folder-viewer'],
+      roles: { owner: 'owner', 'folder-viewer': 'viewer' },
+      access: 'restricted',
+      name: 'Shared',
+    },
+    'allowance/owner': {
+      storageBytes: 0,
+    },
+  })
+}
+
+function invokeHandler(handler: ReturnType<typeof createProxyHandler>, reqOpts: {
+  method: string
+  url: string
+  headers?: Record<string, string>
+  body?: Buffer | string
+}) {
+  return new Promise<{ status: number; headers: Record<string, unknown>; body: Buffer }>((resolve) => {
+    const req = new EventEmitter() as EventEmitter & {
+      method: string
+      url: string
+      headers: Record<string, string>
+      destroy: () => void
+    }
+    req.method = reqOpts.method
+    req.url = reqOpts.url
+    req.headers = Object.fromEntries(
+      Object.entries(reqOpts.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v])
+    )
+    req.destroy = () => undefined
+
+    const chunks: Buffer[] = []
+    let status = 200
+    let headers: Record<string, unknown> = {}
+    const res = {
+      setHeader(k: string, v: unknown) {
+        headers[k.toLowerCase()] = v
+      },
+      writeHead(code: number, hdrs: Record<string, unknown>) {
+        status = code
+        for (const [k, v] of Object.entries(hdrs ?? {})) headers[k.toLowerCase()] = v
+      },
+      end(data?: Buffer | string) {
+        if (data) chunks.push(Buffer.isBuffer(data) ? data : Buffer.from(data))
+        resolve({ status, headers, body: Buffer.concat(chunks) })
+      },
+    }
+
+    void handler(req as never, res as never).then(() => {
+      if (chunks.length === 0 && status === 200 && !reqOpts.body) {
+        resolve({ status, headers, body: Buffer.alloc(0) })
+      }
+    })
+    process.nextTick(() => {
+      if (reqOpts.body) {
+        req.emit('data', Buffer.isBuffer(reqOpts.body) ? reqOpts.body : Buffer.from(reqOpts.body))
+      }
+      req.emit('end')
+    })
+  })
+}
+
+describe('attachment operations (proxy)', () => {
+  it('uploads, deduplicates, stores at attachments/{owner}/{hash}, and counts storageBytes', async () => {
+    const store = seedBase()
+    const blobStore = createMemoryBlobStore()
+
+    const first = await uploadAttachmentOperation(store, blobStore, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      bytes: PNG_BYTES,
+      name: 'photo.png',
+      contentType: 'image/png',
+    })
+    expect(first.ok).toBe(true)
+    const hash = sha256Hex(PNG_BYTES)
+    expect(first.hash).toBe(hash)
+    expect(first.deduplicated).toBe(false)
+    expect(first.storageBytes).toBe(PNG_BYTES.length)
+    expect(await blobStore.exists(blobPathFor('owner', hash))).toBe(true)
+
+    const allowanceAfterFirst = await store.readDoc('allowance/owner')
+    expect(allowanceAfterFirst.storageBytes).toBe(PNG_BYTES.length)
+
+    // Uploading the same bytes to another note of the same owner deduplicates.
+    const second = await uploadAttachmentOperation(store, blobStore, {
+      senderUid: 'owner',
+      noteId: 'n2',
+      bytes: PNG_BYTES,
+      name: 'photo-copy.png',
+      contentType: 'image/png',
+    })
+    expect(second.ok).toBe(true)
+    expect(second.deduplicated).toBe(true)
+    expect(second.storageBytes).toBe(PNG_BYTES.length)
+
+    const list = await listAttachmentsOperation(store, { senderUid: 'owner', noteId: 'n1' })
+    expect(list.ok).toBe(true)
+    expect(list.attachments).toHaveLength(1)
+    expect(list.attachments[0].name).toBe('photo.png')
+
+    // Deleting from n1 leaves the blob because n2 still references it.
+    const del1 = await deleteAttachmentOperation(store, blobStore, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      hash,
+    })
+    expect(del1.ok).toBe(true)
+    expect(del1.freedBytes).toBe(0)
+    expect(await blobStore.exists(blobPathFor('owner', hash))).toBe(true)
+
+    // Deleting from n2 drops refCount to 0, deletes the blob, and frees storageBytes.
+    const del2 = await deleteAttachmentOperation(store, blobStore, {
+      senderUid: 'owner',
+      noteId: 'n2',
+      hash,
+    })
+    expect(del2.ok).toBe(true)
+    expect(del2.freedBytes).toBe(PNG_BYTES.length)
+    expect(await blobStore.exists(blobPathFor('owner', hash))).toBe(false)
+    expect((await store.readDoc('allowance/owner')).storageBytes).toBe(0)
+  })
+
+  it('enforces note and folder ACLs on upload, list, and download', async () => {
+    const store = seedBase()
+    const blobStore = createMemoryBlobStore()
+
+    // Viewer cannot upload.
+    const deniedUpload = await uploadAttachmentOperation(store, blobStore, {
+      senderUid: 'viewer',
+      noteId: 'n1',
+      bytes: PDF_BYTES,
+      name: 'doc.pdf',
+      contentType: 'application/pdf',
+    })
+    expect(deniedUpload.ok).toBe(false)
+    expect(deniedUpload.status).toBe(403)
+
+    // Editor can upload to note owned by owner (billed to owner).
+    const editorUpload = await uploadAttachmentOperation(store, blobStore, {
+      senderUid: 'editor',
+      noteId: 'n1',
+      bytes: PDF_BYTES,
+      name: 'doc.pdf',
+      contentType: 'application/pdf',
+    })
+    expect(editorUpload.ok).toBe(true)
+    expect((await store.readDoc('allowance/owner')).storageBytes).toBe(PDF_BYTES.length)
+
+    // Viewer can read attachment linked to n1.
+    const viewerGet = await getAttachmentOperation(store, blobStore, {
+      senderUid: 'viewer',
+      noteId: 'n1',
+      hash: editorUpload.hash,
+    })
+    expect(viewerGet.ok).toBe(true)
+
+    // Outsider cannot read.
+    const outsiderGet = await getAttachmentOperation(store, blobStore, {
+      senderUid: 'stranger',
+      noteId: 'n1',
+      hash: editorUpload.hash,
+    })
+    expect(outsiderGet.ok).toBe(false)
+    expect(outsiderGet.status).toBe(403)
+
+    // Folder viewer cannot probe hash belonging to n1 via n2.
+    const crossNote = await getAttachmentOperation(store, blobStore, {
+      senderUid: 'folder-viewer',
+      noteId: 'n2',
+      hash: editorUpload.hash,
+    })
+    expect(crossNote.ok).toBe(false)
+    expect(crossNote.status).toBe(404)
+  })
+
+  it('rejects uploads with 402 storage-over when over limit without balance', async () => {
+    const store = createMemoryStore({
+      'notes/n1': {
+        ownerId: 'owner',
+        memberIds: ['owner'],
+        roles: { owner: 'owner' },
+        access: 'restricted',
+      },
+      'allowance/owner': {
+        storageBytes: STORAGE_LIMIT_BYTES - 4,
+      },
+    })
+    const blobStore = createMemoryBlobStore()
+
+    const refused = await uploadAttachmentOperation(store, blobStore, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      bytes: PNG_BYTES,
+      name: 'too-big.png',
+      contentType: 'image/png',
+    })
+    expect(refused.ok).toBe(false)
+    expect(refused.status).toBe(402)
+    expect(refused.error).toBe('storage-over')
+    expect(blobStore.objects.size).toBe(0)
+
+    // Positive balance allows going over 100 MB (matching body rules).
+    await store.runTransaction(async (tx) => {
+      tx.set('credits/owner', { balanceUsd: 5 })
+      return { ok: true }
+    })
+    const allowed = await uploadAttachmentOperation(store, blobStore, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      bytes: PNG_BYTES,
+      name: 'allowed.png',
+      contentType: 'image/png',
+    })
+    expect(allowed.ok).toBe(true)
+  })
+
+  it('frees unreferenced attachment bytes when deleting a note', async () => {
+    const store = seedBase()
+    const blobStore = createMemoryBlobStore()
+    const uploaded = await uploadAttachmentOperation(store, blobStore, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      bytes: PNG_BYTES,
+      name: 'diagram.png',
+      contentType: 'image/png',
+    })
+    expect(uploaded.ok).toBe(true)
+
+    const deleted = await deleteNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      blobStore,
+    })
+    expect(deleted.ok).toBe(true)
+    expect(deleted.freedBytes).toBe(PNG_BYTES.length)
+    expect(await blobStore.exists(blobPathFor('owner', uploaded.hash))).toBe(false)
+    expect((await store.readDoc('allowance/owner')).storageBytes).toBe(0)
+  })
+
+  it('serves upload/list/download/delete over HTTP with nosniff', async () => {
+    const store = seedBase()
+    const blobStore = createMemoryBlobStore()
+    const handler = createProxyHandler({
+      store,
+      blobStore,
+      verifyIdToken: async (token: string) => ({ uid: token }),
+    })
+
+    const uploadRes = await invokeHandler(handler, {
+      method: 'POST',
+      url: '/api/v1/notes/n1/attachments',
+      headers: {
+        Authorization: 'Bearer owner',
+        'Content-Type': 'image/png',
+        'X-Attachment-Name': 'hero.png',
+      },
+      body: PNG_BYTES,
+    })
+    expect(uploadRes.status).toBe(200)
+    const uploaded = JSON.parse(uploadRes.body.toString('utf8'))
+    expect(uploaded.url).toBe(`/api/v1/notes/n1/attachments/${uploaded.hash}`)
+
+    const getRes = await invokeHandler(handler, {
+      method: 'GET',
+      url: uploaded.url,
+      headers: { Authorization: 'Bearer viewer' },
+    })
+    expect(getRes.status).toBe(200)
+    expect(getRes.headers['x-content-type-options']).toBe('nosniff')
+    expect(getRes.body.equals(PNG_BYTES)).toBe(true)
+
+    const delRes = await invokeHandler(handler, {
+      method: 'DELETE',
+      url: uploaded.url,
+      headers: { Authorization: 'Bearer owner' },
+    })
+    expect(delRes.status).toBe(200)
+    expect(JSON.parse(delRes.body.toString('utf8')).freedBytes).toBe(PNG_BYTES.length)
+  })
+})
+
+describe('markdown, canvas, and link helpers', () => {
+  it('detects supported binary attachment paths and formats standard markdown', () => {
+    expect(isAttachmentPath('assets/diagram.png')).toBe(true)
+    expect(isAttachmentPath('docs/spec.pdf')).toBe(true)
+    expect(isImagePath('photo.webp')).toBe(true)
+    expect(isImagePath('spec.pdf')).toBe(false)
+    expect(
+      attachmentMarkdown({
+        name: 'diagram.png',
+        url: '/api/v1/notes/n1/attachments/abc',
+        contentType: 'image/png',
+      })
+    ).toBe('![diagram.png](/api/v1/notes/n1/attachments/abc)')
+    expect(
+      attachmentMarkdown({
+        name: 'spec.pdf',
+        url: '/api/v1/notes/n1/attachments/def',
+        contentType: 'application/pdf',
+      })
+    ).toBe('[spec.pdf](/api/v1/notes/n1/attachments/def)')
+  })
+
+  it('parses markdown images inside canvas cards', () => {
+    const inlines = parseInline('See ![pic](https://example.com/a.png) here')
+    expect(inlines).toEqual([
+      { kind: 'text', text: 'See ' },
+      { kind: 'image', alt: 'pic', src: 'https://example.com/a.png' },
+      { kind: 'text', text: ' here' },
+    ])
+  })
+
+  it('rewrites Obsidian embeds and markdown links bidirectionally', () => {
+    const toProxy = new Map([['foto.png', '/api/v1/notes/n1/attachments/deadbeef']])
+    expect(rewriteAttachmentLinks('![[foto.png]] and ![](Adjuntos/foto.png)', toProxy)).toBe(
+      '![foto.png](/api/v1/notes/n1/attachments/deadbeef) and ![](/api/v1/notes/n1/attachments/deadbeef)'
+    )
+    const toLocal = new Map([['/api/v1/notes/n1/attachments/deadbeef', 'attachments/foto.png']])
+    expect(
+      rewriteAttachmentLinks('![foto.png](/api/v1/notes/n1/attachments/deadbeef)', toLocal)
+    ).toBe('![foto.png](attachments/foto.png)')
+  })
+})

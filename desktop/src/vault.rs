@@ -149,11 +149,24 @@ fn default_version() -> u32 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentManifestEntry {
+    #[serde(rename = "noteId")]
+    pub note_id: String,
+    pub hash: String,
+    pub path: String,
+    pub bytes: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mtime: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     #[serde(default = "default_version")]
     pub version: u32,
     #[serde(default)]
     pub files: BTreeMap<String, ManifestEntry>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attachments: BTreeMap<String, AttachmentManifestEntry>,
 }
 
 impl Default for Manifest {
@@ -161,6 +174,7 @@ impl Default for Manifest {
         Self {
             version: 1,
             files: BTreeMap::new(),
+            attachments: BTreeMap::new(),
         }
     }
 }
@@ -203,12 +217,20 @@ pub fn write_manifest(root: &Path, manifest: &Manifest) -> Result<()> {
 /// Archivos sincronizables: `.md` y `.canvas`, nunca dentro de carpetas ocultas.
 pub fn list_markdown(root: &Path) -> Result<Vec<String>> {
     let mut found = Vec::new();
-    walk(root, root, &mut found)?;
+    walk(root, root, &mut found, is_syncable)?;
     found.sort();
     Ok(found)
 }
 
-fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) -> Result<()> {
+/// Adjuntos binarios sincronizables (imágenes, PDFs), nunca dentro de carpetas ocultas.
+pub fn list_attachments(root: &Path) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    walk(root, root, &mut found, is_attachment)?;
+    found.sort();
+    Ok(found)
+}
+
+fn walk(dir: &Path, base: &Path, out: &mut Vec<String>, predicate: fn(&str) -> bool) -> Result<()> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(_) => return Ok(()),
@@ -224,8 +246,8 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) -> Result<()> {
             Err(_) => continue,
         };
         if file_type.is_dir() {
-            walk(&path, base, out)?;
-        } else if is_syncable(&name) {
+            walk(&path, base, out, predicate)?;
+        } else if predicate(&name) {
             if let Ok(relative) = path.strip_prefix(base) {
                 out.push(to_slash(relative));
             }
@@ -237,6 +259,40 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) -> Result<()> {
 pub fn is_syncable(name: &str) -> bool {
     let lower = name.to_lowercase();
     lower.ends_with(".md") || lower.ends_with(".canvas")
+}
+
+pub fn is_attachment(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    [
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".bmp", ".ico", ".pdf",
+    ]
+    .iter()
+    .any(|ext| lower.ends_with(ext))
+}
+
+pub fn mime_for_attachment(name: &str) -> &'static str {
+    let lower = name.to_lowercase();
+    if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".avif") {
+        "image/avif"
+    } else if lower.ends_with(".svg") {
+        "image/svg+xml"
+    } else if lower.ends_with(".bmp") {
+        "image/bmp"
+    } else if lower.ends_with(".ico") {
+        "image/x-icon"
+    } else if lower.ends_with(".pdf") {
+        "application/pdf"
+    } else {
+        "application/octet-stream"
+    }
 }
 
 /// Un `.conflicto-…` es trabajo local sin resolver: no se sube como nota nueva.
