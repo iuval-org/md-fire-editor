@@ -17,6 +17,7 @@ import {
 import { en } from '../src/i18n/en.ts'
 import { es } from '../src/i18n/es.ts'
 import { fr } from '../src/i18n/fr.ts'
+import { it as italian } from '../src/i18n/it.ts'
 import { pt } from '../src/i18n/pt.ts'
 
 describe('t', () => {
@@ -96,6 +97,7 @@ describe('Spanish catalogue', () => {
       en: 'English',
       es: 'Español',
       fr: 'Français',
+      it: 'Italiano',
       pt: 'Português (Brasil)',
     })
   })
@@ -126,6 +128,8 @@ describe('locale preference', () => {
     expect(browserLocale(['fr-FR'])).toBe('fr')
     expect(browserLocale(['fr-CA', 'es'])).toBe('fr')
     expect(browserLocale(['es', 'fr'])).toBe('es')
+    expect(browserLocale(['it-CH'])).toBe('it')
+    expect(browserLocale(['it', 'fr'])).toBe('it')
     // North Frisian is not French: the whole language subtag has to match.
     expect(browserLocale(['frr'])).toBe('en')
     expect(browserLocale(['de-DE'])).toBe('en')
@@ -212,6 +216,7 @@ describe('catalogue shape', () => {
     expect(walk(en, 'en')).toEqual([])
     expect(walk(es, 'es')).toEqual([])
     expect(walk(fr, 'fr')).toEqual([])
+    expect(walk(italian, 'it')).toEqual([])
     expect(walk(pt, 'pt')).toEqual([])
   })
 
@@ -219,12 +224,14 @@ describe('catalogue shape', () => {
     const english = Object.keys(flatten(en)).sort()
     expect(Object.keys(flatten(es)).sort()).toEqual(english)
     expect(Object.keys(flatten(fr)).sort()).toEqual(english)
+    expect(Object.keys(flatten(italian)).sort()).toEqual(english)
     expect(Object.keys(flatten(pt)).sort()).toEqual(english)
   })
 
   it.each([
     ['es', es],
     ['fr', fr],
+    ['it', italian],
     ['pt', pt],
   ])('keeps the placeholders of every value in %s, so no sentence loses its param', (_, messages) => {
     const english = flatten(en)
