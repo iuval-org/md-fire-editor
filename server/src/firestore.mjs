@@ -9,14 +9,14 @@ const DELETE_BATCH = 400
 
 async function adminSdk() {
   const { applicationDefault, getApps, initializeApp } = await import('firebase-admin/app')
-  const { FieldValue, getFirestore } = await import('firebase-admin/firestore')
+  const { FieldPath, FieldValue, getFirestore } = await import('firebase-admin/firestore')
   if (!getApps().length) {
     initializeApp({
       credential: applicationDefault(),
       ...(process.env.GOOGLE_CLOUD_PROJECT ? { projectId: process.env.GOOGLE_CLOUD_PROJECT } : {}),
     })
   }
-  return { db: getFirestore(), FieldValue }
+  return { db: getFirestore(), FieldPath, FieldValue }
 }
 
 function toFirestore(value, FieldValue) {
@@ -32,7 +32,7 @@ function toFirestore(value, FieldValue) {
 
 export async function createFirestoreStore() {
   if (cached) return cached
-  const { db, FieldValue } = await adminSdk()
+  const { db, FieldPath, FieldValue } = await adminSdk()
 
   cached = {
     async readDoc(path) {
@@ -53,6 +53,24 @@ export async function createFirestoreStore() {
         snap.docs.forEach((doc) => batch.delete(doc.ref))
         await batch.commit()
       }
+    },
+
+    /**
+     * Notas en la papelera desde `before` o antes, de la más vieja a la más nueva
+     * y por páginas (`after` es la última de la anterior). Ordena por un solo
+     * campo más el id: alcanza con el índice automático de `deletedAt`.
+     */
+    async listTrashedBefore(before, { limit, after = null }) {
+      let query = db
+        .collection('notes')
+        .where('deletedAt', '<=', before)
+        .orderBy('deletedAt')
+        .orderBy(FieldPath.documentId())
+        .select('ownerId', 'deletedAt')
+        .limit(limit)
+      if (after) query = query.startAfter(after.deletedAt, after.id)
+      const snap = await query.get()
+      return snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }))
     },
 
     async runTransaction(fn) {

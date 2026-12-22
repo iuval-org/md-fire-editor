@@ -37,6 +37,7 @@ Todas las rutas salvo el health check y el webhook piden
 | `POST` | `/v1/notes/{noteId}/body` | `{ opId, body }` con `body.expectedVersion?` | recibo de la operación |
 | `POST` | `/v1/notes/{noteId}/compact` | `{ opId, compact: { blockIds, manifest } }` | recibo (hasta 400 borrados por mensaje) |
 | `DELETE` | `/v1/notes/{noteId}` | — | `{ ok, id, kind: "delete", idempotent, deleted, freedBytes }` |
+| `DELETE` | `/v1/notes/{noteId}?onlyExpired=1` | — | igual, o `409 not-expired` si no lleva 30 días en la papelera |
 | `POST` | `/v1/billing/checkout` | `{ amountUsd, successUrl? }` ($5 a $100, `MIN_TOP_UP_USD`) | `{ url, id, amountUsd }` |
 | `POST` | `/v1/billing/portal` | `{ returnUrl? }` | `{ url, id }` (portal de Polar: tarjeta, comprobantes y cancelar el plan) |
 | `POST` | `/v1/billing/subscribe` | `{ successUrl? }` | `{ url, id }` (checkout del plan de $5/mes, D15) |
@@ -97,6 +98,12 @@ no se frena en `storage-over` — es el camino de salida (ticket #15). Solo el
 dueño borra (`note.ownerId == senderUid`, igual que `firestore.rules`), y es
 idempotente: un reintento encuentra la nota ya borrada y responde
 `idempotent: true, deleted: false, freedBytes: 0` en lugar de `404`.
+
+Con `?onlyExpired=1` (la purga automática de una sesión abierta) el servidor borra
+solo si `deletedAt` tiene 30 días según **su** reloj, y lo decide dentro de la
+transacción: una nota recién restaurada, o un equipo con la hora adelantada,
+reciben `409 not-expired` y no pierden nada. "Borrar para siempre" va sin el
+parámetro y no espera.
 
 ### 2.1 Topes del body
 
@@ -319,6 +326,39 @@ nuevo. Después de la transacción el proxy escribe el Custom Claim
 (`subscription`, `subscriptionUntil`); si eso falla, el webhook responde 5xx para que Polar
 reintente: el claim es el camino rápido del proxy y no puede quedar mintiendo.
 
+### 5.2 Vaciado programado de la papelera
+
+Una nota en la papelera se borra a los 30 días aunque su dueño no vuelva a abrir la
+app. Lo hace `server/src/purge.mjs`, un **Cloud Run Job** con la imagen del proxy;
+sin este paso solo queda la purga de las sesiones abiertas. Se provisiona una vez:
+
+```bash
+cd server
+gcloud run jobs deploy firemd-trash-purge \
+  --source . \
+  --command node --args src/purge.mjs \
+  --region southamerica-east1 --project md-sync-app \
+  --set-env-vars GOOGLE_CLOUD_PROJECT=md-sync-app \
+  --max-retries 1 --task-timeout 30m
+
+gcloud run jobs execute firemd-trash-purge --region southamerica-east1 --project md-sync-app --wait
+
+# $SA: service account con roles/run.invoker sobre el job
+gcloud scheduler jobs create http firemd-trash-purge-daily \
+  --location southamerica-east1 --project md-sync-app \
+  --schedule '23 6 * * *' --time-zone UTC \
+  --uri 'https://run.googleapis.com/v2/projects/md-sync-app/locations/southamerica-east1/jobs/firemd-trash-purge:run' \
+  --http-method POST --oauth-service-account-email "$SA"
+```
+
+El job usa `roles/datastore.user`, como el servicio, y ninguna otra variable. Cada
+corrida deja `papelera: {"purged":…,"skipped":…,"failed":…,"freedBytes":…}` en el log
+y termina en error si alguna nota falló. Un cambio en el borrado (`core.mjs`) pide
+redesplegar **el servicio y el job**. Desplegá el servicio antes que el cliente: un
+proxy anterior ignora `onlyExpired` y borra sin comprobar.
+
+### 5.3 Cliente y corte
+
 ```bash
 # 2. Cliente: el proxy pasa a ser el escritor
 #    `.env.production` (versionado) ya fija `VITE_PROXY_URL=/api`, así que
@@ -407,8 +447,8 @@ queda (los agentes) es la que E2/E4 va a cerrar.
 - **Storage**: el cargo mensual por MB extra no se debita todavía (E5).
 
 **Verificado**: el adaptador de Firestore corre contra el emulador en
-`tests/proxy-store.integration.test.ts` (7 casos: transacción, idempotencia, débito, libro,
-`DELETE_FIELD`, rechazo sin escritura y borrado con devolución del stock). El servicio
+`tests/proxy-store.integration.test.ts` (8 casos: transacción, idempotencia, débito, libro,
+`DELETE_FIELD`, rechazo sin escritura, borrado con devolución del stock y purga de la papelera). El servicio
 desplegado arrancó, sirve `/health` y rechaza tokens inválidos con `401`.
 
 **Sin verificar todavía**: `verifyIdToken` con un ID token real de usuario — nadie escribió

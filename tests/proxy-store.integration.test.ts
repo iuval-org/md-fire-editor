@@ -41,6 +41,8 @@ suite('store real de Firestore', () => {
   let store: any
   let executeNoteOperation: any
   let deleteNoteOperation: any
+  let purgeExpiredTrash: any
+  let FREE_HUMAN_OPS: number
 
   const op = (opId: string, kind = 'block', payload: unknown = block) =>
     executeNoteOperation(store, { senderUid: uid, noteId, kind, opId, payload, emailVerified: true })
@@ -50,7 +52,9 @@ suite('store real de Firestore', () => {
     db = admin!.firestore.getFirestore()
     ;({ createFirestoreStore: store } = await import('../server/src/firestore.mjs'))
     store = await store()
-    ;({ executeNoteOperation, deleteNoteOperation } = await import('../server/src/core.mjs'))
+    ;({ executeNoteOperation, deleteNoteOperation, purgeExpiredTrash, FREE_HUMAN_OPS } = await import(
+      '../server/src/core.mjs'
+    ))
 
     await db.doc(`notes/${noteId}`).set({
       ownerId: uid,
@@ -102,7 +106,7 @@ suite('store real de Firestore', () => {
   it('debita el saldo y escribe el asiento cuando la cuota ya está al tope', async () => {
     await db
       .doc(`allowance/${uid}/days/${day}`)
-      .set({ day, opsUsed: 700, writes: 700, quota: 700 }, { merge: true })
+      .set({ day, humanOps: FREE_HUMAN_OPS, writes: FREE_HUMAN_OPS }, { merge: true })
     await db
       .doc(`credits/${uid}`)
       .set({ balanceUsd: 0.001 }, { merge: true })
@@ -174,5 +178,37 @@ suite('store real de Firestore', () => {
 
     const again = await deleteNoteOperation(store, { senderUid: uid, noteId })
     expect(again).toMatchObject({ ok: true, idempotent: true, deleted: false, freedBytes: 0 })
+  })
+  // Ticket #23: la consulta (rango + cursor) y el `Timestamp` real de `deletedAt`.
+  it('la purga programada borra solo lo vencido, página por página', async () => {
+    const DAY_MS = 86_400_000
+    const now = new Date()
+    const ago = (days: number) => new Date(now.getTime() - days * DAY_MS)
+    const sameDay = ago(40)
+    const trashed: Record<string, Date | null> = {
+      [`${noteId}-a`]: sameDay,
+      [`${noteId}-b`]: sameDay,
+      [`${noteId}-c`]: ago(31),
+      [`${noteId}-recent`]: ago(5),
+      [`${noteId}-active`]: null,
+    }
+    for (const [id, deletedAt] of Object.entries(trashed)) {
+      await db.doc(`notes/${id}`).set({ ownerId: uid, title: id, ...(deletedAt ? { deletedAt } : {}) })
+      await db.doc(`notes/${id}/body/main`).set({ markdown: 'hola' })
+    }
+    await db.doc(`allowance/${uid}`).set({ storageBytes: 20 })
+
+    // Páginas de 1: dos notas con el mismo `deletedAt` obligan a desempatar por id.
+    const totals = await purgeExpiredTrash(store, { now, pageSize: 1 })
+
+    expect(totals).toEqual({ purged: 3, skipped: 0, failed: 0, freedBytes: 12 })
+    const left = await db.collection('notes').where('ownerId', '==', uid).get()
+    expect(left.docs.map((doc: any) => doc.id).sort()).toEqual([`${noteId}-active`, `${noteId}-recent`])
+    expect((await db.doc(`allowance/${uid}`).get()).data().storageBytes).toBe(8)
+
+    for (const id of [`${noteId}-active`, `${noteId}-recent`]) {
+      await db.doc(`notes/${id}/body/main`).delete()
+      await db.doc(`notes/${id}`).delete()
+    }
   })
 })

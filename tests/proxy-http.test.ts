@@ -368,6 +368,28 @@ describe('borrado de una nota por HTTP', () => {
     expect(store.docs.has('notes/n1')).toBe(true)
   })
 
+  it('con onlyExpired borra lo vencido y rechaza lo que no', async () => {
+    const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000)
+    await start({
+      'notes/recent': noteDoc({ deletedAt: daysAgo(5) }),
+      'notes/expired': noteDoc({ deletedAt: daysAgo(31) }),
+    })
+
+    // n1 no está en la papelera: es la nota que se restauró antes de la purga.
+    for (const id of ['n1', 'recent']) {
+      const refused = await del(`/v1/notes/${id}?onlyExpired=1`)
+      expect(refused.status).toBe(409)
+      expect(await refused.json()).toMatchObject({ error: 'not-expired' })
+      expect(store.docs.has(`notes/${id}`)).toBe(true)
+    }
+    expect((await del('/v1/notes/expired?onlyExpired=1')).status).toBe(200)
+    expect(store.docs.has('notes/expired')).toBe(false)
+
+    // "Borrar para siempre" no espera los 30 días.
+    expect((await del('/v1/notes/recent')).status).toBe(200)
+    expect(store.docs.has('notes/recent')).toBe(false)
+  })
+
   it('pide token y el método DELETE', async () => {
     await start({}, {})
     expect((await del('/v1/notes/n1', '')).status).toBe(401)

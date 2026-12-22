@@ -133,6 +133,11 @@ describe('auto-purge in an open session', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it('asks the server to check the 30 days instead of trusting this clock', async () => {
+    await deliver(docSnap('n1', NOW - TRASH_RETENTION_MS - 60_000))
+    expect(fetchMock.mock.calls[0][0]).toBe('https://proxy.test/v1/notes/n1?onlyExpired=1')
+  })
+
   it('retries a failed purge later, not on every snapshot', async () => {
     fetchMock.mockImplementation(async () => new Response('{}', { status: 403 }))
     const expired = docSnap('n1', NOW - TRASH_RETENTION_MS - 60_000)

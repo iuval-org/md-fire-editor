@@ -81,6 +81,9 @@ const BLOCK_HASH = /^[0-9a-f]{12}$/
 const DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/
 
 /** Sentinela para borrar un campo en un `set` con merge. */
+/** Días que una nota pasa en la papelera; el cliente muestra el mismo plazo. */
+export const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+
 export const DELETE_FIELD = Symbol.for('firemd.delete-field')
 
 /** Firestore auto-ids (20 chars) and anything the clients mint: one plain segment. */
@@ -749,9 +752,14 @@ export function aggregateStorage(entries) {
  *
  * Solo borra el dueño, igual que `firestore.rules`: un editor invitado puede
  * escribir la nota, no hacer desaparecer el documento de otro.
+ *
+ * `onlyExpired` es el borrado automático de la papelera: se niega si la nota no
+ * lleva 30 días ahí según el reloj del servidor. Se decide dentro de la
+ * transacción, así que ni un cliente con la hora adelantada ni una restauración
+ * que llega justo antes pierden la nota.
  */
 export async function deleteNoteOperation(store, input) {
-  const { senderUid, noteId } = input ?? {}
+  const { senderUid, noteId, onlyExpired = false, now = new Date() } = input ?? {}
   if (!senderUid) return failure(401, 'unauthenticated')
   if (typeof noteId !== 'string' || !noteId) return failure(400, 'missing-note')
   if (!NOTE_ID.test(noteId)) return failure(400, 'invalid-note')
@@ -764,6 +772,7 @@ export async function deleteNoteOperation(store, input) {
       return { ok: true, id: noteId, kind: 'delete', idempotent: true, deleted: false, freedBytes: 0 }
     }
     if (note.ownerId !== senderUid) return failure(403, 'forbidden')
+    if (onlyExpired && !trashExpired(note, now)) return failure(409, 'not-expired')
 
     // Una nota escrita antes de que existiera `body/main` lleva el markdown en el
     // propio documento; el stock lo contó igual, así que el borrado lo devuelve.
@@ -800,6 +809,63 @@ export async function deleteNoteOperation(store, input) {
   }
 
   return result
+}
+
+/** `deletedAt` en ms: `Timestamp` del Admin SDK o `Date`; `null` si no está en la papelera. */
+function trashedAtMs(note) {
+  const value = note?.deletedAt
+  if (typeof value?.toMillis === 'function') return value.toMillis()
+  return value instanceof Date ? value.getTime() : null
+}
+
+function trashExpired(note, now) {
+  const trashedAt = trashedAtMs(note)
+  return trashedAt !== null && now.getTime() - trashedAt >= TRASH_RETENTION_MS
+}
+
+/**
+ * Vacía de la papelera lo que lleva más de 30 días, de todas las cuentas. Corre
+ * programado (`server/src/purge.mjs`), así que no depende de que el dueño vuelva
+ * a abrir la app. Cada nota pasa por `deleteNoteOperation`: mismo borrado y misma
+ * devolución de stock que el manual, y una que falla no frena a las demás.
+ *
+ * El cursor avanza siempre, también sobre las que fallan: la corrida visita cada
+ * nota una vez y termina; las que quedaron las toma la corrida siguiente.
+ */
+export async function purgeExpiredTrash(
+  store,
+  { now = new Date(), pageSize = 200, logger = console } = {}
+) {
+  const before = new Date(now.getTime() - TRASH_RETENTION_MS)
+  const totals = { purged: 0, skipped: 0, failed: 0, freedBytes: 0 }
+  let after = null
+  for (;;) {
+    const page = await store.listTrashedBefore(before, { limit: pageSize, after })
+    for (const { id, ownerId } of page) {
+      try {
+        const result = await deleteNoteOperation(store, {
+          senderUid: ownerId,
+          noteId: id,
+          onlyExpired: true,
+          now,
+        })
+        if (result.ok && result.deleted) {
+          totals.purged += 1
+          totals.freedBytes += result.freedBytes
+        } else if (result.ok || result.error === 'not-expired') {
+          // La borraron o la restauraron entre la consulta y la transacción.
+          totals.skipped += 1
+        } else {
+          throw new Error(result.error)
+        }
+      } catch (error) {
+        totals.failed += 1
+        logger.error?.(`papelera: no se pudo borrar ${id}`, error)
+      }
+    }
+    if (page.length < pageSize) return totals
+    after = page.at(-1)
+  }
 }
 
 /** Lo que se muestra en la UI: cuota del día, saldo y estado, sin escribir nada. */

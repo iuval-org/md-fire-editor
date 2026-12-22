@@ -18,7 +18,7 @@ import {
   type Firestore,
 } from 'firebase/firestore'
 import { auth, db } from '../firebase'
-import { deleteRemoteNote, newOpId, postBody, proxyEnabled } from './proxy'
+import { deleteRemoteNote, newOpId, postBody, proxyEnabled, purgeRemoteNote } from './proxy'
 import {
   applyLocalOrder,
   createLocalFolder,
@@ -739,12 +739,22 @@ export async function restoreNote(noteId: string): Promise<void> {
 }
 
 /**
- * Permanently purges notes that have been in Trash longer than 30 days.
- * Routes through `deleteNote` so `allowance/{uid}.storageBytes` is decremented.
+ * Deletes one expired note. The proxy re-checks the 30 days in its transaction,
+ * so a wrong device clock or a restore made meanwhile does not lose the note.
+ */
+async function purgeNote(noteId: string): Promise<void> {
+  if (proxyEnabled && !isLocalMode()) await purgeRemoteNote(noteId)
+  else await deleteNote(noteId)
+}
+
+/**
+ * Permanently purges notes that have been in Trash longer than 30 days. The
+ * scheduled job (`server/src/purge.mjs`) does this for every account; an open
+ * session is the fallback, and the only purge for a local workspace.
  */
 export async function purgeExpiredTrash(
   notes: Note[],
-  remove: (noteId: string) => Promise<void> = deleteNote,
+  remove: (noteId: string) => Promise<void> = purgeNote,
   nowMs = Date.now()
 ): Promise<string[]> {
   const expired = notes.filter((note) => isExpiredTrash(note, nowMs))
@@ -754,7 +764,7 @@ export async function purgeExpiredTrash(
       await remove(note.id)
       purged.push(note.id)
     } catch {
-      // Leave it in Trash for the next pass (e.g. offline or permission error).
+      // Leave it in Trash for the next pass (offline, no permission, or not expired for the server).
     }
   }
   return purged
