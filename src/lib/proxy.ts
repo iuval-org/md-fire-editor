@@ -46,6 +46,8 @@ export interface Receipt {
   /** D15: la operación la cubrió el plan mensual, no la cuota ni el saldo. */
   subscribed?: boolean
   allowance: Allowance
+  /** Equipo al que se atribuyó el gasto, si el pagador es su dueño (D14). */
+  teamId?: string
 }
 
 export interface SubscriptionInfo {
@@ -71,6 +73,8 @@ export interface Account {
   subscribed?: boolean
   subscription?: SubscriptionInfo | null
   state: AccountState
+  /** Equipo del que esta cuenta es dueña y pagadora, si tiene plan (D14). */
+  teamId?: string | null
 }
 
 function rejectionMessage(state: AccountState): string {
@@ -221,4 +225,20 @@ export function startCheckout(amountUsd: number): Promise<{ url: string; amountU
     method: 'POST',
     body: JSON.stringify({ amountUsd, successUrl: `${location.origin}/?topup=ok` }),
   })
+}
+
+/**
+ * Suscripción del plan Equipo ($12/mes hasta 5 personas, D14). El proxy marca
+ * al dueño como pagador y abre el checkout recurrente del MoR.
+ */
+export function startTeamCheckout(
+  teamId: string
+): Promise<{ url: string; teamId: string; priceUsd: number; maxSeats: number }> {
+  return call<{ url: string; teamId: string; priceUsd: number; maxSeats: number }>(
+    '/v1/team/checkout',
+    {
+      method: 'POST',
+      body: JSON.stringify({ teamId, successUrl: `${location.origin}/?team=ok` }),
+    }
+  )
 }

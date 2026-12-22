@@ -10,14 +10,16 @@
 //   products: [PRODUCT_ID]
 //   prices:   { [PRODUCT_ID]: [{ amount_type: 'fixed', price_amount: cents }] }
 //
-// La suscripción individual ($5/mes, D15) es un producto recurrente aparte
-// (`subscriptionProductId`): su checkout crea la suscripción y el webhook de
-// `subscription.*` mantiene `profiles/{uid}.subscription`. Un `order.paid` de
-// ese checkout **no** acredita saldo: el plan no es prepago.
+// Dos productos recurrentes, uno por plan. El plan Equipo (D14) es
+// `POLAR_TEAM_PRODUCT_ID` ($12/mes hasta 5 seats): su evento crea el
+// entitlement en `teams/{id}`. La suscripción individual (D15) es
+// `POLAR_SUBSCRIPTION_PRODUCT` ($5/mes): su evento mantiene
+// `profiles/{uid}.subscription`. En los dos casos un `order.paid` de ese checkout
+// **no** acredita saldo: el plan no es prepago.
 //
 // Variables: POLAR_ACCESS_TOKEN (polar_oat_…), POLAR_PRODUCT_5/20 (o
-// POLAR_PRODUCT_ID para el modo ad-hoc), POLAR_SUBSCRIPTION_PRODUCT,
-// POLAR_WEBHOOK_SECRET y POLAR_SERVER.
+// POLAR_PRODUCT_ID para el modo ad-hoc), POLAR_TEAM_PRODUCT_ID,
+// POLAR_SUBSCRIPTION_PRODUCT, POLAR_WEBHOOK_SECRET y POLAR_SERVER.
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { MIN_TOP_UP_USD } from '../core.mjs'
 
@@ -72,6 +74,44 @@ export function verifySignature({ rawBody, headers, secret, now = Date.now }) {
 }
 
 /**
+ * Eventos de suscripción → estado del plan. `webhook-id` es el id de entrega de
+ * Standard Webhooks: un reintento trae el mismo y no se aplica dos veces; cada
+ * cambio real de estado trae uno nuevo y sí se aplica.
+ */
+function parseSubscription(type, event, headers) {
+  const subscription = event?.data ?? {}
+  const uid = subscription?.metadata?.uid
+  const teamId = subscription?.metadata?.teamId ?? uid
+  const subscriptionId = subscription?.id
+  if (typeof uid !== 'string' || !uid || !subscriptionId) {
+    throw Object.assign(new Error('incomplete-event'), { status: 400 })
+  }
+  const status =
+    type === 'subscription.canceled' || type === 'subscription.revoked'
+      ? 'canceled'
+      : type === 'subscription.past_due'
+        ? 'past_due'
+        : 'active'
+  const eventId =
+    headers['webhook-id'] ??
+    headers['Webhook-Id'] ??
+    `${type}:${subscriptionId}:${status}:${subscription?.current_period_end ?? ''}`
+  return {
+    kind: 'team',
+    uid,
+    teamId: String(teamId),
+    eventId: String(eventId),
+    subscriptionId: String(subscriptionId),
+    status,
+    currentPeriodEnd:
+      typeof subscription?.current_period_end === 'string'
+        ? subscription.current_period_end
+        : null,
+    provider: 'polar',
+  }
+}
+
+/**
  * Estados del proveedor → los cuatro de D15. `trialing` cuenta como activo:
  * acceso hay, que es lo único que decide el proxy.
  */
@@ -115,6 +155,7 @@ export function createPolar({
   accessToken,
   productId,
   customProductId,
+  teamProductId,
   subscriptionProductId,
   products = {},
   webhookSecret,
@@ -127,9 +168,12 @@ export function createPolar({
       .filter(([, id]) => typeof id === 'string' && id)
       .map(([pack, id]) => [Number(pack), id])
   )
-  if (!accessToken || (!productId && !customProductId && Object.keys(byPack).length === 0)) {
+  if (
+    !accessToken ||
+    (!productId && !customProductId && !teamProductId && Object.keys(byPack).length === 0)
+  ) {
     throw new Error(
-      'polar: faltan POLAR_ACCESS_TOKEN y POLAR_CUSTOM_PRODUCT_ID (o POLAR_PRODUCT_5/20)'
+      'polar: faltan POLAR_ACCESS_TOKEN y POLAR_CUSTOM_PRODUCT_ID (o POLAR_PRODUCT_5/20, POLAR_TEAM_PRODUCT_ID)'
     )
   }
   if (!webhookSecret) throw new Error('polar: falta POLAR_WEBHOOK_SECRET')
@@ -187,6 +231,45 @@ export function createPolar({
         throw new Error('polar: la sesión no trajo una URL https')
       }
       return { url, id: String(payload?.id ?? '') }
+    },
+
+    /**
+     * Suscripción del plan Equipo: producto recurrente de $12/mes. El `teamId`
+     * viaja en el metadata para que el webhook sepa qué equipo activar, y el
+     * `external_customer_id` es el uid del dueño (un cliente Polar por cuenta).
+     */
+    async createTeamSession({ uid, email, teamId, successUrl }) {
+      if (!teamProductId) throw new Error('polar: falta POLAR_TEAM_PRODUCT_ID')
+      if (typeof uid !== 'string' || !uid) throw new Error('polar: falta uid')
+      if (typeof teamId !== 'string' || !teamId) throw new Error('polar: falta teamId')
+
+      const response = await fetchImpl(`${apiBase}/checkouts/`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          products: [teamProductId],
+          allow_discount_codes: false,
+          metadata: { uid, teamId, kind: 'team' },
+          external_customer_id: uid,
+          ...(email ? { customer_email: email } : {}),
+          ...(successUrl ? { success_url: successUrl } : {}),
+        }),
+      })
+
+      if (!response.ok) {
+        const detail = await response.text().catch(() => '')
+        throw new Error(`polar team checkout ${response.status}: ${detail.slice(0, 200)}`)
+      }
+      const payload = await response.json()
+      const url = payload?.url
+      if (typeof url !== 'string' || !/^https:\/\//.test(url)) {
+        throw new Error('polar: la sesión no trajo una URL https')
+      }
+      return { url, id: String(payload?.id ?? ''), teamId }
     },
 
     /** Crea el cliente en Polar si todavía no existe; devuelve su id. */
@@ -308,13 +391,33 @@ export function createPolar({
         typeof event?.timestamp === 'string' ? event.timestamp : new Date(now()).toISOString()
 
       if (Object.hasOwn(EVENT_STATUS, String(type))) {
-        return subscriptionEvent({ type, event, rawBody, eventAt })
+        // Dos planes, dos entitlements: el evento de equipo lo dice en su
+        // metadata (`kind: 'team'`, que pone `createTeamSession`), y ese va a
+        // `teams/{id}`; el resto es la suscripción individual de D15 y va a
+        // `profiles/{uid}.subscription`. Cada uno tiene su vocabulario de
+        // estados, por eso son dos traductores y no uno con ramas.
+        const data = event?.data ?? {}
+        const isTeam =
+          data?.metadata?.kind === 'team' || typeof data?.metadata?.teamId === 'string'
+        return isTeam
+          ? parseSubscription(String(type), event, headers)
+          : subscriptionEvent({ type, event, rawBody, eventAt })
       }
 
       if (type !== 'order.paid') {
-        return { ignored: true, eventName: String(type ?? '') }
+        return { ignored: true, eventName: type }
       }
       const order = event?.data ?? {}
+      // El primer cobro de una suscripción también llega como `order.paid`:
+      // acreditarlo al saldo sería regalar el plan. El de equipo se marca con
+      // `kind: 'team'`; el individual con `kind: 'subscription'` o su vínculo
+      // a la suscripción.
+      if (order?.metadata?.kind === 'team') {
+        return { ignored: true, eventName: type, reason: 'team-order' }
+      }
+      if (order?.subscription_id || order?.metadata?.kind === 'subscription') {
+        return { ignored: true, eventName: type, reason: 'subscription-order' }
+      }
       const uid = order?.metadata?.uid
       const net = Number(order?.net_amount)
       if (order?.paid === false) return { ignored: true, eventName: type }
