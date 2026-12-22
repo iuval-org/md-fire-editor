@@ -5,7 +5,7 @@ import { createGcsBlobStore } from './attachments.mjs'
 import { setSubscriptionClaim, verifyFirebaseIdToken } from './auth.mjs'
 import { createFirestoreStore } from './firestore.mjs'
 import { CREDIT_PACKS } from './core.mjs'
-import { createProxyHandler } from './http.mjs'
+import { METRIC_EVENTS_PER_MINUTE, createProxyHandler } from './http.mjs'
 import { createPolar } from './providers/polar.mjs'
 import { createProxyRateLimiters } from './rateLimit.mjs'
 import { createSubscriptionLimiter } from './subscription.mjs'
@@ -68,9 +68,11 @@ if (bucketName) {
 // Techo antiabuso por minuto de las operaciones cubiertas por el plan: en
 // memoria del proceso (no cuesta lecturas) y se limpia solo.
 const subscriptionLimiter = createSubscriptionLimiter()
+const metricsLimiter = createSubscriptionLimiter({ limit: METRIC_EVENTS_PER_MINUTE })
 const rateLimiters = createProxyRateLimiters()
 setInterval(() => {
   subscriptionLimiter.prune()
+  metricsLimiter.prune()
   rateLimiters.prune()
 }, 60_000).unref()
 
@@ -81,6 +83,7 @@ const handler = createProxyHandler({
   checkout,
   setClaim: setSubscriptionClaim,
   subscriptionLimiter,
+  metricsLimiter,
   rateLimiters,
   allowedOrigins: (process.env.ALLOWED_ORIGINS ?? '')
     .split(',')

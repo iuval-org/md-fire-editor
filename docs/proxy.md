@@ -41,6 +41,8 @@ Todas las rutas salvo el health check y el webhook piden
 | `POST` | `/v1/billing/portal` | `{ returnUrl? }` | `{ url, id }` (portal de Polar: tarjeta, comprobantes y cancelar el plan) |
 | `POST` | `/v1/billing/subscribe` | `{ successUrl? }` | `{ url, id }` (checkout del plan de $5/mes, D15) |
 | `POST` | `/v1/billing/webhook` | evento del MoR (crudo) | `{ ok, idempotent }` |
+| `POST` | `/v1/metrics/event` | `{ name, props }` (`quota_wall_hit` o `plan_state_rendered`); origen en `X-Firemd-Source` | `{ ok, name, day }`; `429 rate-limited` sobre 10/min por cuenta |
+| `GET` | `/v1/admin/metrics?days=30` | — (solo admins) | MAU, cuentas pagas, conversión, ARPU, churn, ingreso y muros |
 
 Recibo:
 
@@ -169,10 +171,30 @@ llega el webhook `order.paid`, con el mismo `creditTopUp` idempotente por
 | `payments/{provider}_{eventId}` | idempotencia del webhook de `order.paid` |
 | `profiles/{uid}` | `subscription` (D15): lo escribe solo el webhook; el cliente puede cambiar `name` y nunca ese campo (rules) |
 | `subscriptionEvents/{provider}_{eventId}` | idempotencia del webhook de suscripción |
+| `metricsDaily/{YYYY-MM-DD}` | contadores globales del día; solo recibe incrementos, nunca se lee en una transacción |
+| `metricsAccounts/{uid}` | estado del día, `lastActiveDay`, `lastPaidDay`, `subscriberThrough` y eventos ya contados hoy |
+| `metricsEvents/{id}` | evento saneado (sin títulos, cuerpos ni emails) |
 
 Desvío documentado respecto de §3.5: el stock de storage vive en
 `allowance/{uid}`, no repetido por día — un stock por día no significa nada y se
 desincroniza. La cuota sí es por día.
+
+### 4.0 Analítica (ticket #11)
+
+- **Ingreso de suscripción**: $5 por **período pago**. Cada renovación corre
+  `currentPeriodEnd` y suma una vez; `subscription.billedThrough` recuerda el último
+  período contado, así que un reintento, un `updated` o un pago recuperado no duplican.
+- **MAU y cuentas pagas**: `count()` sobre `metricsAccounts` con `lastActiveDay` /
+  `lastPaidDay` dentro de la ventana. El costo no depende de cuántas cuentas haya.
+- **Churn mensual**: bajas / suscriptores de la ventana (`churn.subscribers`), llevado
+  a 30 días. La base cuenta `subscriberThrough` dentro de la ventana: el fin del período
+  mientras el plan sigue vigente, o el día de la baja. Las recargas no entran.
+- **Escritura del usuario**: no toca métricas. La primera operación del día de cada
+  cuenta y los cambios de estado se anotan en otra transacción, después del commit.
+- **Muros**: cuentas frenadas por día, no intentos. `kind` es `agent` si el origen es
+  `cli` o `mcp`. La CLI y el MCP no pasan por el proxy: avisan su tope con
+  `POST /v1/metrics/event` (`FIREMD_PROXY_URL` cambia el destino).
+- **No incluye** el ingreso del plan Equipo ($12/mes).
 
 **TTL.** `firestore.indexes.json` declara las políticas de vencimiento que corren en
 producción: `events/expireAt`, `presence/updatedAt` y `proxyOps/expireAt`. Firestore borra
