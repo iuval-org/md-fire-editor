@@ -175,11 +175,12 @@ describe('the spacing ladder', () => {
  * optical corrections the type scale once was. One step per job, and the
  * container sets the ceiling:
  *
- *   12 - marks or dismisses something inside a line: tree marks, chevrons, the X
- *        that clears a chip, a tab or a row (takes precedence even in a 28px
- *        icon-btn--sm, e.g. PaneBar's tag-filter clear button)
+ *   12 - marks or dismisses something inside a dense line: tree marks, chevrons,
+ *        the X inside a tab (.tab-close), and the X that clears a filter or
+ *        removes a property, even in a 28px icon-btn--sm (PaneBar, NotePanels)
  *   14 - a standalone control: menu items, labelled buttons, standalone 28px
- *        icon-btn--sm buttons
+ *        icon-btn--sm buttons, and the X that closes a pane, a band, a notice or
+ *        a mobile sheet and the tabs it lists (FirstVisitBand, Sidebar, MobileBar)
  *   16 - a tool: 32px icon buttons (or 30px header ones), the editor toolbar, a
  *        dialog row's leading tile and its trailing chevron
  *   18 - a 44px phone-chrome navigation control: the phone bar's floating buttons
