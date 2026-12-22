@@ -35,7 +35,19 @@ import { PrivateText } from './components/PrivateText'
 import { useAgents, useAuth, useIsAdmin, useTeam, useWorkspace } from './hooks/useFirebase'
 import type { AwarenessUser } from './lib/collab/awareness'
 import { download, noteToMarkdown, safeFileName } from './lib/export'
-import { buildVault, planVault, streamVaultNotes } from './lib/vault'
+import {
+  buildVault,
+  planVault,
+  rewriteAttachmentLinks,
+  streamVaultAttachments,
+  streamVaultNotes,
+  type VaultAttachment,
+} from './lib/vault'
+import {
+  downloadAttachmentBytes,
+  listNoteAttachments,
+  uploadAttachment,
+} from './lib/attachments'
 import {
   EMPTY_CANVAS_JSON,
   MAX_CANVAS_CHARS,
@@ -947,8 +959,40 @@ function AppTree() {
         notes.map((note) => note.id),
         { onProgress: (done) => setNotice(`Preparando… ${done}/${notes.length} notas`) }
       )
-      const withBodies = notes.map((note) => ({ ...note, markdown: bodies.get(note.id) ?? note.markdown }))
-      const vault = buildVault(withBodies, folders)
+      const exportedAttachments: VaultAttachment[] = []
+      const seenAttachmentPaths = new Set<string>()
+      const urlToPath = new Map<string, string>()
+      if (proxyEnabled) {
+        for (const note of notes) {
+          const list = await listNoteAttachments(note.id).catch(() => [])
+          for (const att of list) {
+            if (urlToPath.has(att.url)) continue
+            const bytes = await downloadAttachmentBytes(att.url).catch(() => null)
+            if (!bytes) continue
+            let path = `attachments/${safeFileName(att.name, att.hash.slice(0, 12))}`
+            if (seenAttachmentPaths.has(path.toLowerCase())) {
+              const dot = path.lastIndexOf('.')
+              path =
+                dot > 0
+                  ? `${path.slice(0, dot)}-${att.hash.slice(0, 8)}${path.slice(dot)}`
+                  : `${path}-${att.hash.slice(0, 8)}`
+            }
+            seenAttachmentPaths.add(path.toLowerCase())
+            urlToPath.set(att.url, path)
+            exportedAttachments.push({
+              path,
+              name: att.name,
+              contentType: att.contentType,
+              bytes,
+            })
+          }
+        }
+      }
+      const withBodies = notes.map((note) => {
+        const raw = bodies.get(note.id) ?? note.markdown ?? ''
+        return { ...note, markdown: rewriteAttachmentLinks(raw, urlToPath) }
+      })
+      const vault = buildVault(withBodies, folders, new Date(), exportedAttachments)
       download(vault.blob, vault.fileName, 'application/zip')
       setNotice(`Exportadas ${vault.notes} notas en ${vault.fileName} (listo para abrir en Obsidian).`)
       track('export', user?.uid, { kind: 'vault' })
@@ -1084,10 +1128,65 @@ function AppTree() {
             // notes it holds, so the bar has a total before the first write.
             progress.total += plan.notes.length - 1
             publishProgress()
+            const bufferedNotes: { title: string; markdown: string; folder: string | null; kind: NoteKind }[] = []
             let streamed = 0
             for await (const entry of streamVaultNotes(zipBytes, plan)) {
-              await pushNote(entry.title, entry.markdown, entry.folder, entry.kind ?? 'note')
+              bufferedNotes.push({
+                title: entry.title,
+                markdown: entry.markdown,
+                folder: entry.folder,
+                kind: entry.kind ?? 'note',
+              })
               streamed += 1
+            }
+            if (proxyEnabled && plan.attachments.length > 0 && bufferedNotes.length > 0) {
+              const linkMap = new Map<string, string>()
+              const firstNoteId = await pushNote(
+                bufferedNotes[0].title,
+                bufferedNotes[0].markdown,
+                bufferedNotes[0].folder,
+                bufferedNotes[0].kind
+              ).then(async () => {
+                await flush()
+                return first
+              })
+              if (firstNoteId) {
+                for await (const att of streamVaultAttachments(zipBytes, plan)) {
+                  try {
+                    const blob = new Blob([new Uint8Array(att.bytes)], { type: att.contentType })
+                    const uploaded = await uploadAttachment(
+                      firstNoteId,
+                      Object.assign(blob, { name: att.name })
+                    )
+                    linkMap.set(att.path, uploaded.url)
+                    linkMap.set(att.name, uploaded.url)
+                  } catch {
+                    skippedAttachments += 1
+                  }
+                }
+              }
+              if (linkMap.size > 0) {
+                const updatedFirst = rewriteAttachmentLinks(bufferedNotes[0].markdown, linkMap)
+                if (firstNoteId && updatedFirst !== bufferedNotes[0].markdown) {
+                  await saveNoteContent(firstNoteId, { markdown: updatedFirst }).catch(() => undefined)
+                }
+                for (let i = 1; i < bufferedNotes.length; i++) {
+                  const n = bufferedNotes[i]
+                  await pushNote(n.title, rewriteAttachmentLinks(n.markdown, linkMap), n.folder, n.kind)
+                }
+              } else {
+                for (let i = 1; i < bufferedNotes.length; i++) {
+                  const n = bufferedNotes[i]
+                  await pushNote(n.title, n.markdown, n.folder, n.kind)
+                }
+              }
+            } else {
+              for (const n of bufferedNotes) {
+                await pushNote(n.title, n.markdown, n.folder, n.kind)
+              }
+              if (!proxyEnabled && plan.attachments.length > 0) {
+                skippedAttachments += plan.attachments.length
+              }
             }
             // Notes the second pass dropped (AppleDouble bodies) are already in
             // the total, so settle them instead of stopping one short.
