@@ -22,7 +22,7 @@ afterEach(() => {
 })
 
 describe('WikilinkHighlight extension', () => {
-  it('decorates [[wikilinks]] outside code, caches decorations, and opens on click', () => {
+  it('decorates [[wikilinks]] outside code, caches decorations, and opens on Cmd/Ctrl+click only', () => {
     const ydoc = new Y.Doc()
     const onOpen = vi.fn()
     const element = document.createElement('div')
@@ -47,8 +47,44 @@ describe('WikilinkHighlight extension', () => {
     editor.commands.setTextSelection(1)
     expect(wikilinkHighlightKey.getState(editor.state)).toBe(before)
 
-    links[0].click()
-    expect(onOpen).toHaveBeenCalledWith('Project Plan')
+    const press = (init: MouseEventInit = {}, pointerType = 'mouse') => {
+      const event = (type: string) => {
+        const e = new MouseEvent(type, { bubbles: true, cancelable: true, ...init })
+        if (type === 'pointerdown') Object.defineProperty(e, 'pointerType', { value: pointerType })
+        links[0].dispatchEvent(e)
+        return e
+      }
+      event('pointerdown')
+      // Unmodified, it goes on to ProseMirror, which needs a layout jsdom lacks.
+      const down = init.metaKey || init.ctrlKey ? event('mousedown') : null
+      event('click')
+      return down
+    }
+
+    // A plain click belongs to the caret, focused or not.
+    press()
+    expect(onOpen).not.toHaveBeenCalled()
+
+    // The press is taken from ProseMirror, which would select the whole paragraph.
+    expect(press({ metaKey: true })?.defaultPrevented).toBe(true)
+    expect(editor.state.selection.empty).toBe(true)
+    press({ ctrlKey: true })
+    expect(onOpen.mock.calls).toEqual([['Project Plan'], ['Project Plan']])
+    onOpen.mockClear()
+
+    // A phone has no modifier: a tap opens while reading, places the caret while editing.
+    const focus = vi.spyOn(editor.view, 'hasFocus').mockReturnValue(true)
+    press({}, 'touch')
+    expect(onOpen).not.toHaveBeenCalled()
+    focus.mockReturnValue(false)
+    press({}, 'touch')
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    onOpen.mockClear()
+
+    // Read-only text has no caret to place.
+    editor.setEditable(false)
+    press()
+    expect(onOpen).toHaveBeenCalledTimes(1)
 
     editor.destroy()
     ydoc.destroy()

@@ -2,6 +2,7 @@ import { Extension } from '@tiptap/core'
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
+import { t } from '../../i18n/index.ts'
 import { WIKILINK_RE, parseWikilinkTarget } from '../../lib/wikilinks'
 
 /** Test seam: lets a test assert that the wikilink decoration set is reused. */
@@ -25,7 +26,7 @@ function buildDecorations(doc: ProseMirrorNode): DecorationSet {
           class: 'wikilink-pill',
           'data-wikilink-target': parsed.target,
           role: 'link',
-          title: parsed.alias ? `${parsed.alias} → ${parsed.target}` : parsed.target,
+          title: t('editor.openWikilinkHint', { target: parsed.target }),
         })
       )
     }
@@ -34,8 +35,34 @@ function buildDecorations(doc: ProseMirrorNode): DecorationSet {
   return DecorationSet.create(doc, decorations)
 }
 
+function linkTargetOf(event: Event): string | undefined {
+  return (event.target as HTMLElement | null)?.closest?.<HTMLElement>('[data-wikilink-target]')
+    ?.dataset.wikilinkTarget
+}
+
+/** What a click cannot say by itself: how the press that led to it began. */
+interface Press {
+  touch: boolean
+  /** The editor already had the caret, so the press may be placing it. */
+  editing: boolean
+}
+
+/**
+ * Whether a click opens the link or belongs to the caret.
+ *
+ * Opening a link navigates away, and creates the note when it does not exist, so
+ * a plain click in editable text only ever places the caret; Cmd/Ctrl+click
+ * opens. Two cases have no caret to protect: a read-only note, and a finger
+ * tapping a note that is being read. A phone has no modifier key, so without the
+ * latter its links could not be opened at all; once editing, a tap is the caret's.
+ */
+function followsLink(event: MouseEvent, editable: boolean, press: Press): boolean {
+  if (event.metaKey || event.ctrlKey || !editable) return true
+  return press.touch && !press.editing
+}
+
 export interface WikilinkHighlightOptions {
-  /** Called when a user clicks (or Cmd/Ctrl+Clicks) a `[[wikilink]]`. */
+  /** Called when a user follows a `[[wikilink]]` (see `followsLink`). */
   onOpen?: (target: string) => void
 }
 
@@ -57,6 +84,7 @@ export const WikilinkHighlight = Extension.create<WikilinkHighlightOptions>({
 
   addProseMirrorPlugins() {
     const extension = this
+    let press: Press = { touch: false, editing: false }
     return [
       new Plugin<DecorationSet>({
         key: wikilinkHighlightKey,
@@ -70,14 +98,24 @@ export const WikilinkHighlight = Extension.create<WikilinkHighlightOptions>({
             return wikilinkHighlightKey.getState(state) ?? null
           },
           handleDOMEvents: {
-            click(_view, event) {
+            pointerdown(view, event) {
+              // Read here: by the time `click` fires the press has moved focus.
+              press = { touch: event.pointerType === 'touch', editing: view.hasFocus() }
+              return false
+            },
+            mousedown(_view, event) {
+              // ProseMirror turns Cmd+click into selecting the whole paragraph,
+              // which would leave it selected behind the note that just opened.
+              if (!(event.metaKey || event.ctrlKey) || event.button !== 0) return false
+              if (!extension.options.onOpen || !linkTargetOf(event)) return false
+              event.preventDefault()
+              return true
+            },
+            click(view, event) {
               const onOpen = extension.options.onOpen
-              if (!onOpen) return false
-              const target = (event.target as HTMLElement | null)?.closest?.<HTMLElement>(
-                '[data-wikilink-target]'
-              )
-              const linkTarget = target?.dataset.wikilinkTarget
-              if (!linkTarget) return false
+              const linkTarget = linkTargetOf(event)
+              if (!onOpen || !linkTarget) return false
+              if (!followsLink(event, view.editable, press)) return false
               event.preventDefault()
               onOpen(linkTarget)
               return true

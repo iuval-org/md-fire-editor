@@ -3666,6 +3666,10 @@ body.tree-dragging .root-drop {
   border-bottom: 1px solid light-dark(color-mix(in oklab, var(--color-accent) 40%, transparent), color-mix(in oklab, var(--color-accent-dark) 45%, transparent));
   border-radius: 4px;
   padding: 0 2px;
+}
+
+/* In editable text a plain click places the caret, so the cursor stays a caret. */
+.md-editor-content[contenteditable='false'] .wikilink-pill {
   cursor: pointer;
 }
 
