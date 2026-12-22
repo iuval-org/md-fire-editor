@@ -10,6 +10,7 @@ import {
   MoreHorizontal,
   PanelLeftClose,
   Plus,
+  Search,
   Settings,
   User,
   X,
@@ -55,6 +56,12 @@ export interface SidebarProps {
   onNewNote: () => void
   onNewFolder: () => void
   onNewCanvas: () => void
+  /**
+   * Opens the quick switcher. Absent in tests that only want the tree; the
+   * entry point exists because a shortcut nobody can see is a shortcut nobody
+   * uses.
+   */
+  onSearch?: () => void
   /** Per-note actions (share, order, export, move, delete) live on the row. */
   onNoteMenu: (note: Note, pos: { x: number; y: number }) => void
   /**
@@ -191,6 +198,7 @@ export function Sidebar({
   onNewNote,
   onNewFolder,
   onNewCanvas,
+  onSearch,
   onNoteMenu,
   onEditNoteTitle,
   rootSort,
@@ -705,6 +713,17 @@ export function Sidebar({
           <PanelLeftClose size={15} />
         </button>
       </div>
+
+      {onSearch && (
+        <button
+          className="sidebar-search"
+          onClick={onSearch}
+          title={t('sidebar.searchHint')}
+        >
+          <Search size={12} aria-hidden="true" />
+          <span className="sidebar-search-label">{t('sidebar.search')}</span>
+        </button>
+      )}
 
       {tagTree.length > 0 && (
         <div className="tag-panel" aria-label={t('sidebar.filterByTag')}>
