@@ -27,6 +27,7 @@ const base = ((import.meta.env.VITE_PROXY_URL as string | undefined) ?? '').repl
 export const proxyEnabled = base !== ''
 
 export type AccountState = 'free' | 'paid' | 'low' | 'subscribed' | QuotaState | 'admin'
+export type CollabMode = 'free' | 'live'
 
 export interface Allowance {
   day: string
@@ -42,6 +43,8 @@ export interface Receipt {
   idempotent: boolean
   chargeUsd: number
   balanceUsd: number
+  /** D1: `free` (liviano: sin presencia, flush lento, sin compactación del cliente) o `live`. */
+  mode?: CollabMode
   state: AccountState
   /** D15: la operación la cubrió el plan mensual, no la cuota ni el saldo. */
   subscribed?: boolean
@@ -72,6 +75,8 @@ export interface Account {
   /** D15: plan mensual activo (uso humano sin tope diario). */
   subscribed?: boolean
   subscription?: SubscriptionInfo | null
+  /** D1: `free` (liviano: sin presencia, flush lento, sin compactación del cliente) o `live`. */
+  mode?: CollabMode
   state: AccountState
   /** Equipo del que esta cuenta es dueña y pagadora, si tiene plan (D14). */
   teamId?: string | null
