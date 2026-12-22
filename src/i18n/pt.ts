@@ -620,6 +620,40 @@ export const pt: Messages = {
       over: 'Acima da cota',
       near: 'Perto do limite',
       used: '{percent}% usado',
+      left: '{percent}% restante',
+    },
+    meter: {
+      direction: 'O que as barras mostram',
+      used: 'Usado',
+      left: 'Restante',
+    },
+    scope: {
+      storage: 'Suas notas e anexos',
+      human: 'Blocos e textos que você salva no editor',
+      agent: 'Comandos CLI e chamadas de ferramentas MCP',
+    },
+    remaining: {
+      label: 'ações de escrita restantes hoje',
+      noCap: 'Seu plano cobre sua escrita, sem limite diário.',
+      admin: 'Sem limite de cota nesta conta.',
+      agents: '{left} operações de agentes restantes hoje',
+    },
+    renewal: {
+      now: 'Renova agora',
+      momentarily: 'Renova em instantes',
+      in: 'Renova em {duration}',
+      at: '{utc} ({local} no seu fuso)',
+    },
+    duration: {
+      hours: '{hours} h {minutes} min',
+      hoursOnly: '{hours} h',
+      minutes: '{minutes} min',
+      seconds: '{seconds} s',
+    },
+    wall: {
+      soft: 'Você está em {percent}% da cota de escrita de hoje: restam {left}. Renova: {utc} ({local} no seu fuso).',
+      heaviest: 'As notas mais pesadas:',
+      balance: 'Seu saldo: {amount}',
     },
     cost: {
       title: 'Cobrança de hoje: {amount}',
@@ -641,12 +675,19 @@ export const pt: Messages = {
     quotaAdminHint:
       'Conta admin: sem limite de cota e sem cobranças. Ler seus dados é sempre permitido.',
     quotaHint:
-      'A cota se renova todos os dias. Ela cobre {storage} de armazenamento, {human} ações de escrita e {agent} operações de agentes por dia, contadas à parte para que um agente não consuma a sua cota de escrita. O tempo real é pago; o modo gratuito edita no modo leve.',
+      'A cota se renova todos os dias: {storage} de armazenamento, {human} ações de escrita e {agent} operações de agentes.',
+    rules: {
+      reads: 'Ler suas próprias notas nunca é cobrado, nem com a cota esgotada.',
+      agents:
+        'Seus agentes usam a mesma franquia diária: {agent} operações por dia, e nunca consomem suas {human} ações de escrita.',
+      realtime:
+        'A colaboração em tempo real é o modo pago: o plano gratuito edita no modo leve, sem presença.',
+    },
     chargeTitle: 'Detalhes da cobrança de hoje',
     chargeServerHint:
       'O servidor contou {used} de {quota} operações hoje; a cobrança acima é o que sai do saldo.',
     chargeHint: 'Você paga pelo uso acima da cota diária. O uso dentro da cota é gratuito.',
-    group: { content: 'Conteúdo', sync: 'Sincronização', server: 'Servidor' },
+    group: { content: 'Conteúdo', sync: 'Sincronização', server: 'Servidor', origin: 'Hoje, por origem' },
     stat: {
       notes: 'Notas',
       folders: 'Pastas',
@@ -657,6 +698,8 @@ export const pt: Messages = {
       sent: 'Enviado',
       received: 'Recebido',
       countedOps: 'Operações contadas',
+      ownEdits: 'Edições próprias',
+      agentRuns: 'Execuções de agentes',
     },
     tabs: {
       usage: 'Uso',
