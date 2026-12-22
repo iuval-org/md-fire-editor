@@ -188,7 +188,7 @@ describe('CanvasSurface with a real Obsidian canvas', () => {
     expect(canvas.toJSON().nodes.length).toBe(before - 1)
 
     const addButton = Array.from(host.querySelectorAll<HTMLButtonElement>('.canvas-action')).find((button) =>
-      button.textContent?.includes('Tarjeta')
+      button.textContent?.includes('Card')
     )!
     act(() => addButton.click())
     expect(canvas.toJSON().nodes.length).toBe(before)

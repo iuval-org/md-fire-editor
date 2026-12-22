@@ -73,7 +73,7 @@ export function NotePanels({
           ))}
         {tagsOpen && tags.length > 0 && onRenameTag && (
           <button className="panel-toggle" onClick={onRenameTag}>
-            renombrar…
+            {t('note.renameTag')}
           </button>
         )}
       </div>

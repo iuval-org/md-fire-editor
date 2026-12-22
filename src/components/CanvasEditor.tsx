@@ -7,6 +7,7 @@ import { MAX_CANVAS_CHARS, parseCanvas, serializeCanvas } from '../lib/canvas/mo
 import type { Note } from '../lib/notes'
 import type { CanvasFileRef } from '../lib/canvas/files'
 import { CanvasSurface } from './CanvasSurface'
+import { localeTag, useT } from '../i18n/index.ts'
 
 /**
  * The collaborative side of a canvas note: one shared Y.Doc per note (same
@@ -50,6 +51,7 @@ export function CanvasEditor({
   onStatus,
   onStats,
 }: CanvasEditorProps) {
+  const t = useT()
   const userInfo: CollabUser = useMemo(
     () => ({ name: userName, color: colorForUid(uid) }),
     [userName, uid]
@@ -186,8 +188,7 @@ export function CanvasEditor({
     <>
       {tooLarge && (
         <p className="canvas-banner" role="alert">
-          El canvas pasó el máximo de 600.000 caracteres: los últimos cambios no se guardan.
-          Eliminá tarjetas o acortá su texto, y exportá el archivo para no perderlo.
+          {t('canvas.tooLarge', { max: MAX_CANVAS_CHARS.toLocaleString(localeTag()) })}
         </p>
       )}
       <CanvasSurface
