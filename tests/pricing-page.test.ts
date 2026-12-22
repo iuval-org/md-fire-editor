@@ -8,6 +8,7 @@ import {
   REFUND_WINDOW_DAYS,
 } from '../src/lib/credits'
 import { FREE_TIER } from '../src/lib/quota'
+import { SUBSCRIPTION_PRICE_USD } from '../src/lib/subscription'
 import {
   CREDIT_EXPIRY_MONTHS,
   LOW_BALANCE_USD,
@@ -26,8 +27,7 @@ import {
  * app charges with, and a price change that forgets the page fails here.
  *
  * It also guards the two things that were wrong before: the page was Spanish
- * while the app is English, and it advertised packs ($5/$15/$50) the app never
- * sold ($1/$5/$20).
+ * while the app is English, and it advertised packs the app never sold.
  */
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -106,13 +106,34 @@ describe('pricing page: the numbers are the ones we charge', () => {
     expect(page).toContain(`Packs of ${packs.slice(0, -1).join(', ')} and ${packs.at(-1)}`)
     expect(page).toContain(`up to $${MAX_TOP_UP_USD} per purchase`)
     expect(page).toContain(`under $${LOW_BALANCE_USD.toFixed(2)}`)
-    expect(page).toContain(`$${MIN_TOP_UP_USD}–$${CREDIT_PACKS.at(-1)}`)
+    expect(page).toContain(`$${MIN_TOP_UP_USD}–$${MAX_TOP_UP_USD}`)
     expect(page).toContain(`expires ${CREDIT_EXPIRY_MONTHS} months after purchase`)
   })
 
-  it('publishes the free tier the app grants', () => {
+  it('publishes the monthly plan and stops claiming there is no subscription', () => {
+    // D15: el uso humano se puede pagar con $5/mes. La página decía «no
+    // subscription» y «prepaid only»; esa promesa ya no es cierta.
+    expect(page).toContain(`${money(SUBSCRIPTION_PRICE_USD)}<span class="pricesmall"> / month</span>`)
+    expect(page).toContain('Billed monthly through Polar, cancellable any time')
+    expect(page).toContain('Agents stay prepaid')
+    expect(page).not.toContain('There is no monthly fee and no plan to cancel')
+    expect(page).not.toContain('no recurring subscription')
+    expect(page).not.toContain('Prepaid only.')
+  })
+
+  it('states what happens when the plan ends', () => {
+    // El corte nunca es «sin acceso» (D9/D10): la página tiene que decirlo.
+    expect(page).toContain('Nothing is deleted when it ends')
+    expect(page).toContain('you drop to the free daily quota')
+    expect(page).toContain('Cancelling the plan never cuts you off')
+  })
+
+  it('publishes the free tier the app grants, one limit per use', () => {
     expect(page).toContain(`${mb(FREE_TIER.storageBytes)} of storage`)
-    expect(page).toContain(`${FREE_TIER.opsPerDay} operations per day`)
+    expect(page).toContain(
+      `${FREE_TIER.humanOpsPerDay.toLocaleString('en-US')} writing actions`
+    )
+    expect(page).toContain(`${FREE_TIER.agentOpsPerDay} agent operations per day`)
   })
 
   it('publishes the refund window with the merchant of record named', () => {

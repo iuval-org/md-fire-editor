@@ -118,6 +118,9 @@ service cloud.firestore {
     // ---------- shared validation ----------
 
     function validAcl(d) {
+      // Structural ceiling only. The product cap (5 people) needs the previous
+      // document to grandfather old ACLs: see `memberCapHolds`. Creates do not
+      // need it, because they are self-owned or mirror a folder's ACL.
       return d.memberIds is list
         && d.memberIds.size() > 0
         && d.memberIds.size() <= 50
@@ -128,6 +131,20 @@ service cloud.firestore {
         && d.access in ['restricted', 'link-view', 'link-edit']
         && isTimestamp(d.createdAt)
         && isTimestamp(d.updatedAt);
+    }
+
+    // Tope de 5 personas por documento, dueño incluido (dueño + 4 invitados): el
+    // mismo número que los seats del plan Equipo (D14/D18,
+    // docs/prepaid-usage-model.md §2.4), para que una cuenta no hospede 50
+    // personas gratis.
+    //
+    // Documents shared before the cap (up to 50 members) stay writable, but
+    // their list may only shrink: nobody new gets in until it is under the cap,
+    // and a removed member cannot be swapped for another one.
+    function memberCapHolds(current, next) {
+      return next.memberIds.size() <= 5
+        || (next.memberIds.size() <= current.memberIds.size()
+          && current.memberIds.hasAll(next.memberIds));
     }
 
     function selfOwnedAcl(d) {
@@ -192,6 +209,7 @@ service cloud.firestore {
 
       allow update: if resource != null
         && validFolder(request.resource.data, folderId)
+        && memberCapHolds(resource.data, request.resource.data)
         && (
           (isRoleOwner(resource.data)
             && aclUpdateValid(resource.data, request.resource.data))
@@ -303,6 +321,12 @@ service cloud.firestore {
       allow update: if resource != null
         && validNote(request.resource.data)
         && ownershipUnchanged(resource.data, request.resource.data)
+        // An inheriting note copies its folder's list, and the cap was already
+        // applied there: a note may still move into a grandfathered folder.
+        && (memberCapHolds(resource.data, request.resource.data)
+          || (request.resource.data.keys().hasAny(['aclSource'])
+            && request.resource.data.aclSource == 'folder'
+            && mirrorsFolder(request.resource.data.folderId, request.resource.data)))
         && (
           // Owner: sharing, moving between folders, or content. Sharing is part
           // of the free tier; the paid part is usage, not access.
@@ -501,17 +525,83 @@ service cloud.firestore {
     // ---------- display names ----------
     // uid -> { name }. Readable by any signed-in user so the share panel can show
     // who a member is; carries no email or other personal data.
+    //
+    // El mismo documento lleva `subscription` (D15), el entitlement del plan
+    // mensual: lo escribe solo el proxy con el Admin SDK. Un cliente puede
+    // cambiar su nombre, nunca crear ni tocar ese campo — ni borrarlo escribiendo
+    // el documento entero (por eso la escritura del nombre va con merge).
     match /profiles/{profileId} {
       allow get: if signedIn();
 
       allow create, update: if signedIn()
         && profileId == uid()
-        && request.resource.data.keys().hasOnly(['name', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['name', 'updatedAt', 'subscription'])
         && isString(request.resource.data.name)
         && request.resource.data.name.size() <= 120
-        && isTimestamp(request.resource.data.updatedAt);
+        && isTimestamp(request.resource.data.updatedAt)
+        // Crear con `subscription` sería regalarse un plan: solo el proxy lo crea.
+        && (!request.resource.data.keys().hasAny(['subscription']) || resource != null)
+        && (!(resource != null && resource.data.keys().hasAny(['subscription']))
+          || (request.resource.data.keys().hasAny(['subscription'])
+            && request.resource.data.subscription == resource.data.subscription));
 
-      allow delete: if profileId == uid();
+      allow delete: if profileId == uid()
+        && !resource.data.keys().hasAny(['subscription']);
+    }
+
+    // ---------- equipos (plan $12/mes hasta 5 personas) ----------
+    // Un equipo por dueño: el id es su uid, así el proxy resuelve la atribución
+    // de gasto con los datos que ya lee (docs/prepaid-usage-model.md D14). El
+    // tope de 5 seats se valida acá, no solo en la UI: el cliente escribe el
+    // documento. `subscription` lo escribe solo el proxy (Admin SDK), que se
+    // saltea estas reglas; un cliente no puede regalarse el plan.
+    function validTeam(d) {
+      return d.keys().hasOnly([
+          'ownerId', 'name', 'memberIds', 'seatCount', 'plan', 'priceUsd', 'maxSeats',
+          'subscription', 'createdAt', 'updatedAt'
+        ])
+        && isString(d.ownerId)
+        && d.memberIds is list
+        && d.memberIds.size() >= 1
+        && d.memberIds.size() <= 5
+        && d.memberIds.toSet().size() == d.memberIds.size()
+        && d.memberIds.hasAll([d.ownerId])
+        && d.seatCount == d.memberIds.size()
+        && d.plan == 'team'
+        && d.priceUsd == 12
+        && d.maxSeats == 5
+        && (!d.keys().hasAny(['name']) || (isString(d.name) && d.name.size() <= 80))
+        && isTimestamp(d.createdAt)
+        && isTimestamp(d.updatedAt);
+    }
+
+    // La suscripción la escribe el webhook del MoR, nunca el cliente.
+    function sameSubscription(next, current) {
+      return (!next.keys().hasAny(['subscription']) && !current.keys().hasAny(['subscription']))
+        || (next.keys().hasAny(['subscription'])
+            && current.keys().hasAny(['subscription'])
+            && next.subscription == current.subscription);
+    }
+
+    match /teams/{teamId} {
+      allow get: if signedIn() && (teamId == uid() || resource.data.memberIds.hasAny([uid()]));
+      allow list: if signedIn() && resource.data.memberIds.hasAny([uid()]);
+
+      allow create: if signedIn()
+        && notAnonymous()
+        && teamId == uid()
+        && request.resource.data.ownerId == uid()
+        && validTeam(request.resource.data)
+        && !request.resource.data.keys().hasAny(['subscription']);
+
+      allow update: if signedIn()
+        && resource.data.ownerId == uid()
+        && request.resource.data.ownerId == uid()
+        && validTeam(request.resource.data)
+        && sameSubscription(request.resource.data, resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt;
+
+      allow delete: if signedIn() && resource.data.ownerId == uid();
     }
 
     // ---------- agentes conectados ----------
@@ -610,7 +700,7 @@ service cloud.firestore {
         allow write: if signedIn()
           && uid() == userId
           && request.resource.data.keys().hasOnly([
-              'day', 'writes', 'reads', 'deletes', 'bytesWritten', 'bytesRead', 'storageBytes', 'agentOps', 'updatedAt'
+              'day', 'writes', 'reads', 'deletes', 'bytesWritten', 'bytesRead', 'storageBytes', 'humanOps', 'agentOps', 'updatedAt'
             ])
           && request.resource.data.day == day
           && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -626,6 +716,8 @@ service cloud.firestore {
             || (request.resource.data.bytesRead is int && request.resource.data.bytesRead >= 0))
           && (!request.resource.data.keys().hasAny(['storageBytes'])
             || (request.resource.data.storageBytes is int && request.resource.data.storageBytes >= 0))
+          && (!request.resource.data.keys().hasAny(['humanOps'])
+            || (request.resource.data.humanOps is int && request.resource.data.humanOps >= 0))
           && (!request.resource.data.keys().hasAny(['agentOps'])
             || (request.resource.data.agentOps is int && request.resource.data.agentOps >= 0))
           && isTimestamp(request.resource.data.updatedAt);
@@ -679,8 +771,8 @@ service cloud.firestore {
           && uid() == userId
           && request.resource.data.keys().hasOnly(['amountUsd', 'status', 'requestedAt'])
           && request.resource.data.amountUsd is number
-          // Packs desde $1: el precio de entrada es barato a propósito.
-          && request.resource.data.amountUsd >= 1
+          // Packs desde $5: con el fee del MoR abajo de eso el margen se va.
+          && request.resource.data.amountUsd >= 5
           && request.resource.data.status == 'pending'
           && isTimestamp(request.resource.data.requestedAt);
 

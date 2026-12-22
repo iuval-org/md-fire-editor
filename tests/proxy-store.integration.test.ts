@@ -40,16 +40,17 @@ suite('store real de Firestore', () => {
   let db: any
   let store: any
   let executeNoteOperation: any
+  let deleteNoteOperation: any
 
   const op = (opId: string, kind = 'block', payload: unknown = block) =>
-    executeNoteOperation(store, { senderUid: uid, noteId, kind, opId, payload })
+    executeNoteOperation(store, { senderUid: uid, noteId, kind, opId, payload, emailVerified: true })
 
   beforeAll(async () => {
     admin!.app.initializeApp({ projectId: PROJECT, credential: admin!.app.applicationDefault() })
     db = admin!.firestore.getFirestore()
     ;({ createFirestoreStore: store } = await import('../server/src/firestore.mjs'))
     store = await store()
-    ;({ executeNoteOperation } = await import('../server/src/core.mjs'))
+    ;({ executeNoteOperation, deleteNoteOperation } = await import('../server/src/core.mjs'))
 
     await db.doc(`notes/${noteId}`).set({
       ownerId: uid,
@@ -146,5 +147,32 @@ suite('store real de Firestore', () => {
     const rejected = await op('op_d1b2c3d4')
     expect(rejected).toMatchObject({ ok: false, status: 402, state: 'free-exhausted' })
     expect((await db.doc(`notes/${noteId}/updates/op_d1b2c3d4`).get()).exists).toBe(false)
+  })
+
+  // Ticket #15 (P0): el body sumó 13 bytes al stock y el borrado tiene que sacarlos,
+  // con la nota, el body, el manifest y el log en la misma operación.
+  it('borra la nota y devuelve los bytes al stock', async () => {
+    // Un bloque suelto, escrito sin proxy: es el caso del log que queda colgado.
+    await db.doc(`notes/${noteId}/updates/op_z9y8x7w6`).set(block)
+    expect((await db.doc(`allowance/${uid}`).get()).data().storageBytes).toBe(13)
+
+    const deleted = await deleteNoteOperation(store, { senderUid: uid, noteId })
+    expect(deleted).toMatchObject({
+      ok: true,
+      id: noteId,
+      kind: 'delete',
+      idempotent: false,
+      deleted: true,
+      freedBytes: 13,
+    })
+
+    expect((await db.doc(`notes/${noteId}`).get()).exists).toBe(false)
+    expect((await db.doc(`notes/${noteId}/body/main`).get()).exists).toBe(false)
+    expect((await db.doc(`notes/${noteId}/collab/manifest`).get()).exists).toBe(false)
+    expect((await db.collection(`notes/${noteId}/updates`).get()).size).toBe(0)
+    expect((await db.doc(`allowance/${uid}`).get()).data().storageBytes).toBe(0)
+
+    const again = await deleteNoteOperation(store, { senderUid: uid, noteId })
+    expect(again).toMatchObject({ ok: true, idempotent: true, deleted: false, freedBytes: 0 })
   })
 })

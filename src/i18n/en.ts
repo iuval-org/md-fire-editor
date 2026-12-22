@@ -4,7 +4,9 @@
  * Rules for translators (and for adding a language):
  * - Keys mirror the surface that shows the text, not the Spanish original.
  * - Values are plain strings; `{name}` marks a placeholder passed as a param.
- * - Counts use `plural(count, { one, other })`, never a hand-written "s" suffix.
+ * - Counts use `plural(count, { one, many, other })`, never a hand-written "s"
+ *   suffix. `many` is the exact-million form of French, Italian and Spanish ("1 000 000
+ *   de notes"); English repeats `other` there.
  * - Keep values free of markup; components wrap them in `<strong>`/`<code>`.
  */
 export const en = {
@@ -20,12 +22,21 @@ export const en = {
     noAccess: 'This note does not exist or you do not have access.',
     loadingEditor: 'Loading editor…',
   },
+  units: {
+    bytes: '{value} B',
+    kilobytes: '{value} KB',
+    megabytes: '{value} MB',
+  },
   note: {
     tagOne: '{count} tag',
+    tagMany: '{count} tags',
     propertyOne: '{count} property',
+    propertyMany: '{count} properties',
     propertyOther: '{count} properties',
     renamedTag: 'Tag renamed in {count} note.',
+    renamedTagMany: 'Tag renamed in {count} notes.',
     renamedTagOther: 'Tag renamed in {count} notes.',
+    renameTag: 'rename…',
     tagOther: '{count} tags',
     deleteTitle: 'Delete "{title}"?',
     deleteBody: 'The note is gone for everyone it was shared with.',
@@ -86,6 +97,29 @@ export const en = {
     migrateDone: 'Migrated {count} bodies.',
     migrateDoneFailed: 'Migrated {count}. {failed} failed: check that the rules are deployed.',
     migrateFailed: 'Could not migrate the bodies.',
+    topUpDone: 'Credit added. Your waiting changes are syncing now.',
+    subscribed: 'Plan active. Unlimited writing is on.',
+  },
+  /**
+   * The plan wall above the page. Each state names what happened, when it ends
+   * or what it costs, and the one action that lifts it — never a deletion.
+   */
+  quotaBand: {
+    label: 'Sync paused by your plan',
+    freeExhausted:
+      "You reached today's {quota} free changes. It renews at {utc} ({local} your time), or add $1 of credit now. Your text is saved on this device and syncs right after.",
+    payExhausted:
+      'Your balance is $0. Nothing was deleted: your text is saved on this device and syncs as soon as you add credit.',
+    storageOver:
+      'You reached the {limit} storage limit. “{note}” is the heaviest note ({size}). Export your notes to free space; nothing was deleted.',
+    storageOverNoNote:
+      'You reached the {limit} storage limit. Export your notes to free space; nothing was deleted.',
+    emailUnverified:
+      'Verify your email to use the free daily changes, or add credit. Your text is saved on this device and syncs right after.',
+    checkVerified: 'I verified it',
+    openUsage: 'Usage and top-up',
+    topUp: 'Add credit',
+    export: 'Export vault',
   },
   auth: {
     title: 'Your Markdown notes, in folders, shared.',
@@ -103,6 +137,8 @@ export const en = {
     closePanel: 'Close panel',
     hidePanel: 'Hide panel',
     showPanel: 'Show panel',
+    search: 'Search notes…',
+    searchHint: 'Search notes, canvases, folders and tags (Cmd/Ctrl+K)',
     account: 'Account and settings',
     accountOf: '{name} · Account and settings',
     noteActions: 'Actions for {title}',
@@ -147,6 +183,7 @@ export const en = {
     next: 'Next note',
     newNote: 'New note',
     openOne: '{count} open note',
+    openMany: '{count} open notes',
     openOther: '{count} open notes',
     search: 'Search notes',
     menu: 'Note actions',
@@ -156,9 +193,22 @@ export const en = {
     results: 'Results',
     noResults: 'No note matches “{query}”.',
     resultCount: '{count} result',
+    resultCountMany: '{count} results',
     resultCountOther: '{count} results',
     inNote: 'In note',
     clear: 'Clear search',
+  },
+  quickSwitch: {
+    title: 'Quick switcher',
+    label: 'Search notes, canvases, folders and tags',
+    placeholder: 'Search notes, canvases, folders, tags…',
+    results: 'Matches',
+    prompt: 'Type to search notes, canvases, folders and tags.',
+    noResults: 'Nothing matches “{query}”.',
+    canvas: '{title} (Canvas)',
+    keys: '↑↓ move · ↵ opens · Cmd/Ctrl+↵ opens in a new tab · Esc closes',
+    bodyScope: 'Full text: {loaded} of {total} notes, only the ones opened here.',
+    bodyAll: 'Full text over all {total} notes.',
   },
   paneBar: {
     openNotes: 'Open notes',
@@ -209,8 +259,16 @@ export const en = {
     connecting: 'Connecting',
     synced: 'Synced',
     offlineDetail: 'Your changes are saved here and sync when you reconnect.',
+    // Shown while the browser has not promised to keep this origin's storage:
+    // it may evict the local draft under pressure, so "saved here" would be a lie.
+    offlineDetailAtRisk:
+      'Your changes are waiting in this browser and sync when you reconnect. This browser has not promised to keep them if storage runs low — export the note to keep a copy.',
     unsentOne: '{count} change not sent yet',
+    unsentMany: '{count} changes not sent yet',
     unsentOther: '{count} changes not sent yet',
+    paused: 'Sync paused',
+    pausedDetail:
+      'Your changes are waiting here. Add credit or wait for the renewal and they sync on their own.',
   },
   theme: {
     obsidiana: { name: 'Violet' },
@@ -265,6 +323,8 @@ export const en = {
       'You reached today\'s free limit. It renews at 00:00 UTC, or you can add $1 of credit. Your text stays saved on this device.',
     balanceExhausted:
       'No balance left. Add credit to keep syncing this note; your text stays saved on this device.',
+    emailUnverified:
+      'Verify your email to use the free daily changes, or add credit. Your text stays saved on this device.',
     storageOver:
       'You reached the 100 MB storage limit. Export your notes to free space; nothing was deleted.',
   },
@@ -274,6 +334,8 @@ export const en = {
     date: 'Date',
     checkbox: 'Yes/No',
     list: 'List',
+    yes: 'yes',
+    no: 'no',
     remove: 'Remove {key}',
     namePlaceholder: 'name',
     nameLabel: 'Property name',
@@ -325,15 +387,19 @@ export const en = {
     tabs: {
       account: 'Account',
       appearance: 'Appearance',
+      language: 'Language',
       order: 'Order',
       usage: 'Usage',
+      team: 'Team',
       agents: 'Agents & Sync',
       vault: 'Vault',
     },
     hints: {
       appearance: 'Theme and typefaces',
+      language: 'The interface language',
       order: 'How the root list is sorted',
       usage: 'Cost, balance and diagnostics',
+      team: 'Plan, seats and who pays',
       agents: 'Agents and the desktop apps',
       vault: 'Export or import your notes',
     },
@@ -350,6 +416,7 @@ export const en = {
         notes: 'Notes',
         folders: 'Folders',
         free: 'Free plan',
+        plan: 'Monthly plan',
         admin: 'Admin',
         guest: 'This browser',
       },
@@ -364,6 +431,12 @@ export const en = {
       export: 'Export everything',
       import: 'Import notes',
       hint: 'Export downloads a .zip of your notes and folders. Import reads Markdown, .canvas and Obsidian vaults.',
+    },
+    // The languages are named in their own language (see LOCALE_NAMES), so
+    // only the label and the consequence are copy.
+    language: {
+      label: 'Interface language',
+      hint: 'Saved in this browser. The interface, dates and numbers change right away; your notes are not translated.',
     },
   },
   share: {
@@ -396,6 +469,50 @@ export const en = {
       'Notes in this folder inherit these permissions. Share a note link so someone can get in to edit it.',
     noAccount: 'That person has to sign in with Google at least once before they can be added.',
     emailPlaceholder: 'name@example.com',
+  },
+  /**
+   * Plan Equipo ($12/mes hasta 5 personas, D14). Los mensajes de error de los
+   * seats viven acá para que la UI muestre el motivo real del rechazo.
+   */
+  team: {
+    heading: 'Team',
+    planName: 'Team plan',
+    price: '$12/month for up to 5 people',
+    seats: '{used} of {max} seats',
+    seatsFull: 'All 5 seats are taken.',
+    seatsFullHint: 'Revoke a seat to invite someone else.',
+    owner: 'Owner',
+    member: 'Member',
+    you: 'You',
+    addLabel: 'Invite by email',
+    addPlaceholder: 'name@example.com',
+    add: 'Invite',
+    revoke: 'Revoke',
+    revokeHint:
+      'Revoking frees the seat immediately. They keep access to notes shared with them individually.',
+    activate: 'Activate team plan',
+    activating: 'Opening checkout…',
+    active: 'Active',
+    pastDue: 'Payment failed',
+    canceled: 'Canceled',
+    notActive: 'Not active',
+    renews: 'Renews {date}',
+    create: 'Create team',
+    createHint: 'One payer covers up to 5 people. $12/month flat, no per-person charge.',
+    memberOf: 'You are a member of this team. The owner pays for everyone’s usage.',
+    noTeam: 'No team yet.',
+    noAccount: 'No account uses that email.',
+    alreadyMember: 'They already have a seat.',
+    checkoutUnavailable: 'Checkout is not configured in this build.',
+    error: {
+      teamMissing: 'The team does not exist yet.',
+      invalidUid: 'That account cannot be invited.',
+      alreadyMember: 'They already have a seat.',
+      seatLimit: 'The plan includes 5 seats. Revoke one to invite someone else.',
+      notMember: 'That person does not have a seat.',
+      ownerSeat: 'The owner’s seat cannot be revoked.',
+      forbidden: 'Only the owner can manage seats.',
+    },
   },
   common: {
     close: 'Close',
@@ -484,13 +601,49 @@ export const en = {
   usage: {
     heading: 'Account usage',
     todayCharge: 'Today’s charge',
-    badge: { admin: 'Admin', prepaid: 'Prepaid' },
+    badge: { admin: 'Admin', prepaid: 'Prepaid', subscribed: 'Plan' },
     quota: {
       admin: 'Quota (admin)',
       daily: 'Daily quota',
       over: 'Over quota',
       near: 'Near the limit',
       used: '{percent}% used',
+      left: '{percent}% left',
+    },
+    meter: {
+      direction: 'What the bars show',
+      used: 'Used',
+      left: 'Left',
+    },
+    /** Each allowance row names what it counts, so a bar is never a mystery. */
+    scope: {
+      storage: 'Your notes and attachments',
+      human: 'Blocks and bodies you save in the editor',
+      agent: 'CLI commands and MCP tool calls',
+    },
+    remaining: {
+      label: 'writing actions left today',
+      noCap: 'Your plan covers your writing, with no daily cap.',
+      admin: 'No quota cap on this account.',
+      agents: '{left} agent operations left today',
+    },
+    /** The reset as a state machine: never a stale zero, never a negative. */
+    renewal: {
+      now: 'Resets now',
+      momentarily: 'Resets momentarily',
+      in: 'Resets in {duration}',
+      at: '{utc} ({local} your time)',
+    },
+    duration: {
+      hours: '{hours} h {minutes} min',
+      hoursOnly: '{hours} h',
+      minutes: '{minutes} min',
+      seconds: '{seconds} s',
+    },
+    wall: {
+      soft: 'You are at {percent}% of today’s writing quota: {left} left. It renews at {utc} ({local} your time).',
+      heaviest: 'The heaviest notes:',
+      balance: 'Your balance: {amount}',
     },
     cost: {
       title: 'Today’s charge: {amount}',
@@ -506,16 +659,25 @@ export const en = {
     },
     storage: 'Storage',
     operations: 'Operations',
+    humanOps: 'Your writing',
+    agentOps: 'Agents',
     unlimited: 'No limit',
     quotaAdminHint:
       'Admin account: no quota cap and no charges. Reading your data is always allowed.',
     quotaHint:
-      'The quota renews every day. It covers {storage} of storage and {ops} actions a day. Real-time is paid; the free mode edits in lightweight mode.',
+      'The quota renews every day: {storage} of storage, {human} writing actions and {agent} agent operations.',
+    rules: {
+      reads: 'Reading your own notes is never charged, even with the quota spent.',
+      agents:
+        'Your agents draw on the same daily allowance: {agent} operations a day, and they never touch your {human} writing ones.',
+      realtime:
+        'Real-time collaboration is the paid mode: the free plan edits in lightweight mode, without presence.',
+    },
     chargeTitle: 'Today’s charge detail',
     chargeServerHint:
       'The server counted {used} of {quota} operations today; the charge above is what comes out of the balance.',
     chargeHint: 'You pay for the usage above the daily quota. Usage inside the quota is free.',
-    group: { content: 'Content', sync: 'Sync', server: 'Server' },
+    group: { content: 'Content', sync: 'Sync', server: 'Server', origin: 'Today, by origin' },
     stat: {
       notes: 'Notes',
       folders: 'Folders',
@@ -526,6 +688,8 @@ export const en = {
       sent: 'Sent',
       received: 'Received',
       countedOps: 'Counted operations',
+      ownEdits: 'Own edits',
+      agentRuns: 'Agent runs',
     },
     tabs: {
       usage: 'Usage',
@@ -544,6 +708,10 @@ export const en = {
       pendingListed: '{count} · {size} in the list',
       cache: 'Browser cache',
       cacheUnavailable: 'not available',
+      persistence: 'Local draft',
+      persistenceGranted: 'kept by this browser',
+      persistenceDefault: 'evictable (not asked yet)',
+      persistenceDenied: 'evictable (browser said no)',
       migrate: 'Migrate bodies now',
       refresh: 'Refresh',
     },
@@ -559,7 +727,29 @@ export const en = {
       model: 'Model',
       modelAdmin: 'Admin (no charges)',
       modelPrepaid: 'Daily prepaid usage',
+      modelSubscribed: 'Monthly plan',
       today: 'Today’s charge',
+    },
+    plan: {
+      title: 'Monthly plan',
+      price: '{price} / month',
+      none: '$5 a month covers your own writing, real-time collaboration and desktop sync, with no daily cap and no topping up. Agents stay prepaid, charged per operation.',
+      subscribe: 'Subscribe for {price}/month',
+      manage: 'Manage subscription',
+      activeUntil: 'Active until {date}',
+      renews: 'Renews every month. You can cancel any time; the plan stays active to the end of the period.',
+      grace: 'The last payment failed. Your plan stays active until {date}: update the card to keep it.',
+      cancelled: 'Cancelled. Your plan stays active until {date}, then it drops to the free daily quota.',
+      expired: 'The plan ended on {date}. You are on the free daily quota again.',
+      expiry:
+        'When the plan ends nothing is deleted: reading and export stay, and writing falls back to the free daily quota ({storage}, {human} writing actions a day).',
+      unavailable: 'Subscriptions open once card payments are enabled in this build.',
+      state: {
+        active: 'Active',
+        grace: 'Payment failed',
+        cancelled: 'Cancelled',
+        expired: 'Ended',
+      },
     },
     topUp: {
       pack: 'Top up {amount}',
@@ -747,9 +937,10 @@ export const en = {
       'account. It is a web app, and the notes you have already opened keep working ' +
       'offline.\n\n' +
       '**What it costs**\n\n' +
-      'The free tier is 100 MB of storage and 700 actions a day, humans and agents, ' +
-      'no card required. Past that you pay from a prepaid balance bought in packs of ' +
-      '1, 5 or 20 dollars, at published per-unit prices. No subscription.\n\n' +
+      'The free tier is 100 MB of storage, 6,000 writing actions and 700 agent ' +
+      'operations a day, no card required. Past that you pay from a prepaid balance bought in packs of ' +
+      '5 or 20 dollars, at published per-unit prices. No subscription required; there is also ' +
+      'an optional plan billed monthly.\n\n' +
       '**Where to read more**\n\n' +
       '- Plans and the per-unit tariff: `/pricing`\n' +
       '- The agent guide, CLI and MCP server: `/agent.md`\n' +
@@ -783,7 +974,7 @@ export const en = {
     body:
       'Importing and exporting move a whole vault through the server, so they need an account. Signing in with Google is free, takes one click and asks for no card.',
     freeQuota:
-      'The free quota is generous: {storage} of storage and {ops} actions a day, with no subscription.',
+      'The free quota is generous: {storage} of storage, {human} writing actions and {agent} agent operations a day, with no subscription.',
     notNow: 'Not now',
   },
 } as const

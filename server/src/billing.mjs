@@ -1,11 +1,21 @@
-// Acreditar saldo: la única pieza del proxy que suma plata. Todo lo demás
-// resta (débito por operación) o lee.
+// Acreditar saldo y aplicar la suscripción: las piezas del proxy que cambian el
+// estado comercial de una cuenta — suman plata, activan el plan Equipo (D14) y
+// aplican la suscripción individual (D15). Todo lo demás resta (débito por
+// operación) o lee.
 import {
   CREDIT_EXPIRY_MONTHS,
   MIN_TOP_UP_USD,
+  creditsExpired,
   docPath,
   roundUsd,
 } from './core.mjs'
+import { TEAM_MAX_SEATS, TEAM_PLAN, TEAM_PRICE_USD, validTeam } from './teams.mjs'
+import {
+  SUBSCRIPTION_PRICE_USD,
+  nextSubscription,
+  subscriptionClaim,
+  subscriptionState,
+} from './subscription.mjs'
 
 /** El saldo vence a los 24 meses (D3), contados desde la acreditación. */
 export function expiryFrom(now = new Date()) {
@@ -35,7 +45,12 @@ export async function creditTopUp(
       return { ok: true, idempotent: true, eventId }
     }
     const credits = (await tx.get(docPath.credits(uid))) ?? {}
-    const balanceUsd = roundUsd((credits.balanceUsd ?? 0) + amount)
+    // Un saldo vencido no se revive cargando: lo que se acredita es el pack
+    // nuevo, con su propia vigencia de 24 meses desde ahora (D3).
+    const previousBalance = creditsExpired(credits, now)
+      ? 0
+      : Math.max(0, Number(credits.balanceUsd ?? 0))
+    const balanceUsd = roundUsd(previousBalance + amount)
     tx.set(
       docPath.credits(uid),
       {
@@ -63,4 +78,161 @@ export async function creditTopUp(
     })
     return { ok: true, idempotent: false, eventId, balanceUsd, expiresAt }
   })
+}
+
+/**
+ * Marca al dueño como pagador de su equipo. Se llama al abrir el checkout y al
+ * activarse la suscripción: `credits/{uid}.teamId` es lo que lee el proxy en
+ * cada operación para atribuir el gasto sin una lectura extra (D14).
+ */
+export async function linkTeamPayer(store, { teamId, uid, now = new Date() }) {
+  if (typeof teamId !== 'string' || !teamId) throw new Error('missing-team-id')
+  if (typeof uid !== 'string' || !uid) throw new Error('missing-uid')
+  if (teamId !== uid) return { ok: false, status: 403, error: 'not-team-owner' }
+
+  return store.runTransaction(async (tx) => {
+    const team = await tx.get(docPath.team(teamId))
+    if (!team) return { ok: false, status: 404, error: 'team-not-found' }
+    if (team.ownerId !== uid) return { ok: false, status: 403, error: 'not-team-owner' }
+    const invalid = validTeam(team)
+    if (invalid) return { ok: false, status: 400, error: invalid }
+
+    tx.set(docPath.credits(uid), { teamId, updatedAt: now }, { merge: true })
+    return { ok: true, teamId, team }
+  })
+}
+
+/**
+ * Activa, actualiza o cancela el plan Equipo desde el webhook firmado. Es
+ * idempotente por evento del proveedor: un reintento no vuelve a escribir.
+ *
+ * Un equipo borrado o con otro dueño no se reintenta: el evento se ignora, no
+ * se responde 404 (Polar reintentaría para siempre un documento que ya no va a
+ * existir).
+ */
+export async function activateTeamSubscription(
+  store,
+  {
+    teamId,
+    uid,
+    eventId,
+    provider = 'unknown',
+    status = 'active',
+    subscriptionId = null,
+    currentPeriodEnd = null,
+    now = new Date(),
+  }
+) {
+  if (typeof teamId !== 'string' || !teamId) throw new Error('missing-team-id')
+  if (typeof uid !== 'string' || !uid) throw new Error('missing-uid')
+  if (typeof eventId !== 'string' || !eventId) throw new Error('missing-event-id')
+  if (teamId !== uid) return { ok: true, ignored: true, reason: 'not-team-owner' }
+
+  const paymentPath = docPath.payment(provider, eventId)
+  return store.runTransaction(async (tx) => {
+    if (await tx.get(paymentPath)) {
+      return { ok: true, idempotent: true, eventId, teamId }
+    }
+    const team = await tx.get(docPath.team(teamId))
+    if (!team) return { ok: true, ignored: true, reason: 'team-not-found' }
+    if (team.ownerId !== uid) return { ok: true, ignored: true, reason: 'not-team-owner' }
+
+    const subscription = {
+      provider,
+      id: subscriptionId,
+      status,
+      currentPeriodEnd,
+      updatedAt: now.toISOString(),
+    }
+    tx.set(
+      docPath.team(teamId),
+      {
+        plan: TEAM_PLAN,
+        priceUsd: TEAM_PRICE_USD,
+        maxSeats: TEAM_MAX_SEATS,
+        subscription,
+        updatedAt: now,
+      },
+      { merge: true }
+    )
+    // El pagador del equipo es el dueño: el proxy atribuye el gasto leyendo el
+    // saldo, que ya tiene `teamId` (linkTeamPayer). Se re-escribe acá para que
+    // una suscripción creada desde el dashboard de Polar también atribuya.
+    tx.set(docPath.credits(uid), { teamId, updatedAt: now }, { merge: true })
+    tx.set(paymentPath, {
+      kind: 'team-subscription',
+      teamId,
+      uid,
+      provider,
+      eventId,
+      status,
+      subscriptionId,
+      at: now.toISOString(),
+    })
+    return { ok: true, idempotent: false, eventId, teamId, status }
+  })
+}
+
+const EVENT_ID = /^[A-Za-z0-9_-]{1,128}$/
+
+/**
+ * Aplica un evento de suscripción del MoR (D15): escribe
+ * `profiles/{uid}.subscription` y la marca de idempotencia en una transacción.
+ *
+ * Dos entregas del mismo evento no duplican el período por dos razones: la
+ * marca corta el segundo intento, y el período llega *absoluto* del proveedor
+ * (`current_period_end`), nunca calculado sumando un mes de nuestro lado.
+ *
+ * `setClaim` se llama siempre, también en el camino idempotente: un reintento
+ * del proveedor repara un claim que falló la vez anterior (es el camino rápido
+ * del proxy, sin una lectura por operación). Si falla, el error sube y el
+ * webhook responde 5xx para que el MoR reintente, que es la única forma de que
+ * el claim no quede mintiendo.
+ */
+export async function applySubscriptionEvent(
+  store,
+  event,
+  { now = new Date(), setClaim = null } = {}
+) {
+  const uid = event?.uid
+  if (typeof uid !== 'string' || !uid) throw new Error('missing-uid')
+  const provider = typeof event.provider === 'string' && event.provider ? event.provider : 'unknown'
+  const eventId = event.eventId
+  if (typeof eventId !== 'string' || !EVENT_ID.test(eventId)) throw new Error('invalid-event-id')
+
+  const profilePath = docPath.profile(uid)
+  const markerPath = docPath.subscriptionEvent(provider, eventId)
+
+  const result = await store.runTransaction(async (tx) => {
+    if (await tx.get(markerPath)) {
+      const profile = await tx.get(profilePath)
+      return { ok: true, idempotent: true, subscription: profile?.subscription ?? null }
+    }
+    const profile = (await tx.get(profilePath)) ?? {}
+    const next = nextSubscription(profile.subscription ?? null, event, now)
+    tx.set(profilePath, { subscription: next.subscription, updatedAt: now }, { merge: true })
+    tx.set(markerPath, {
+      uid,
+      provider,
+      eventId,
+      status: next.subscription.status,
+      currentPeriodEnd: next.subscription.currentPeriodEnd,
+      at: now.toISOString(),
+    })
+    return {
+      ok: true,
+      idempotent: false,
+      stale: Boolean(next.stale),
+      subscription: next.subscription,
+    }
+  })
+
+  if (typeof setClaim === 'function') {
+    await setClaim(uid, subscriptionClaim(result.subscription, now))
+  }
+  return {
+    ...result,
+    priceUsd: SUBSCRIPTION_PRICE_USD,
+    state: subscriptionState(result.subscription, now),
+  }
 }

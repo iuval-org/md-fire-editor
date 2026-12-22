@@ -1,5 +1,6 @@
 import { doc, increment, onSnapshot, serverTimestamp, setDoc, type Firestore } from 'firebase/firestore'
 import { db } from '../firebase'
+import { localeTag, t } from '../i18n/index.ts'
 
 /**
  * Usage accounting, daily buckets.
@@ -26,6 +27,8 @@ export interface UsageTotals {
   bytesWritten: number
   bytesRead: number
   storageBytes: number
+  /** Acciones de escritura humana del día (bloques y bodies del editor). */
+  humanOps: number
   /** Tool calls / commands run by CLI or MCP agents today. */
   agentOps: number
 }
@@ -37,6 +40,7 @@ export interface UsageDelta {
   bytesWritten?: number
   bytesRead?: number
   storageBytes?: number
+  humanOps?: number
   agentOps?: number
 }
 
@@ -60,10 +64,11 @@ export const PRICE_STORAGE_GIB_MONTH = 0.6
 export const PRICE_EGRESS_GIB = 0.2
 
 /**
- * Compra mínima: $1. Es el precio de entrada, el que no asusta a una cuenta
- * nueva que quiere probar el modo de saldo.
+ * Compra mínima: $5. Con el fee del MoR (5 % + $0,50) un pack de $1 deja 45 %
+ * neto: es costo de adquisición disfrazado de producto. En $5 quedan 85 % y en
+ * $20, 92,5 % (docs/pricing.md §4B).
  */
-export const MIN_TOP_UP_USD = 1
+export const MIN_TOP_UP_USD = 5
 /** Techo de una recarga suelta: corta el dedazo, no el uso real. */
 export const MAX_TOP_UP_USD = 100
 /** Saldo bajo: debajo de esto la app avisa para que el usuario recargue. */
@@ -99,8 +104,9 @@ export async function recordUsage(
   const deletes = Math.max(0, Math.round(delta.deletes ?? 0))
   const bytesWritten = Math.max(0, Math.round(delta.bytesWritten ?? 0))
   const bytesRead = Math.max(0, Math.round(delta.bytesRead ?? 0))
+  const humanOps = Math.max(0, Math.round(delta.humanOps ?? 0))
   const agentOps = Math.max(0, Math.round(delta.agentOps ?? 0))
-  if (writes + reads + deletes + bytesWritten + bytesRead + agentOps === 0) return
+  if (writes + reads + deletes + bytesWritten + bytesRead + humanOps + agentOps === 0) return
 
   await setDoc(
     usageDoc(uid, day, firestore),
@@ -111,6 +117,7 @@ export async function recordUsage(
       deletes: increment(deletes),
       bytesWritten: increment(bytesWritten),
       bytesRead: increment(bytesRead),
+      ...(humanOps > 0 ? { humanOps: increment(humanOps) } : {}),
       ...(agentOps > 0 ? { agentOps: increment(agentOps) } : {}),
       updatedAt: serverTimestamp(),
     },
@@ -145,6 +152,7 @@ function toTotals(data: Record<string, unknown>, day: string): UsageTotals {
     bytesWritten: Number(data.bytesWritten ?? 0),
     bytesRead: Number(data.bytesRead ?? 0),
     storageBytes: Number(data.storageBytes ?? 0),
+    humanOps: Number(data.humanOps ?? 0),
     agentOps: Number(data.agentOps ?? 0),
   }
 }
@@ -275,14 +283,20 @@ export function estimateCost(totals: CostInput): number {
 }
 
 export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  const oneDecimal = (value: number) =>
+    value.toLocaleString(localeTag(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+  if (bytes < 1024) return t('units.bytes', { value: bytes.toLocaleString(localeTag()) })
+  if (bytes < 1024 ** 2) return t('units.kilobytes', { value: oneDecimal(bytes / 1024) })
+  return t('units.megabytes', { value: oneDecimal(bytes / 1024 ** 2) })
 }
 
 export function formatUsd(value: number): string {
-  if (value === 0) return '$0.00'
-  if (value < 0.01) return `$${value.toFixed(4)}`
-  if (value < 0.1) return `$${value.toFixed(3)}`
-  return `$${value.toFixed(2)}`
+  // Small charges keep more decimals, so a fraction of a cent never reads as zero.
+  const digits = value === 0 || value >= 0.1 ? 2 : value < 0.01 ? 4 : 3
+  return value.toLocaleString(localeTag(), {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })
 }

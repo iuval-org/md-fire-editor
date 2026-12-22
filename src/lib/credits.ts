@@ -10,8 +10,9 @@ import { CREDIT_EXPIRY_MONTHS, LOW_BALANCE_USD, MIN_TOP_UP_USD, type Credits } f
  * escribe solo el servidor: un usuario no puede acreditarse plata; lo único que
  * puede hacer es pedir una recarga, que queda como solicitud pendiente para que
  * el proveedor de pagos la cobre y acredite. Ver docs/prepaid-usage-model.md §2.
+ * El piso es $5: con el fee del MoR un pack de $1 deja 45 % neto.
  */
-export const CREDIT_PACKS = [1, 5, 20] as const
+export const CREDIT_PACKS = [5, 20] as const
 
 /** Unused credit is refundable inside this window; the pricing page states it. */
 export const REFUND_WINDOW_DAYS = 14

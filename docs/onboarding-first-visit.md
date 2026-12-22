@@ -120,6 +120,10 @@ desde el principio para no tener que corregirlo después.
 
 ## 3. Decisiones que hay que tomar (bloqueantes)
 
+> **Nota (21-dic-2026):** el D1 de abajo quedó superado por el **modelo dual** de
+> `prepaid-usage-model.md` §2 (D16): cuota gratis diaria + suscripción $5/mes ($12 equipo)
+> para uso humano y prepago por operación para la automatización, con piso de compra $5.
+>
 > **Cerradas el 22-nov-2026.** El modelo comercial quedó definido por el usuario:
 > **cuota gratuita mensual renovable + saldo prepago con top-up**, con el tiempo real
 > como feature paga (D1 de `prepaid-usage-model.md`). Eso resuelve D1 y convierte el
@@ -274,7 +278,8 @@ en sesión logueada. Se deja escrito en el código como una condición única, n
 > - **Agents on your terms**: `firemd ls`, `firemd cat`, `firemd patch --etag …` and an MCP
 >   server. Plain text in, plain text out, permissions you grant.
 > - **Portable**: your Markdown stays Markdown. Export the vault whenever you want.
-> The free tier is 100 MB of storage and 700 operations a day, no card. Past that, prepaid
+> The free tier is 100 MB of storage, 6,000 writing actions and 700 agent operations a day,
+> no card. Past that, prepaid
 > credits in packs of 1, 5 or 20 dollars, at published per-unit prices — no subscription.
 > Where to read more: `/pricing` (plans and tariff), `/agent.md` (CLI and MCP), `/terms`,
 > `/privacy`, `/refund`. Sign in from the gear menu to keep these notes in your account and

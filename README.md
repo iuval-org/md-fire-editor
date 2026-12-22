@@ -1,7 +1,25 @@
 # FireMD Editor
 
-Editor de Markdown colaborativo en tiempo real. Notas guardadas en Firestore, edición
-simultánea con CRDT (Yjs), login con Google, PWA instalable y fallback offline.
+Espacio de trabajo Markdown compartido entre personas y agentes de IA. Lo que lo distingue es
+la combinación: **carpetas con permisos que se revocan al instante** (las reglas leen la carpeta
+en cada operación), **edición simultánea con CRDT** (Yjs) y una **CLI y un servidor MCP que
+responden en texto plano con guarda de etag**, así que un agente trabaja con los mismos permisos
+que una persona y gasta pocos tokens.
+
+- **Para quién:** equipos técnicos de 2 a 5, devs que conectan Claude o Cursor a sus notas,
+  freelancers con documentación viva compartida con clientes.
+- **Precios:** cuota gratis diaria (100 MB, 6.000 acciones de escritura y 700 operaciones de
+  agente por día), saldo prepago en packs de $5 y $20, que es lo que paga el uso de agentes, y la
+  suscripción individual de $5/mes (#7), ya a la venta, que levanta el tope diario de escritura
+  humana, colaboración y sync. La suscripción de equipo de $12/mes hasta 5 personas (#8) está
+  planeada y todavía no se vende. Modelo y números en
+  [`docs/prepaid-usage-model.md`](docs/prepaid-usage-model.md) y
+  [`docs/pricing.md`](docs/pricing.md).
+- **Privacidad:** **sin cifrado de extremo a extremo (E2EE), por diseño**: las reglas de carpeta
+  y los agentes necesitan leer el contenido. En su lugar hay permisos por carpeta y por nota que
+  el servidor aplica en cada operación y revocación inmediata. La landing lo dice explícitamente.
+
+Por dentro: notas en Firestore, CRDT (Yjs), login con Google, PWA instalable y fallback offline.
 
 - **Live:** https://firemd.app (heredado: https://md-sync-app.web.app)
 - **Stack:** React 19 + Vite + TypeScript · Tiptap (ProseMirror) · Yjs · Firebase Auth +
@@ -51,9 +69,11 @@ de datos, cambios de reglas, riesgos y orden sugerido. La revisión del plan com
 precios en [`docs/pricing.md`](docs/pricing.md) (números reproducibles con
 `node scripts/pricing-model.mjs`).
 
-El modelo comercial vigente —uso prepago, cuota gratuita diaria que se renueva, el cargo por día
-sobre el uso que pasa la cuota, el proxy que mide y debita, y qué pasa cuando se termina la
-cuota— está en
+El modelo comercial vigente es **dual** (D16): cuota gratuita diaria que se renueva y
+suscripción de $5/mes ($12 equipo hasta 5) para el uso humano; prepago por operación real,
+cobrado por día sobre lo que pasa la cuota, para CLI/MCP y sync realtime de escritorio; piso
+de compra $5. Eso, el proxy que mide y debita, el ARPU que lo justifica y qué pasa cuando se
+termina la cuota están en
 [`docs/prepaid-usage-model.md`](docs/prepaid-usage-model.md). Ese documento reemplaza el
 modelo de precios de `pricing.md` §4 y §7. El proxy que lo implementa (API, datos que escribe,
 despliegue en Cloud Run y cómo prender el corte de escritura directa) está en
@@ -82,11 +102,12 @@ profiles/{uid}                    nombre visible de cada persona
 Cada bloque lleva el **hash SHA-256** de su contenido y se verifica antes de aplicarlo; el
 manifiesto separa metadatos de contenido, así que entrar a una nota es **1 lectura del
 manifiesto + snapshot + una cola corta**, no replay de toda la bitácora. Los edits se emiten
-con **throttle de 350 ms** (no debounce: el otro cliente ve el cambio aunque sigas tipeando) y
-con **backpressure** de 2 escrituras en vuelo. La compactación dispara por cantidad de bloques,
+con **throttle de 600 ms** (no debounce: el otro cliente ve el cambio aunque sigas tipeando) y
+con **backpressure** de 2 escrituras en vuelo. El valor salió de medir 350 / 500 / 600 ms
+(`docs/pricing.md` §5.1). La compactación dispara por cantidad de bloques,
 por bytes o por inactividad, y poda **exactamente** los ids que entraron en el snapshot.
 
-- Cada cliente tiene un `Y.Doc`. Los edits locales se agrupan (throttle 350 ms) en un
+- Cada cliente tiene un `Y.Doc`. Los edits locales se agrupan (throttle 600 ms) en un
   **bloque** con hash y `jid` monotónico, y se agregan a `updates`.
 - `onSnapshot` entrega los updates de los demás y se aplican al mismo `Y.Doc`.
   Yjs es idempotente y conmutativo, así que el orden de llegada no importa y
@@ -137,7 +158,8 @@ la regla lo verifica con un `get()` de la carpeta, así que un cliente no puede
 Validaciones activas en reglas: campos permitidos por colección (lista blanca), tipos,
 cuerpo ≤ 600.000 caracteres (el cliente corta en 250.000), `title` ≤ 300 caracteres,
 `access` en enum, `ownerId` y `createdAt` inmutables, el dueño no puede degradarse a sí
-mismo, `roles` y `memberIds` deben estar sincronizados (≤ 50 miembros), bloques de `updates`
+mismo, `roles` y `memberIds` deben estar sincronizados (≤ 5 personas,
+dueño incluido; un documento anterior con más solo puede achicar la lista), bloques de `updates`
 ≤ 500 KB, cursor/selección de presencia ≤ 4/8 KB.
 
 El cuerpo está separado de la nota a propósito: el listado del panel lateral es **una** query
@@ -200,15 +222,15 @@ de abrir un issue público.
 
 ### Recomendado para producción real
 
-1. Habilitar **App Check** y pasar a *enforced* — pero antes devolver la
-   inicialización al arranque: `src/lib/appCheckSchedule.ts` la retrasa hasta que
-   la página cargó y el usuario está quieto (o la pestaña queda oculta, o pasan
-   30 s), así que los primeros requests van sin token. En *monitor* eso sólo
-   cuesta cobertura; en *enforced* se rechazan.
+1. Habilitar **App Check** y pasar a *enforced* — una vez completados E2/E4/D4
+   (ver `docs/proxy.md` §9): compilar la web con `VITE_APPCHECK_ENFORCE=true`
+   para mover la inicialización al arranque (sin el retraso de
+   `src/lib/appCheckSchedule.ts`), evitar que CLI/Desktop escriban directo a
+   Firestore y verificar tráfico 0 sin token antes de activar *enforced*.
 2. Plan **Blaze** + backups/PITR de Firestore.
-3. Definir un presupuesto de alertas: cada sesión de tipeo escribe hasta ~3 updates/s
-   mientras se escribe (throttle de 350 ms). Con uso intensivo conviene subir `FLUSH_MS`
-   en `src/lib/collab/provider.ts` o mover el transporte a RTDB.
+3. Definir un presupuesto de alertas: cada sesión de tipeo escribe ~1,7 updates/s mientras
+   se escribe (throttle de 600 ms, ya decidido por medición: `docs/pricing.md` §5.1). Con uso
+   intensivo el siguiente escalón es mover el transporte a RTDB.
 
 ## Agentes de IA
 
@@ -315,6 +337,7 @@ precondición del `commit` hace fallar al agente en vez de pisar el cambio.
 
 ```bash
 npm test                  # unitarios (= test:unit): CRDT, ACL/carpetas, editor en jsdom, proxy…
+npm run typecheck         # tsc -b: los tipos de src/ (lo que `npm run build` corre primero)
 npm run test:rules        # firestore.rules contra el emulador
 npm run test:collab       # colaboración real (2 clientes, presencia, viewer)
 npm run test:agent        # CLI/MCP con reglas aplicadas (auth real del emulador)
@@ -324,8 +347,14 @@ npm run test:proxy:store  # el store del proxy contra el emulador
 npm run test:all          # unit + rules + collab + agent + vault (requiere Java 21+)
 ```
 
-CI (`.github/workflows/tests.yml`) corre lint, unitarios, reglas y colaboración en cada push a
-`main` y en cada pull request, sin secretos.
+`test:unit` **descubre** los tests (`vitest.unit.config.ts`), no los enumera: cualquier
+`tests/*.test.ts(x)` nuevo entra en `npm test` al aterrizar. Quedan afuera los que necesitan el
+emulador (`*.integration.test.ts`, reglas, agente, vault-cli) y los que miden en vez de afirmar
+(`memory.probe.test.tsx`, `sync.bench.test.ts`), porque cada uno tiene su propio script.
+
+CI (`.github/workflows/tests.yml`) corre, sin secretos y en cada push a `main` y en cada pull
+request: `lint`, `typecheck`, unitarios, las cinco suites del emulador (reglas, colaboración,
+agente, vault, proxy store) y `cargo test` del motor de escritorio (`desktop/`).
 
 Los tests de colaboración levantan el emulador de Firestore, conectan dos clientes Yjs
 reales y verifican que convergen, que un cliente tardío se hidrata desde la bitácora y

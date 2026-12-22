@@ -9,23 +9,47 @@
 //   1. ACL      ¿puede este uid escribir esta nota?
 //   2. Pagador  dueño del documento (D7), no el remitente
 //   3. Idempotencia  ¿opId ya aplicado? → responder ok sin cobrar
-//   4. Cuota    opsUsed + costo ≤ cuota gratuita → aplicar y no debitar
-//   5. Saldo    balanceUsd ≥ costo → aplicar, debitar y escribir el libro
-//   6. Ninguno  rechazar con un estado explícito, sin escribir nada
+//   4. Suscripción  plan activo del pagador → aplicar sin cuota ni débito (D15)
+//   5. Cuota    humanOps + costo ≤ cuota gratuita → aplicar y no debitar
+//   6. Saldo    balanceUsd ≥ costo → aplicar, debitar y escribir el libro
+//   7. Ninguno  rechazar con un estado explícito, sin escribir nada
+//
+// El gasto humano se atribuye al equipo cuando el pagador es el dueño de uno
+// (D14): el libro y el recibo llevan `teamId`, y el saldo sigue siendo uno solo.
 
-/** Cuota gratuita diaria de operaciones (D6). */
-export const FREE_QUOTA_OPS = 700
+import { attributedTeamId } from './teams.mjs'
+import {
+  describeSubscription,
+  subscriptionActiveAt,
+  subscribedFromClaim,
+} from './subscription.mjs'
+
+/**
+ * Cuota gratuita diaria de escritura humana (D6). El proxy solo ve escritura
+ * humana: los agentes CLI/MCP hablan con Firestore por su cuenta y se frenan en
+ * `FREE_AGENT_OPS`, que no toca esta cuota.
+ */
+export const FREE_HUMAN_OPS = 6000
+/** Tope diario de operaciones de agente (CLI/MCP). Espejo de `FREE_TIER.agentOpsPerDay`. */
+export const FREE_AGENT_OPS = 700
 /** Vence a las 00:00 UTC. */
 export const QUOTA_PERIOD = 'UTC-day'
 /** 100 MB: es un stock, no un flujo. */
 export const STORAGE_LIMIT_BYTES = 100 * 1024 * 1024
-export const MIN_TOP_UP_USD = 1
+/**
+ * El recibo de idempotencia (`proxyOps/{uid}_{opId}`) solo sirve mientras el
+ * cliente puede reenviar el mismo mensaje: 7 días y lo borra el TTL de Firestore
+ * (política declarada en `firestore.indexes.json`).
+ */
+export const PROXY_OP_TTL_DAYS = 7
+/** Piso de compra: con el fee del MoR un pack de $1 deja 45 % neto. */
+export const MIN_TOP_UP_USD = 5
 /** Techo de una recarga suelta: corta el dedazo, no el uso real. */
 export const MAX_TOP_UP_USD = 100
 /** Saldo bajo: la UI avisa y la cuenta queda en estado `low`. */
 export const LOW_BALANCE_USD = 1
 /** Presets de la app; el usuario puede escribir cualquier monto en el rango. */
-export const CREDIT_PACKS = [1, 5, 20]
+export const CREDIT_PACKS = [5, 20]
 export const CREDIT_EXPIRY_MONTHS = 24
 
 /** Precio publicado (docs/prepaid-usage-model.md §2.1), en USD por unidad. */
@@ -67,6 +91,9 @@ export const docPath = {
   folder: (folderId) => `folders/${folderId}`,
   noteBody: (noteId) => `notes/${noteId}/body/main`,
   noteBlock: (noteId, opId) => `notes/${noteId}/updates/${opId}`,
+  /** Subcolecciones: se vacían fuera de la transacción, son N documentos. */
+  noteBlocks: (noteId) => `notes/${noteId}/updates`,
+  notePresence: (noteId) => `notes/${noteId}/presence`,
   noteManifest: (noteId) => `notes/${noteId}/collab/manifest`,
   admin: (uid) => `admins/${uid}`,
   allowance: (uid) => `allowance/${uid}`,
@@ -76,6 +103,11 @@ export const docPath = {
   topup: (uid, id) => `credits/${uid}/topups/${id}`,
   proxyOp: (uid, opId) => `proxyOps/${uid}_${opId}`,
   payment: (provider, eventId) => `payments/${provider}_${eventId}`,
+  /** Un equipo por dueño: el id es su uid (D14). */
+  team: (ownerUid) => `teams/${ownerUid}`,
+  /** Entitlement de la suscripción individual (D15). */
+  profile: (uid) => `profiles/${uid}`,
+  subscriptionEvent: (provider, eventId) => `subscriptionEvents/${provider}_${eventId}`,
 }
 
 // ---------- tiempo y dinero ----------
@@ -92,6 +124,31 @@ export function renewalAt(now = new Date()) {
 /** Micro-dólar es la unidad mínima: evita el drift de sumar flotantes. */
 export function roundUsd(value) {
   return Math.round((Number(value) || 0) * 1e6) / 1e6
+}
+
+/**
+ * D3: el saldo vence a los 24 meses. Un `expiresAt` en el pasado no deja gastar
+ * nada, pero el documento no se borra: el libro sigue explicando de dónde vino.
+ * Un valor inválido no vence (la regla solo exige que sea string): un documento
+ * roto no tiene que congelar la cuenta.
+ */
+export function creditsExpired(credits, now = new Date()) {
+  const raw = credits?.expiresAt
+  if (!raw) return false
+  const expiry = raw instanceof Date ? raw : new Date(raw)
+  if (Number.isNaN(expiry.getTime())) return false
+  return expiry.getTime() <= now.getTime()
+}
+
+/** Saldo que se puede gastar hoy: 0 una vez vencido (D3). */
+export function spendableUsd(credits, now = new Date()) {
+  if (creditsExpired(credits, now)) return 0
+  return Math.max(0, Number(credits?.balanceUsd ?? 0))
+}
+
+/** Vencimiento del recibo de idempotencia: ahora + `PROXY_OP_TTL_DAYS`. */
+export function proxyOpExpiry(now = new Date()) {
+  return new Date(now.getTime() + PROXY_OP_TTL_DAYS * 24 * 60 * 60 * 1000)
 }
 
 // ---------- ACL (espejo de src/lib/acl.ts) ----------
@@ -135,8 +192,8 @@ export function payerOf(note) {
  * Parte del costo que cae fuera de la cuota gratuita. Un op que cruza el tope
  * se cobra solo por la parte que cruza.
  */
-export function chargeFor({ opsUsed = 0, writes = 0, deletes = 0, quota = FREE_QUOTA_OPS } = {}) {
-  const freeLeft = Math.max(0, quota - Math.max(0, opsUsed))
+export function chargeFor({ humanOps = 0, writes = 0, deletes = 0, quota = FREE_HUMAN_OPS } = {}) {
+  const freeLeft = Math.max(0, quota - Math.max(0, humanOps))
   const chargeableWrites = Math.max(0, Math.max(0, writes) - freeLeft)
   const chargeableDeletes = Math.max(
     0,
@@ -154,30 +211,54 @@ export function chargeFor({ opsUsed = 0, writes = 0, deletes = 0, quota = FREE_Q
  * muestra con un aviso; se agrega para no mentir con `free` cuando ya se cobró.
  */
 export function accountState({
-  opsUsed = 0,
-  quota = FREE_QUOTA_OPS,
+  humanOps = 0,
+  quota = FREE_HUMAN_OPS,
   balanceUsd = 0,
   totalToppedUpUsd = 0,
   admin = false,
+  subscribed = false,
+  emailVerified = true,
 } = {}) {
   if (admin) return 'admin'
-  if (opsUsed <= quota) return 'free'
+  if (subscribed) return 'subscribed'
+  if (!emailVerified && balanceUsd <= 0) return 'email-unverified'
+  if (humanOps <= quota) return 'free'
   if (balanceUsd <= 0) return totalToppedUpUsd > 0 ? 'pay-exhausted' : 'free-exhausted'
   if (balanceUsd < LOW_BALANCE_USD) return 'low'
   return 'paid'
 }
 
+/**
+ * Modo de colaboración (D1): tiempo real pago (`live`) para cuentas admin,
+ * suscriptas o con saldo; liviano (`free`) para el resto.
+ */
+export function collabMode({ admin = false, subscribed = false, balanceUsd = 0 } = {}) {
+  return admin || subscribed || balanceUsd > 0 ? 'live' : 'free'
+}
+
+/**
+ * Escritura humana contada hoy. `opsUsed` es el nombre viejo del mismo campo
+ * (el proxy solo cuenta escritura humana), así que un bucket escrito antes del
+ * split de cuotas se sigue leyendo sin migración.
+ */
+function humanOpsOf(allowanceDay) {
+  return Math.max(0, Number(allowanceDay?.humanOps ?? allowanceDay?.opsUsed ?? 0))
+}
+
 export function allowanceOf(
   day,
-  { opsUsed = 0, writes = 0, deletes = 0, quota = FREE_QUOTA_OPS, now = new Date() } = {}
+  { humanOps = 0, writes = 0, deletes = 0, quota = FREE_HUMAN_OPS, now = new Date() } = {}
 ) {
   return {
     day,
-    opsUsed,
+    humanOps,
+    // Alias histórico: el proxy solo cuenta escritura humana, así que `opsUsed`
+    // y `humanOps` son el mismo número. Se mantiene para clientes cacheados.
+    opsUsed: humanOps,
     writes,
     deletes,
     quota,
-    remaining: Math.max(0, quota - opsUsed),
+    remaining: Math.max(0, quota - humanOps),
     renewsAt: renewalAt(now).toISOString(),
   }
 }
@@ -204,21 +285,58 @@ export function validBlock(block) {
   return null
 }
 
-const DEFAULT_MAX_MARKDOWN = 250_000
+/**
+ * Techo duro del cuerpo: el mismo que valida `firestore.rules` (`markdown.size()
+ * <= 600000`). Un canvas guarda JSON Canvas en el mismo campo y no se puede
+ * recortar, así que el cliente puede pedir hasta acá — nunca más.
+ */
+export const HARD_MAX_MARKDOWN = 600_000
+/** Lo que guarda una nota normal: el cliente corta acá y solo un canvas sube. */
+export const DEFAULT_MAX_MARKDOWN = 250_000
+/** Espejo de `firestore.rules` (`d.title.size() <= 300`) y de README §validaciones. */
+export const MAX_TITLE_CHARS = 300
+/** Espejo del cliente (`src/lib/tags.ts`): 30 tags de 50 caracteres. */
+const MAX_TAGS = 30
+const MAX_TAG_CHARS = 50
 
+/**
+ * Valida el body antes de cobrar. El proxy escribe con el Admin SDK, que se
+ * saltea `firestore.rules`: estos topes son la única frontera real.
+ */
 export function validBody(body) {
   if (!isPlainObject(body)) return 'invalid-body'
   if (typeof body.markdown !== 'string') return 'invalid-markdown'
-  const max = Number.isInteger(body.maxChars) && body.maxChars > 0 ? body.maxChars : DEFAULT_MAX_MARKDOWN
+  // `maxChars` solo puede *bajar* el techo: sin el clamp, cualquier llamador
+  // mandaba `maxChars: 9.999.999` y escribía hasta MAX_BODY_BYTES (1 MiB) en
+  // lugar de los 250.000 por defecto.
+  const requested =
+    Number.isInteger(body.maxChars) && body.maxChars > 0 ? body.maxChars : DEFAULT_MAX_MARKDOWN
+  const max = Math.min(requested, HARD_MAX_MARKDOWN)
   if (body.markdown.length > max) return 'invalid-markdown-length'
-  if (body.title !== undefined && (typeof body.title !== 'string' || body.title.length > 500)) {
+  if (
+    body.title !== undefined &&
+    (typeof body.title !== 'string' || body.title.length > MAX_TITLE_CHARS)
+  ) {
     return 'invalid-title'
   }
+  // Los tags se validan por forma (lista acotada), igual que las reglas: el
+  // contenido lo sanea el cliente y las etiquetas de Obsidian aceptan unicode
+  // y mayúsculas, así que un `[a-z0-9/_-]` acá rechazaría tags válidas.
   if (body.tags !== undefined) {
-    if (!Array.isArray(body.tags) || body.tags.length > 30) return 'invalid-tags'
-    if (body.tags.some((tag) => typeof tag !== 'string' || tag.length > 50)) return 'invalid-tags'
+    if (!Array.isArray(body.tags) || body.tags.length > MAX_TAGS) return 'invalid-tags'
+    if (body.tags.some((tag) => typeof tag !== 'string' || tag.length > MAX_TAG_CHARS)) {
+      return 'invalid-tags'
+    }
   }
   if (body.version !== undefined && !Number.isInteger(body.version)) return 'invalid-version'
+  // Precondición del push del escritorio (docs/proxy.md §2): la versión que el
+  // cliente leyó antes de escribir. Opcional, así el cliente web no cambia.
+  if (
+    body.expectedVersion !== undefined &&
+    (!Number.isInteger(body.expectedVersion) || body.expectedVersion < 0)
+  ) {
+    return 'invalid-expected-version'
+  }
   return null
 }
 
@@ -252,7 +370,12 @@ export function validCompact(payload) {
   return null
 }
 
-function byteLength(text) {
+/**
+ * El stock de storage se mide en bytes UTF-8 del markdown, no en caracteres: un
+ * acento ocupa dos y el precio publicado es por byte. La reconciliación
+ * (`scripts/reconcile-storage.mjs`) tiene que sumar con la misma regla.
+ */
+export function utf8Bytes(text) {
   return Buffer.byteLength(String(text ?? ''), 'utf8')
 }
 
@@ -263,6 +386,29 @@ function failure(status, error, extra) {
 async function isAdminUid(tx, uid) {
   if (!uid) return false
   return (await tx.get(docPath.admin(uid))) != null
+}
+
+/**
+ * ¿La suscripción del pagador cubre estas operaciones humanas? (D15)
+ *
+ * Camino rápido: el remitente es el pagador (escribe en su propia nota) y el
+ * claim del token ya verificado dice hasta cuándo llega el período — cero
+ * lecturas extra, que es justo lo que el hot path no puede pagar. Invitado
+ * escribiendo en nota ajena: paga el dueño (D7), así que se lee su entitlement
+ * una vez; eso pasa en colaboración, no en el camino propio.
+ *
+ * El techo antiabuso no rechaza: por encima del límite la operación deja de
+ * estar cubierta y se cobra con la cuota y el saldo como cualquier otra.
+ */
+async function subscriptionCovers(tx, { senderUid, payerUid, claims, now, limiter }) {
+  if (!payerUid) return false
+  const covered =
+    senderUid === payerUid
+      ? subscribedFromClaim(claims, now)
+      : subscriptionActiveAt((await tx.get(docPath.profile(payerUid)))?.subscription, now)
+  if (!covered) return false
+  if (limiter && !limiter.allow(payerUid)) return false
+  return true
 }
 
 // ---------- la operación ----------
@@ -279,7 +425,13 @@ export async function executeNoteOperation(store, input) {
     opId,
     payload = {},
     now = new Date(),
-    quota = FREE_QUOTA_OPS,
+    quota = FREE_HUMAN_OPS,
+    /** Claims del ID token ya verificado (trae el entitlement de la suscripción). */
+    claims = null,
+    /** Techo antiabuso de las operaciones cubiertas por el plan (D15). */
+    subscriptionLimiter = null,
+    /** Anti-abuse gate (§6): unverified accounts cannot claim free daily quota. */
+    emailVerified = false,
   } = input ?? {}
 
   if (!senderUid) return failure(401, 'unauthenticated')
@@ -321,26 +473,61 @@ export async function executeNoteOperation(store, input) {
       const allowanceDay = await tx.get(docPath.allowanceDay(payerUid, day))
       const credits = (await tx.get(docPath.credits(payerUid))) ?? {}
       const admin = await isAdminUid(tx, senderUid)
+      // Un reintento del mismo opId no gasta cupo del techo antiabuso.
+      const subscribed =
+        !admin &&
+        (await subscriptionCovers(tx, { senderUid, payerUid, claims, now, limiter: null }))
+      const humanOps = humanOpsOf(allowanceDay)
+      const expired = creditsExpired(credits, now)
+      const balanceUsd = roundUsd(spendableUsd(credits, now))
       return {
         ok: true,
         id: opId,
         kind,
         idempotent: true,
         chargeUsd: 0,
-        balanceUsd: roundUsd(credits.balanceUsd ?? 0),
+        balanceUsd,
+        expired,
+        subscribed,
+        mode: collabMode({ admin, subscribed, balanceUsd: roundUsd(credits.balanceUsd ?? 0) }),
         state: accountState({
-          opsUsed: allowanceDay?.opsUsed ?? 0,
+          humanOps,
           quota,
-          balanceUsd: credits.balanceUsd ?? 0,
+          balanceUsd,
           totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
           admin,
+          subscribed,
         }),
-        allowance: allowanceOf(day, { opsUsed: allowanceDay?.opsUsed ?? 0, quota, now }),
+        allowance: allowanceOf(day, { humanOps, quota, now }),
+      }
+    }
+
+    // Precondición del push del escritorio: si la nota cambió entre la lectura
+    // del cliente y este mensaje, gana el remoto (409) en vez de pisarlo. Va
+    // después de la idempotencia a propósito: un reintento del mismo `opId`
+    // tiene que devolver su recibo, no un conflicto porque ya subió la versión.
+    if (kind === 'body' && payload.expectedVersion !== undefined) {
+      const currentVersion = Number(note.version ?? 0)
+      if (currentVersion !== payload.expectedVersion) {
+        return failure(409, 'version-conflict', { version: currentVersion })
       }
     }
 
     const admin =
       (await isAdminUid(tx, senderUid)) || (await isAdminUid(tx, payerUid))
+    // D15: el plan cubre la escritura humana (sin cuota ni saldo).
+    const subscribed =
+      !admin &&
+      (await subscriptionCovers(tx, { senderUid, payerUid, claims, now, limiter: subscriptionLimiter }))
+
+    // 4-5. Cuota y saldo. El saldo se lee antes del muro de storage porque el
+    // muro es de la cuenta sin saldo: una cuenta con saldo positivo escribe por
+    // encima de los 100 MB (el stock es un stock, no un flujo). Un saldo vencido
+    // (D3) cuenta como 0.
+    const credits = (await tx.get(docPath.credits(payerUid))) ?? {}
+    const teamId = attributedTeamId({ payerUid, credits })
+    const expired = creditsExpired(credits, now)
+    const balanceBefore = roundUsd(spendableUsd(credits, now))
 
     // Muro de almacenamiento: se rechaza la escritura que cruza, nunca se borra.
     let storageNow = 0
@@ -349,10 +536,10 @@ export async function executeNoteOperation(store, input) {
       const previousBody = await tx.get(docPath.noteBody(noteId))
       const previousMarkdown = previousBody?.markdown ?? note.markdown ?? ''
       storageDelta =
-        byteLength(payload.markdown) - byteLength(typeof previousMarkdown === 'string' ? previousMarkdown : '')
+        utf8Bytes(payload.markdown) - utf8Bytes(typeof previousMarkdown === 'string' ? previousMarkdown : '')
       const allowance = (await tx.get(docPath.allowance(payerUid))) ?? {}
       storageNow = Math.max(0, Number(allowance.storageBytes ?? 0))
-      if (!admin && storageNow + storageDelta > STORAGE_LIMIT_BYTES) {
+      if (!admin && balanceBefore <= 0 && storageNow + storageDelta > STORAGE_LIMIT_BYTES) {
         return failure(402, 'storage-over', {
           state: 'storage-over',
           storageBytes: storageNow,
@@ -361,18 +548,29 @@ export async function executeNoteOperation(store, input) {
       }
     }
 
-    // 4-5. Cuota y saldo.
+    // Anti-abuse (§6): unverified/anonymous accounts cannot claim free daily
+    // quota for their own documents. Writing to an owner-paid shared doc (D7,
+    // senderUid !== payerUid) still uses the owner's quota/balance.
+    const unverifiedSelf = senderUid === payerUid && !emailVerified
+    const effectiveQuota = unverifiedSelf ? 0 : quota
     const writes = OP_WRITES[kind]
     const deletes = kind === 'compact' ? payload.blockIds.length : 0
     const allowanceDay = await tx.get(docPath.allowanceDay(payerUid, day))
-    const opsUsedBefore = Math.max(0, Number(allowanceDay?.opsUsed ?? 0))
-    const credits = (await tx.get(docPath.credits(payerUid))) ?? {}
-    const balanceBefore = Math.max(0, Number(credits.balanceUsd ?? 0))
-    const charge = admin
+    const humanOpsBefore = humanOpsOf(allowanceDay)
+    const charge = admin || subscribed
       ? { chargeableWrites: 0, chargeableDeletes: 0, costUsd: 0 }
-      : chargeFor({ opsUsed: opsUsedBefore, writes, deletes, quota })
+      : chargeFor({ humanOps: humanOpsBefore, writes, deletes, quota: effectiveQuota })
 
     if (charge.costUsd > 0 && balanceBefore < charge.costUsd) {
+      if (unverifiedSelf) {
+        return failure(403, 'email-not-verified', {
+          state: 'email-unverified',
+          balanceUsd: roundUsd(balanceBefore),
+          neededUsd: charge.costUsd,
+          expired,
+          allowance: allowanceOf(day, { humanOps: humanOpsBefore, quota: 0, now }),
+        })
+      }
       const state = balanceBefore <= 0
         ? (Number(credits.totalToppedUpUsd ?? 0) > 0 ? 'pay-exhausted' : 'free-exhausted')
         : 'pay-exhausted'
@@ -380,7 +578,8 @@ export async function executeNoteOperation(store, input) {
         state,
         balanceUsd: roundUsd(balanceBefore),
         neededUsd: charge.costUsd,
-        allowance: allowanceOf(day, { opsUsed: opsUsedBefore, quota, now }),
+        expired,
+        allowance: allowanceOf(day, { humanOps: humanOpsBefore, quota: effectiveQuota, now }),
       })
     }
 
@@ -430,14 +629,19 @@ export async function executeNoteOperation(store, input) {
       tx.set(docPath.allowance(payerUid), { storageBytes: storageNow + storageDelta }, { merge: true })
     }
 
-    const opsUsed = opsUsedBefore + writes + deletes
-    const writesTotal = Math.max(0, Number(allowanceDay?.writes ?? opsUsedBefore)) + writes
+    // Con plan, la operación no consume cuota (D15): el día en que vence, la
+    // cuenta arranca con la cuota gratuita entera, no con el muro ya encima.
+    // `writes`/`deletes` sí se siguen sumando: son el uso real para mostrar.
+    const humanOps = subscribed ? humanOpsBefore : humanOpsBefore + writes + deletes
+    const writesTotal = Math.max(0, Number(allowanceDay?.writes ?? humanOpsBefore)) + writes
     const deletesTotal = Math.max(0, Number(allowanceDay?.deletes ?? 0)) + deletes
     tx.set(
       docPath.allowanceDay(payerUid, day),
       {
         day,
-        opsUsed,
+        humanOps,
+        // Alias histórico del mismo contador, para bundles cacheados.
+        opsUsed: humanOps,
         writes: writesTotal,
         deletes: deletesTotal,
         quota,
@@ -448,7 +652,9 @@ export async function executeNoteOperation(store, input) {
     )
 
     const balanceUsd = admin ? roundUsd(balanceBefore) : roundUsd(balanceBefore - charge.costUsd)
-    if (!admin) {
+    // Vencido: no se toca `credits/{uid}`. Escribir `balanceUsd: 0` acá borraría
+    // el saldo nominal y con él la explicación del libro (D3).
+    if (!admin && !expired) {
       tx.set(docPath.credits(payerUid), { balanceUsd, updatedAt: now }, { merge: true })
       if (charge.costUsd > 0) {
         tx.set(docPath.ledger(payerUid, tx.newId()), {
@@ -457,8 +663,13 @@ export async function executeNoteOperation(store, input) {
           opId,
           noteId,
           opKind: kind,
-          ops: writes,
+          // El asiento factura operaciones, no solo escrituras: un `compact`
+          // borra N bloques y `ops` tiene que sumar las dos cosas.
+          writes,
+          deletes,
+          ops: writes + deletes,
           day,
+          ...(teamId ? { teamId } : {}),
           at: now.toISOString(),
         })
       }
@@ -471,9 +682,14 @@ export async function executeNoteOperation(store, input) {
         noteId,
         kind,
         id: opId,
-        ops: writes,
+        writes,
+        deletes,
+        ops: writes + deletes,
         chargeUsd: charge.costUsd,
+        ...(teamId ? { teamId } : {}),
         at: now.toISOString(),
+        // TTL de Firestore: el recibo no se guarda para siempre.
+        expireAt: proxyOpExpiry(now),
       })
     }
 
@@ -484,53 +700,160 @@ export async function executeNoteOperation(store, input) {
       idempotent: false,
       chargeUsd: charge.costUsd,
       balanceUsd,
+      expired,
+      ...(teamId ? { teamId } : {}),
+      subscribed,
+      mode: collabMode({ admin, subscribed, balanceUsd }),
       state: accountState({
-        opsUsed,
-        quota,
+        humanOps,
+        quota: effectiveQuota,
         balanceUsd,
         totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
         admin,
+        subscribed,
+        emailVerified: !unverifiedSelf,
       }),
       allowance: allowanceOf(day, {
-        opsUsed,
+        humanOps,
         writes: writesTotal,
         deletes: deletesTotal,
-        quota,
+        quota: effectiveQuota,
         now,
       }),
     }
   })
 }
 
+/**
+ * Reconciliación del stock: suma los bytes de cada nota por dueño. Es la regla
+ * que aplica `scripts/reconcile-storage.mjs` cuando `allowance/{uid}.storageBytes`
+ * quedó desviado. El resultado **reemplaza** el stock, no lo ajusta: sumar un
+ * delta sobre un número que ya está mal conserva el error.
+ */
+export function aggregateStorage(entries) {
+  const totals = {}
+  for (const entry of entries ?? []) {
+    const ownerId = entry?.ownerId
+    if (typeof ownerId !== 'string' || !ownerId) continue
+    const bytes = Math.max(0, Number(entry?.bytes) || 0)
+    totals[ownerId] = (totals[ownerId] ?? 0) + bytes
+  }
+  return totals
+}
+
+/**
+ * Borrar una nota es la única operación que **devuelve** stock de storage, y por
+ * eso es la única que no se cobra ni se frena: si borrar costara una operación,
+ * una cuenta en `storage-over` con la cuota del día agotada quedaría encerrada —
+ * y borrar es justamente el camino de salida (D6, `docs/prepaid-usage-model.md`).
+ *
+ * Solo borra el dueño, igual que `firestore.rules`: un editor invitado puede
+ * escribir la nota, no hacer desaparecer el documento de otro.
+ */
+export async function deleteNoteOperation(store, input) {
+  const { senderUid, noteId } = input ?? {}
+  if (!senderUid) return failure(401, 'unauthenticated')
+  if (typeof noteId !== 'string' || !noteId) return failure(400, 'missing-note')
+  if (!NOTE_ID.test(noteId)) return failure(400, 'invalid-note')
+
+  const result = await store.runTransaction(async (tx) => {
+    const note = await tx.get(docPath.note(noteId))
+    // DELETE es idempotente: el reintento de un cliente que perdió la respuesta
+    // encuentra la nota ya borrada y no es un error ni una segunda devolución.
+    if (!note) {
+      return { ok: true, id: noteId, kind: 'delete', idempotent: true, deleted: false, freedBytes: 0 }
+    }
+    if (note.ownerId !== senderUid) return failure(403, 'forbidden')
+
+    // Una nota escrita antes de que existiera `body/main` lleva el markdown en el
+    // propio documento; el stock lo contó igual, así que el borrado lo devuelve.
+    const body = await tx.get(docPath.noteBody(noteId))
+    const markdown =
+      typeof body?.markdown === 'string'
+        ? body.markdown
+        : typeof note.markdown === 'string'
+          ? note.markdown
+          : ''
+    const freedBytes = utf8Bytes(markdown)
+    const allowance = (await tx.get(docPath.allowance(senderUid))) ?? {}
+    const storageBefore = Math.max(0, Number(allowance.storageBytes ?? 0))
+    const storageBytes = Math.max(0, storageBefore - freedBytes)
+
+    // La nota, su body y su manifest van en la misma transacción que el stock:
+    // no hay camino donde la nota desaparezca y los bytes queden cobrados.
+    tx.delete(docPath.noteBody(noteId))
+    tx.delete(docPath.noteManifest(noteId))
+    tx.delete(docPath.note(noteId))
+    tx.set(docPath.allowance(senderUid), { storageBytes }, { merge: true })
+
+    return { ok: true, id: noteId, kind: 'delete', idempotent: false, deleted: true, freedBytes }
+  })
+
+  // El log y la presencia son N documentos (un log Yjs llega a cientos): se
+  // vacían después del commit. Si eso falla, lo que queda es documentación
+  // colgada cuyo padre ya no existe — nadie la puede leer, no la cuenta el stock
+  // y revertir el borrado por eso sería peor.
+  if (result?.ok && result.deleted && typeof store.deleteCollection === 'function') {
+    for (const collection of [docPath.noteBlocks(noteId), docPath.notePresence(noteId)]) {
+      await store.deleteCollection(collection).catch(() => undefined)
+    }
+  }
+
+  return result
+}
+
 /** Lo que se muestra en la UI: cuota del día, saldo y estado, sin escribir nada. */
-export async function describeAccount(store, uid, { now = new Date(), quota = FREE_QUOTA_OPS } = {}) {
+export async function describeAccount(
+  store,
+  uid,
+  { now = new Date(), quota = FREE_HUMAN_OPS, emailVerified = true } = {}
+) {
   const day = dayKey(now)
-  const [dayDoc, credits, allowance, adminDoc] = await Promise.all([
+  const [dayDoc, credits, allowance, adminDoc, profile] = await Promise.all([
     store.readDoc(docPath.allowanceDay(uid, day)),
     store.readDoc(docPath.credits(uid)),
     store.readDoc(docPath.allowance(uid)),
     store.readDoc(docPath.admin(uid)),
+    store.readDoc(docPath.profile(uid)),
   ])
-  const opsUsed = Math.max(0, Number(dayDoc?.opsUsed ?? 0))
-  const balanceUsd = roundUsd(credits?.balanceUsd ?? 0)
+  const humanOps = humanOpsOf(dayDoc)
+  // D3: un saldo vencido se reporta como 0 — no se puede gastar.
+  const expired = creditsExpired(credits, now)
+  const balanceUsd = roundUsd(spendableUsd(credits, now))
+  const admin = adminDoc != null
+  const subscribed = subscriptionActiveAt(profile?.subscription, now)
+  const effectiveQuota = !admin && !subscribed && !emailVerified ? 0 : quota
   return {
     day,
-    opsUsed,
-    writes: Math.max(0, Number(dayDoc?.writes ?? opsUsed)),
+    teamId: attributedTeamId({ payerUid: uid, credits }),
+    humanOps,
+    // Alias histórico del mismo contador, para bundles cacheados.
+    opsUsed: humanOps,
+    writes: Math.max(0, Number(dayDoc?.writes ?? humanOps)),
     deletes: Math.max(0, Number(dayDoc?.deletes ?? 0)),
-    quota,
-    remaining: Math.max(0, quota - opsUsed),
+    quota: effectiveQuota,
+    remaining: Math.max(0, effectiveQuota - humanOps),
     renewsAt: renewalAt(now).toISOString(),
     storageBytes: Math.max(0, Number(allowance?.storageBytes ?? 0)),
     storageLimit: STORAGE_LIMIT_BYTES,
     balanceUsd,
-    admin: adminDoc != null,
+    /** "2028-11-23T00:00:00.000Z" o null: la UI puede decir cuándo vence. */
+    expiresAt: typeof credits?.expiresAt === 'string' ? credits.expiresAt : null,
+    expired,
+    emailVerified: Boolean(emailVerified),
+    admin,
+    /** D15: uso humano por suscripción; lo que se muestra cierra por sí solo. */
+    subscribed,
+    subscription: describeSubscription(profile?.subscription, now),
+    mode: collabMode({ admin, subscribed, balanceUsd }),
     state: accountState({
-      opsUsed,
-      quota,
+      humanOps,
+      quota: effectiveQuota,
       balanceUsd,
       totalToppedUpUsd: credits?.totalToppedUpUsd ?? 0,
-      admin: adminDoc != null,
+      admin,
+      subscribed,
+      emailVerified,
     }),
   }
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { base64ToBytes, base64ToJson, bytesToBase64, jsonToBase64 } from '../src/lib/collab/encoding'
 import { HEARTBEAT_ALONE_MS, HEARTBEAT_PEERS_MS, heartbeatPeriod } from '../src/lib/collab/awareness'
+import { DEFAULT_FLUSH_MS, flushMsFrom } from '../src/lib/collab/provider'
 import {
   canReadAcl,
   canWriteAcl,
@@ -202,5 +203,29 @@ describe('presence heartbeat', () => {
   it('keeps the ghost-caret window bounded while sharing', () => {
     // One beat plus margin: a closed tab's caret disappears within seconds.
     expect(HEARTBEAT_PEERS_MS).toBeLessThanOrEqual(10_000)
+  })
+})
+
+/**
+ * The flush throttle is the constant the whole cost model is proportional to
+ * (`docs/pricing.md` §5.1), and the sync bench overrides it through the
+ * environment. A garbage value must not reach the timer: `NaN` ms fires a
+ * flush on every tick, and a bench would report a latency that belongs to
+ * nothing.
+ */
+describe('flush throttle', () => {
+  it('ships the constant the cost model was computed with', () => {
+    expect(DEFAULT_FLUSH_MS).toBe(600)
+    expect(flushMsFrom(undefined)).toBe(600)
+  })
+
+  it('accepts the values the bench measures through the environment', () => {
+    for (const ms of [350, 500, 600, 1_200, 2_000]) expect(flushMsFrom(String(ms))).toBe(ms)
+  })
+
+  it('falls back instead of accepting anything that is not a positive number', () => {
+    for (const raw of ['', '  ', 0, '0', -1, '350ms', 'abc', null, NaN, Infinity]) {
+      expect(flushMsFrom(raw)).toBe(DEFAULT_FLUSH_MS)
+    }
   })
 })

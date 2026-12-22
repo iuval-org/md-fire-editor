@@ -384,6 +384,121 @@ describe('agent writes through the rules', () => {
   })
 })
 
+describe('agent renames, moves and creates folders', () => {
+  it('renames a shared note even though somebody else owns it', async () => {
+    asAgent(editorToken)
+    const db = await core.openStore()
+    const result = await core.renameNote(db, 'noteideas', 'Ideas nuevas')
+    expect(result.title).toBe('Ideas nuevas')
+    expect(await core.listNotes(db, { folder: 'Trabajo' })).toContain('Ideas nuevas')
+    // A title is content: the body and the etag do not move.
+    expect((await core.readNote(db, 'noteideas')).etag).toMatch(/^3-/)
+  })
+
+  it('refuses an empty title without touching Firestore', async () => {
+    asAgent(editorToken)
+    const db = await core.openStore()
+    await expect(core.renameNote(db, 'noteideas', '   ')).rejects.toThrow(/falta el título/)
+  })
+
+  it('moves its own note to the root and detaches it from the folder ACL', async () => {
+    asAgent(editorToken)
+    const db = await core.openStore()
+    const created = await core.createNote(db, { title: 'Mía', folder: 'Trabajo', body: 'hola' })
+
+    const moved = await core.moveNote(db, created.id, 'root')
+    expect(moved.folder).toBe('-')
+
+    const note = await db.get('notes', created.id)
+    expect(note.data.folderId).toBeNull()
+    expect(note.data.aclSource).toBe('own')
+    expect(note.data.memberIds).toEqual([editorUid])
+    expect(await core.listNotes(db, { folder: 'root' })).toContain('Mía')
+  })
+
+  it('moves a note into another folder, copying that folder ACL', async () => {
+    const now = new Date()
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const { setDoc, doc } = await import('firebase/firestore')
+      await setDoc(doc(ctx.firestore(), 'folders', 'folder-recipe'), {
+        ownerId: OWNER,
+        name: 'Recetas',
+        memberIds: [OWNER, editorUid],
+        roles: { [OWNER]: 'owner', [editorUid]: 'editor' },
+        access: 'restricted',
+        createdAt: now,
+        updatedAt: now,
+      })
+    })
+
+    asAgent(editorToken)
+    const db = await core.openStore()
+    const created = await core.createNote(db, { title: 'Pan', folder: 'Trabajo' })
+
+    const moved = await core.moveNote(db, created.id, 'Recetas')
+    expect(moved.folder).toBe('Recetas')
+
+    const note = await db.get('notes', created.id)
+    expect(note.data.folderId).toBe('folder-recipe')
+    expect(note.data.aclSource).toBe('folder')
+    expect(note.data.memberIds).toEqual([OWNER, editorUid])
+    expect(await core.listNotes(db, { folder: 'Recetas' })).toContain('Pan')
+  })
+
+  it('cannot move a note it does not own', async () => {
+    asAgent(editorToken)
+    const db = await core.openStore()
+    // Moving rewrites the ACL, and the rules reserve that for the note's owner.
+    // The emulator denies with "false for 'update'", production with
+    // "Missing or insufficient permissions": both are the same refusal.
+    await expect(core.moveNote(db, 'noteideas', 'root')).rejects.toThrow(
+      /false for|insufficient permissions/i
+    )
+  })
+
+  it('cannot move a note into a folder it cannot see', async () => {
+    asAgent(editorToken)
+    const db = await core.openStore()
+    await expect(core.moveNote(db, 'noteideas', 'folder-private')).rejects.toThrow(
+      /no encontré la carpeta/
+    )
+  })
+
+  it('creates a private folder owned by the session, and nests one inside it', async () => {
+    asAgent(editorToken)
+    const db = await core.openStore()
+
+    const parent = await core.createFolder(db, { name: 'Vinos' })
+    expect(parent.short).toHaveLength(8)
+    const child = await core.createFolder(db, { name: 'Tintos', parent: 'Vinos' })
+
+    const folder = await db.get('folders', parent.id)
+    expect(folder.data.ownerId).toBe(editorUid)
+    expect(folder.data.memberIds).toEqual([editorUid])
+    expect(folder.data.roles[editorUid]).toBe('owner')
+    expect(folder.data.access).toBe('restricted')
+    expect(folder.data.parentId).toBeNull()
+
+    expect(await core.listFolders(db)).toContain('Vinos')
+    // The path a note shows in `ls` and the one `mv` accepts are the same.
+    expect((await core.folderNames(db)).get(child.id)).toBe('Vinos/Tintos')
+  })
+
+  it('refuses a folder with no name', async () => {
+    asAgent(editorToken)
+    const db = await core.openStore()
+    await expect(core.createFolder(db, { name: '  ' })).rejects.toThrow(/falta el nombre de la carpeta/)
+  })
+
+  it('an anonymous session cannot create a folder: the rules refuse new documents', async () => {
+    asAgent(viewerToken)
+    const db = await core.openStore()
+    await expect(core.createFolder(db, { name: 'Desde anónimo' })).rejects.toThrow(
+      /false for|insufficient permissions/i
+    )
+  })
+})
+
 describe('agent usage metering', () => {
   const day = () => new Date().toISOString().slice(0, 10)
 
@@ -436,6 +551,8 @@ describe('agent usage metering', () => {
     expect(flushed.agentOps).toBe(2)
     const bucket = await db.get('usage', `${editorUid}/days/${day()}`)
     expect(bucket.data.agentOps).toBe(2)
+    // La cuota humana es otro contador: un agente en bucle nunca la consume.
+    expect(bucket.data.humanOps).toBeUndefined()
   })
 })
 

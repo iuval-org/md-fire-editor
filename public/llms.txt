@@ -23,20 +23,25 @@
 
 ## MCP server
 
-`firemd-mcp` exposes eight text tools: `notes_list`, `notes_read`, `notes_patch`,
-`notes_append`, `notes_search`, `notes_create`, `tags_list`, `folders_list`. It shares the
-CLI's credentials.
+`firemd-mcp` exposes twelve text tools: `notes_list`, `notes_read`, `notes_patch`,
+`notes_append`, `notes_search`, `notes_create`, `notes_delete`, `notes_rename`,
+`notes_move`, `tags_list`, `folders_list`, `folders_create`. It shares the CLI's
+credentials.
 
 ## Pricing and quota
 
-- Free daily quota, renewed at 00:00 UTC: 100 MB of storage and 700 operations per day.
-- Prepaid balance, bought in packs of USD 1, 5 and 20, up to USD 100 per purchase. Unused
+- Free daily quota, renewed at 00:00 UTC: 100 MB of storage, 6,000 writing actions and
+  700 agent operations per day. The two counters are separate: an agent never eats the
+  writing quota.
+- Prepaid balance, bought in packs of USD 5 and 20, up to USD 100 per purchase. Unused
   credit expires 24 months after purchase and has no cash value.
 - Charged per unit only for usage above the free quota: writes $0.50, reads $0.30 and
   deletes $0.10 per 100,000 operations, storage $0.60 per GB-month, transfer $0.20 per GB,
   agent operations $0.50 per 100,000. Admin accounts do not pay.
 - Card payments are handled by Polar, the merchant of record, which also handles sales tax
-  and VAT at checkout. There is no subscription: you add credit and it is spent on usage.
+  and VAT at checkout. No subscription is required: you add credit and it is spent on usage.
+  There is also an optional plan of USD 5 per month that covers your own writing,
+  collaboration and desktop sync; agents stay prepaid.
 - [Pricing](https://firemd.app/pricing): the full per-unit tariff, the packs, the free tier
   and the FAQ.
 - [Apps](https://firemd.app/downloads/): the desktop sync app and the phone install, for a

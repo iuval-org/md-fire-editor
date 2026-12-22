@@ -250,6 +250,10 @@ colaboración **exista**; el costo de entrar bajó de proporcional-a-la-bitácor
 Presence pasó de escribir cada 200 ms por cursor a 1,2 s con dedupe y pausa con la pestaña
 oculta.
 
+> **Actualizado**: el throttle pasó de 350 a **600 ms** después de medir 350 / 500 / 600 con
+> este mismo bench; la tabla vigente está en `pricing.md` §5.1. Los números de esta sección
+> son los de la ronda de implementación del v2 y quedan como registro.
+
 ## 10bis. Lo que se implementó por la experiencia, no por el costo
 
 El objetivo de esta ronda no fue mover el transporte sino que la colaboración **se sienta**

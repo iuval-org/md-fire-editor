@@ -1,13 +1,16 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Activity, ArrowDown, ArrowDownWideNarrow, ArrowUp, Bot, Download, FileDown, FilePlus, FolderPlus, HardDrive, Hash, Link2, LogIn, LogOut, Move, Palette, Pencil, Trash2, Upload, User } from 'lucide-react'
+import { Activity, ArrowDown, ArrowDownWideNarrow, ArrowUp, Bot, Download, FileDown, FilePlus, FolderPlus, HardDrive, Hash, Languages, Link2, LogIn, LogOut, Move, Palette, Pencil, Trash2, Upload, User, Users } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
 import { SidebarRail } from './components/SidebarRail'
 import { PaneBar } from './components/PaneBar'
 import { SyncAnnouncer } from './components/SyncAnnouncer'
 import { FirstVisitBand } from './components/FirstVisitBand'
+import { QuotaBand } from './components/QuotaBand'
 import { paneBarNeeded } from './lib/paneBar'
 import { TabStrip } from './components/TabStrip'
 import { MobileBar } from './components/MobileBar'
+import { QuickSwitcher } from './components/QuickSwitcher'
+import { isQuickSwitchShortcut } from './lib/quickSwitch'
 import type { PaneTabDrop } from './components/NotePane'
 import type { DropZone, TabDragSource } from './lib/tabDrag'
 import { Menu, type MenuItem } from './components/Menu'
@@ -29,9 +32,10 @@ import { InputDialog } from './components/InputDialog'
 import { AgentsPanel } from './components/AgentsPanel'
 import { UsagePanel } from './components/UsagePanel'
 import { ThemePanel } from './components/ThemePanel'
+import { LanguagePanel } from './components/LanguagePanel'
 import { SettingsDialog, type SettingsTab } from './components/SettingsDialog'
 import { PrivateText } from './components/PrivateText'
-import { useAgents, useAuth, useIsAdmin, useWorkspace } from './hooks/useFirebase'
+import { useAgents, useAuth, useIsAdmin, useTeam, useWorkspace } from './hooks/useFirebase'
 import type { AwarenessUser } from './lib/collab/awareness'
 import { download, noteToMarkdown, safeFileName } from './lib/export'
 import { buildVault, planVault, streamVaultNotes } from './lib/vault'
@@ -44,7 +48,13 @@ import {
 import type { CanvasFileRef } from './lib/canvas/files'
 import { track } from './lib/analytics'
 import { currentBrowser, embeddedBrowserHint } from './lib/browser'
-import { memoryReport, pendingBodies, storageEstimate, type MemoryReport } from './lib/diagnostics'
+import {
+  memoryReport,
+  pendingBodies,
+  storageEstimate,
+  type MemoryReport,
+  type StorageReport,
+} from './lib/diagnostics'
 import { isPermissionError } from './lib/errors'
 import { buildTagTree, extractTags, matchesTagFilter, parseTagInput } from './lib/tags'
 import { flattenFolders, folderPath, sharedFolderOf } from './lib/folders'
@@ -103,7 +113,24 @@ import {
 import { FREE_TIER } from './lib/quota'
 import { requestTopUp } from './lib/credits'
 import { subscribeAllowance, type ServerAllowance } from './lib/allowance'
-import { proxyEnabled, startCheckout } from './lib/proxy'
+import {
+  fetchAccount,
+  proxyEnabled,
+  startCheckout,
+  startPortal,
+  startSubscription,
+  startTeamCheckout,
+} from './lib/proxy'
+import { addTeamMember, ensureTeam, removeTeamMember } from './lib/team'
+import { TeamPanel } from './components/TeamPanel'
+import {
+  subscribeSubscription,
+  subscriptionActiveAt,
+  type Subscription,
+} from './lib/subscription'
+import { auth } from './firebase'
+import { retryAllSessions, setAllSessionsMode } from './lib/collab/noteSession'
+import { createModeSync } from './lib/collab/modeSync'
 import { GuestDraftDialog } from './components/GuestDraftDialog'
 import { SignInRequiredDialog } from './components/SignInRequiredDialog'
 import { clearGuestDraft, readGuestDraft, isMigratable, guestDraftTitle, type GuestDraft } from './lib/guestDraft'
@@ -313,6 +340,7 @@ function AppTree() {
     removeFolder,
   } = useWorkspace(workspaceUid)
   const { agents, error: agentsError } = useAgents(user?.uid)
+  const { team, error: teamError } = useTeam(user?.uid)
 
   /** The local workspace is migrated once per sign-in, not on every auth tick. */
   const guestMigrated = useRef(false)
@@ -402,6 +430,8 @@ function AppTree() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [isMobile, setIsMobile] = useState(false)
   const [dialog, setDialog] = useState<Dialog>({ kind: 'none' })
+  /** The quick switcher: one overlay, opened by Cmd/Ctrl+K or the sidebar. */
+  const [switcherOpen, setSwitcherOpen] = useState(false)
   /** The folder that was just created: its row names it in place. */
   const [newFolderId, setNewFolderId] = useState<string | null>(null)
   /**
@@ -439,6 +469,8 @@ function AppTree() {
   const [credits, setCredits] = useState<Credits | null>(null)
   /** Cuota medida por el proxy; null hasta que el proxy escriba la del día. */
   const [serverAllowance, setServerAllowance] = useState<ServerAllowance | null>(null)
+  /** Suscripción individual $5/mes (D15): la escribe el webhook del MoR. */
+  const [subscription, setSubscription] = useState<Subscription | null>(null)
   /** A guest draft waiting to be offered after sign-in. */
   const [guestDraft, setGuestDraft] = useState<GuestDraft | null>(null)
   const [guestSaving, setGuestSaving] = useState(false)
@@ -449,7 +481,7 @@ function AppTree() {
   const [firstVisitDismissedState, setFirstVisitDismissedState] = useState(firstVisitDismissed)
   /** Read from inside the tab, so "the app uses 1 GB" can be checked. */
   const [memory, setMemory] = useState<MemoryReport | null>(null)
-  const [storage, setStorage] = useState<{ usage: number; quota: number } | null>(null)
+  const [storage, setStorage] = useState<StorageReport | null>(null)
   const lastStats = useRef<SyncStats | null>(null)
   const importRef = useRef<HTMLInputElement>(null)
 
@@ -545,6 +577,48 @@ function AppTree() {
     [notes, selectNote]
   )
 
+  /**
+   * Cmd+K (Ctrl+K elsewhere, plus the Cmd/Ctrl+P alias) opens the quick
+   * switcher from anywhere, including inside the editor, where no note-level
+   * binding owns that chord. A dialog on screen owns the keyboard, so the
+   * switcher waits: two modals at once is one too many.
+   */
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isQuickSwitchShortcut(event)) return
+      if (dialog.kind !== 'none') return
+      event.preventDefault()
+      // A menu open behind the overlay would keep its own Escape handler.
+      setNoteMenu(null)
+      setFolderMenu(null)
+      setSwitcherOpen(true)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [dialog.kind])
+
+  /**
+   * Opening from the switcher: plain Enter takes the focused pane's current
+   * tab, like clicking a row. Cmd/Ctrl+Enter gives the note its own tab, so the
+   * page you were reading stays where it was.
+   */
+  const openFromSwitcher = useCallback(
+    (id: string, options: { newTab: boolean }) => {
+      if (options.newTab) {
+        setWorkspace((ws) => ({
+          layout: openTab(ws.layout, ws.focusedPaneId, id, newId('tab')),
+          focusedPaneId: ws.focusedPaneId,
+        }))
+        setTargetFolderId(notes.find((note) => note.id === id)?.folderId ?? null)
+      } else {
+        openNote(id)
+      }
+      setSwitcherOpen(false)
+      if (isMobile) setSidebarOpen(false)
+    },
+    [isMobile, notes, openNote]
+  )
+
   useEffect(() => {
     const onResize = () => setIsMobile(window.innerWidth < 768)
     onResize()
@@ -561,12 +635,44 @@ function AppTree() {
   // opens instead of using two of the startup listeners.
   /** The settings section on screen, or null when the dialog is closed. */
   const settingsTab = dialog.kind === 'settings' ? dialog.tab : null
+  const [modeSync] = useState(() => createModeSync(fetchAccount, setAllSessionsMode))
+  const syncCollabMode = useCallback(async () => {
+    if (proxyEnabled) await modeSync.sync()
+  }, [modeSync])
+
+  // Decide collab mode from `/v1/account` (D1): start in lightweight free mode
+  // so free sessions make zero presence writes before the server responds. A
+  // failed request is retried with backoff and, after that, whenever the person
+  // comes back to the tab, so a paid session never stays in free mode.
+  useEffect(() => {
+    if (!proxyEnabled) {
+      setAllSessionsMode('live')
+      return
+    }
+    setAllSessionsMode('free')
+    if (!user) return
+    void modeSync.sync()
+    const resume = () => {
+      if (document.visibilityState === 'visible') modeSync.resume()
+    }
+    window.addEventListener('focus', resume)
+    window.addEventListener('online', resume)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      window.removeEventListener('focus', resume)
+      window.removeEventListener('online', resume)
+      document.removeEventListener('visibilitychange', resume)
+      modeSync.stop()
+    }
+  }, [user, modeSync])
+
   const usageOpen = settingsTab === 'usage'
   useEffect(() => {
     if (!user) {
       setUsage(null)
       setCredits(null)
       setServerAllowance(null)
+      setSubscription(null)
       return
     }
     if (!usageOpen) return
@@ -580,6 +686,15 @@ function AppTree() {
     }
   }, [user, usageOpen])
 
+  // El plan (D15) se lee en cuanto se abre el panel: la pestaña de cuenta lo
+  // nombra y la de uso lo muestra y lo gestiona. Es un solo documento, y no se
+  // reabre al cambiar de pestaña.
+  const settingsOpen = settingsTab !== null
+  useEffect(() => {
+    if (!user || !settingsOpen) return
+    return subscribeSubscription(user.uid, setSubscription)
+  }, [user, settingsOpen])
+
   const handleStats = useCallback(
     (stats: SyncStats) => {
       if (!user) return
@@ -587,17 +702,22 @@ function AppTree() {
       lastStats.current = stats
       if (!previous) return
       const delta = (next: number, before: number) => Math.max(0, next - before)
+      const writes =
+        delta(stats.blocksWritten, previous.blocksWritten) +
+        delta(stats.manifestWrites, previous.manifestWrites) +
+        delta(stats.presenceWrites ?? 0, previous.presenceWrites ?? 0)
+      const deletes =
+        delta(stats.blocksDeleted, previous.blocksDeleted) +
+        delta(stats.presenceDeletes ?? 0, previous.presenceDeletes ?? 0)
       void recordUsage(user.uid, {
-        writes:
-          delta(stats.blocksWritten, previous.blocksWritten) +
-          delta(stats.manifestWrites, previous.manifestWrites) +
-          delta(stats.presenceWrites ?? 0, previous.presenceWrites ?? 0),
+        writes,
         reads: delta(stats.blocksApplied, previous.blocksApplied),
-        deletes:
-          delta(stats.blocksDeleted, previous.blocksDeleted) +
-          delta(stats.presenceDeletes ?? 0, previous.presenceDeletes ?? 0),
+        deletes,
         bytesWritten: delta(stats.bytesWritten, previous.bytesWritten),
         bytesRead: delta(stats.bytesApplied, previous.bytesApplied),
+        // La cuota humana cuenta acciones del editor, no escrituras de
+        // Firestore: el mismo delta que produjo esta sesión.
+        humanOps: writes + deletes,
       }).catch(() => undefined)
     },
     [user]
@@ -1365,8 +1485,9 @@ function AppTree() {
       )
       setNotice(
         plural(changed, {
-          one: t('note.renamedTag', { count: changed }),
-          other: t('note.renamedTagOther', { count: changed }),
+          one: t('note.renamedTag'),
+          many: t('note.renamedTagMany'),
+          other: t('note.renamedTagOther'),
         })
       )
       track('note_shared', uid, { kind: 'tag-rename' })
@@ -1860,25 +1981,49 @@ function AppTree() {
 
   const tagTree = useMemo(() => buildTagTree(notes), [notes])
   /**
+   * The text this session already holds for a note: the open body, or the
+   * legacy inline copy. A note's body is its own document and only the panes
+   * subscribe to it, so a note that was never opened has a title to match and
+   * no body to search. That is the honest limit of a search with no index —
+   * reading every body to fill a search box would be one read per note.
+   */
+  const loadedBody = useCallback(
+    (note: Note) => bodies[note.id] ?? note.markdown ?? '',
+    [bodies]
+  )
+
+  /**
    * What the phone's search reads: a title and a body per note, and nothing
    * else. The bar does not need tabs, roles, versions or timestamps, and a
    * projection this small is what keeps typing in the editor from handing the
    * bar a new object graph on every keystroke.
-   *
-   * The body is `bodies[id] ?? markdown`: a note's text lives in its own
-   * document, which only the panes subscribe to, so a note that was never
-   * opened has a title to match and no body to search. That is the honest limit
-   * of a search with no index — reading every body to fill a phone search box
-   * would be one read per note.
    */
   const searchableNotes = useMemo(
     () =>
       notes.map((note) => ({
         id: note.id,
         title: note.title,
-        markdown: bodies[note.id] ?? note.markdown ?? '',
+        markdown: loadedBody(note),
       })),
-    [notes, bodies]
+    [notes, loadedBody]
+  )
+
+  /**
+   * What the quick switcher reads: the same body, plus the two facts that let a
+   * reader jump to a note without knowing its name — where it lives and which
+   * tags it carries.
+   */
+  const quickItems = useMemo(
+    () =>
+      notes.map((note) => ({
+        id: note.id,
+        title: note.title,
+        kind: note.kind,
+        path: folderPath(note.folderId, foldersById),
+        tags: note.tags,
+        body: loadedBody(note),
+      })),
+    [notes, foldersById, loadedBody]
   )
   const visibleNotes = selectedTags.length
     ? notes.filter((note) => matchesTagFilter(note.tags, selectedTags))
@@ -1893,6 +2038,28 @@ function AppTree() {
     }
     return map
   }, [notes, notesById])
+
+  /**
+   * The storage wall names the heaviest notes, so the message points at
+   * something countable instead of asking the person to guess. The panel shows
+   * the top three; `QuotaBand` keeps naming the single heaviest one. Nothing is
+   * ever deleted from this list — the wall offers the export (§4 invariant 2).
+   */
+  const heaviestNotes = useMemo(
+    () =>
+      [...notes]
+        .filter((note) => (note.markdownBytes ?? 0) > 0)
+        .sort((a, b) => (b.markdownBytes ?? 0) - (a.markdownBytes ?? 0))
+        .slice(0, 3)
+        .map((note) => ({ id: note.id, title: note.title, bytes: note.markdownBytes ?? 0 })),
+    [notes]
+  )
+
+  /** Weighed only when that wall is the one on screen: the list is every note in the vault. */
+  const heaviest = useMemo(
+    () => (status.quotaState === 'storage-over' ? (heaviestNotes[0] ?? null) : null),
+    [status.quotaState, heaviestNotes]
+  )
 
   /**
    * Rename from the tab strip. The title is one field on the note document, so a
@@ -2009,6 +2176,72 @@ function AppTree() {
   )
 
   /**
+   * The MoR returns the buyer with `?topup=ok`. The balance exists by then, so
+   * the writes a wall parked go out at once instead of waiting for the next
+   * keystroke (`docs/prepaid-usage-model.md` §4). The parameter is consumed: a
+   * reload must not replay the sentence, and an effect that runs twice is fine.
+   */
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('topup') !== 'ok') return
+    params.delete('topup')
+    const rest = params.toString()
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`
+    )
+    retryAllSessions()
+    void syncCollabMode()
+    setNotice(t('notice.topUpDone'))
+  }, [t, syncCollabMode])
+
+  /**
+   * El MoR de la suscripción devuelve al comprador con `?sub=ok` (D15). El claim
+   * que lee el proxy llega con el ID token, que Firebase rota cada hora: se
+   * fuerza uno nuevo para que el plan valga desde la primera tecla y no dentro
+   * de una hora. El parámetro se consume: recargar no repite el aviso.
+   */
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('sub') !== 'ok') return
+    params.delete('sub')
+    const rest = params.toString()
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`
+    )
+    void auth?.currentUser?.getIdToken(true).then(() => syncCollabMode()).catch(() => undefined)
+    retryAllSessions()
+    setNotice(t('notice.subscribed'))
+  }, [t, syncCollabMode])
+
+  /**
+   * The proxy reads `email_verified` from the ID token, which Firebase rotates
+   * hourly: without a fresh one, someone who just verified would keep hitting
+   * the same wall. The retry has to wait for it.
+   */
+  const checkEmailVerified = useCallback(async () => {
+    await auth?.currentUser?.getIdToken(true).catch(() => undefined)
+    retryAllSessions()
+  }, [])
+
+  /**
+   * A top-up made on another device lands in `credits`, which is only watched
+   * while the usage panel is open. When the balance goes up, a wall here is
+   * gone: retry the queue instead of waiting for the daily renewal.
+   */
+  const lastBalance = useRef<number | null>(null)
+  useEffect(() => {
+    if (!credits) return
+    const before = lastBalance.current
+    lastBalance.current = credits.balanceUsd
+    if (before === null || credits.balanceUsd <= before) return
+    if (status.quotaState) retryAllSessions()
+  }, [credits, status.quotaState])
+
+  /**
    * Everything the gear opens, as one panel: the account first, then the
    * preferences that used to be separate dialogs. A visitor gets order and
    * appearance — those work on the local store — while usage and agents are not
@@ -2080,7 +2313,15 @@ function AppTree() {
             </div>
             <div>
               <dt>{t('settings.tabs.usage')}</dt>
-              <dd>{guest ? t('settings.account.facts.guest') : isAdmin ? t('settings.account.facts.admin') : t('settings.account.facts.free')}</dd>
+              <dd>
+                {guest
+                  ? t('settings.account.facts.guest')
+                  : isAdmin
+                    ? t('settings.account.facts.admin')
+                    : subscriptionActiveAt(subscription)
+                      ? t('settings.account.facts.plan')
+                      : t('settings.account.facts.free')}
+              </dd>
             </div>
           </dl>
           {guest ? (
@@ -2107,6 +2348,17 @@ function AppTree() {
       icon: <Palette size={16} />,
       hint: t('settings.hints.appearance'),
       content: <ThemePanel />,
+    },
+    {
+      id: 'language',
+      label: t('settings.tabs.language'),
+      icon: <Languages size={16} />,
+      hint: t('settings.hints.language'),
+      content: (
+        <div className="settings-section">
+          <LanguagePanel />
+        </div>
+      ),
     },
     {
       id: 'order',
@@ -2136,9 +2388,12 @@ function AppTree() {
                 usage={usage}
                 credits={credits}
                 serverAllowance={serverAllowance}
+                subscription={subscription}
                 isAdmin={isAdmin}
                 notes={notes.length}
                 folders={folders.length}
+                heaviestNotes={heaviestNotes}
+                onExportNotes={() => void handleExportAll()}
                 diagnostics={{
                   usedHeap: memory?.usedHeap ?? null,
                   heapLimit: memory?.heapLimit ?? null,
@@ -2149,6 +2404,23 @@ function AppTree() {
                 }}
                 onRefreshDiagnostics={refreshDiagnostics}
                 onMigrateBodies={() => void handleMigrateBodies()}
+                onSubscribe={
+                  proxyEnabled
+                    ? async () => {
+                        // Sin proxy no hay quien cree la suscripción ni quien lea el claim.
+                        const session = await startSubscription()
+                        location.assign(session.url)
+                      }
+                    : undefined
+                }
+                onManageSubscription={
+                  proxyEnabled
+                    ? async () => {
+                        const session = await startPortal()
+                        location.assign(session.url)
+                      }
+                    : undefined
+                }
                 onRequestTopUp={async (amountUsd) => {
                   // Con el proxy, cargar saldo es una sesión de checkout del MoR: el
                   // saldo se acredita cuando el webhook firmado confirma el pago.
@@ -2158,6 +2430,35 @@ function AppTree() {
                     return
                   }
                   if (user) await requestTopUp(user.uid, amountUsd)
+                }}
+              />
+            ),
+          },
+          {
+            id: 'team',
+            label: t('settings.tabs.team'),
+            icon: <Users size={16} />,
+            hint: t('settings.hints.team'),
+            content: (
+              <TeamPanel
+                team={team}
+                currentUid={user?.uid ?? ''}
+                error={teamError}
+                onCreate={async () => {
+                  if (user) await ensureTeam(user.uid)
+                }}
+                onAddMember={async (memberUid) => {
+                  if (user) await addTeamMember(user.uid, memberUid)
+                }}
+                onRevoke={async (memberUid) => {
+                  if (user) await removeTeamMember(user.uid, memberUid)
+                }}
+                onActivate={async () => {
+                  if (!user) return
+                  if (!proxyEnabled) throw new Error(t('team.checkoutUnavailable'))
+                  await ensureTeam(user.uid)
+                  const session = await startTeamCheckout(user.uid)
+                  location.assign(session.url)
                 }}
               />
             ),
@@ -2198,7 +2499,8 @@ function AppTree() {
               <p className="hint">
                 {t('gate.freeQuota', {
                   storage: formatBytes(FREE_TIER.storageBytes),
-                  ops: FREE_TIER.opsPerDay.toLocaleString(localeTag()),
+                  human: FREE_TIER.humanOpsPerDay.toLocaleString(localeTag()),
+                  agent: FREE_TIER.agentOpsPerDay.toLocaleString(localeTag()),
                 })}
               </p>
               <button
@@ -2304,6 +2606,7 @@ function AppTree() {
         onNewNote={() => void handleNewNote(targetFolder ?? undefined)}
         onNewFolder={() => void handleNewFolder(targetFolder?.id ?? null)}
         onNewCanvas={() => handleNewCanvas(targetFolder ?? undefined)}
+        onSearch={() => setSwitcherOpen(true)}
         onNoteMenu={(note, pos) => setNoteMenu({ note, ...pos })}
         onEditNoteTitle={(noteId) => {
           // The row already selected the note; this only asks the pane for the
@@ -2348,6 +2651,19 @@ function AppTree() {
         {/* Always mounted, never painted: the words the dot in the sidebar
             footer stands for, announced wherever the layout is. */}
         <SyncAnnouncer status={status} />
+        {/* The plan wall: the proxy refused a write for an account reason, not
+            because the note is broken, so the shell names it and offers the
+            action instead of a red dot. Typing is untouched. */}
+        {status.quotaState && (
+          <QuotaBand
+            state={status.quotaState}
+            renewsAt={status.renewsAt ?? null}
+            heaviest={heaviest}
+            onTopUp={() => openSettings('usage')}
+            onExport={() => void handleExportAll()}
+            onCheckVerified={() => void checkEmailVerified()}
+          />
+        )}
         {/* Same split as the sync dot: the bell in the sidebar footer is the
             painted half, this is what a screen reader hears when the panel is
             collapsed or closed behind the phone drawer. */}
@@ -2628,6 +2944,16 @@ function AppTree() {
           onSave={() => void handleSaveGuestDraft()}
           onDiscard={handleDiscardGuestDraft}
           onClose={() => setGuestDraft(null)}
+        />
+      )}
+
+      {/* The jump box, never on top of a dialog: the shortcut waits while one
+          is open, and opening a result puts the overlay away on its way. */}
+      {switcherOpen && (
+        <QuickSwitcher
+          items={quickItems}
+          onOpen={openFromSwitcher}
+          onClose={() => setSwitcherOpen(false)}
         />
       )}
 

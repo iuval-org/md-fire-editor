@@ -1,17 +1,20 @@
 // Router del proxy: sin framework, sin dependencias, testeable con objetos
 // request/response falsos o con el servidor HTTP real.
-import { creditTopUp } from './billing.mjs'
+import { applySubscriptionEvent, activateTeamSubscription, creditTopUp, linkTeamPayer } from './billing.mjs'
 import {
   MAX_TOP_UP_USD,
   MIN_TOP_UP_USD,
+  deleteNoteOperation,
   describeAccount,
   executeNoteOperation,
 } from './core.mjs'
+import { clientIp, createProxyRateLimiters } from './rateLimit.mjs'
+import { TEAM_MAX_SEATS, TEAM_PRICE_USD } from './teams.mjs'
 
 const MAX_BODY_BYTES = 1024 * 1024
 
 const CORS_HEADERS = {
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Op-Id',
   'Access-Control-Max-Age': '600',
 }
@@ -68,13 +71,14 @@ export function readBody(req, limit = MAX_BODY_BYTES) {
   })
 }
 
-function json(res, status, data, cors) {
+function json(res, status, data, cors, extraHeaders) {
   const body = JSON.stringify(data)
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
     'Cache-Control': 'no-store',
     ...(cors ? CORS_HEADERS : {}),
+    ...extraHeaders,
   })
   res.end(body)
 }
@@ -105,9 +109,30 @@ export function createProxyHandler({
   allowedOrigins = [],
   logger = console,
   quota,
+  /** Escribe el Custom Claim del entitlement (D15); inyectable para tests. */
+  setClaim = null,
+  /** Techo antiabuso de las operaciones cubiertas por el plan. */
+  subscriptionLimiter = null,
+  /** Per-UID / per-IP rate limiters (anti-abuse §6). Pass `false` to disable. */
+  rateLimiters = createProxyRateLimiters({ now: () => now().getTime() }),
 } = {}) {
   if (!store) throw new Error('createProxyHandler: falta store')
   if (typeof verifyIdToken !== 'function') throw new Error('createProxyHandler: falta verifyIdToken')
+
+  function enforceRateLimit(res, bucket, identity, req, cors) {
+    if (!rateLimiters) return true
+    const result = rateLimiters.check(bucket, { uid: identity.uid, ip: clientIp(req) })
+    if (result.allowed) return true
+    const retryAfterSec = Math.max(1, result.retryAfterSec ?? 1)
+    json(
+      res,
+      429,
+      { error: 'rate-limited', retryAfterSec },
+      cors,
+      { 'Retry-After': String(retryAfterSec) }
+    )
+    return false
+  }
 
   async function authenticate(req) {
     const header = req.headers.authorization ?? ''
@@ -155,7 +180,16 @@ export function createProxyHandler({
           json(res, 200, { ok: true, ignored: true, event: event.eventName }, cors)
           return
         }
-        const result = await creditTopUp(store, { ...event, now: now() })
+        // Dos familias de evento: la recarga acredita saldo, la suscripción
+        // mantiene el entitlement individual (D15) y la del plan Equipo activa
+        // `teams/{id}.subscription` (D14). El `kind` lo decide el proveedor
+        // (polar.mjs), no el cuerpo; una transacción distinta cada una.
+        const result =
+          event.kind === 'team'
+            ? await activateTeamSubscription(store, { ...event, now: now() })
+            : event.kind === 'subscription'
+              ? await applySubscriptionEvent(store, event, { now: now(), setClaim })
+            : await creditTopUp(store, { ...event, now: now() })
         json(res, 200, result, cors)
         return
       }
@@ -164,7 +198,12 @@ export function createProxyHandler({
 
       if (path === '/v1/account') {
         if (req.method !== 'GET') throw new HttpError(405, 'method-not-allowed')
-        const account = await describeAccount(store, identity.uid, { now: now(), quota })
+        if (!enforceRateLimit(res, 'account', identity, req, cors)) return
+        const account = await describeAccount(store, identity.uid, {
+          now: now(),
+          quota,
+          emailVerified: identity.emailVerified === true,
+        })
         json(res, 200, account, cors)
         return
       }
@@ -172,6 +211,7 @@ export function createProxyHandler({
       const noteRoute = /^\/v1\/notes\/([^/]+)\/(blocks|body|compact)$/.exec(path)
       if (noteRoute) {
         if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        if (!enforceRateLimit(res, 'notes', identity, req, cors)) return
         const noteId = decodeURIComponent(noteRoute[1])
         const kind = noteRoute[2] === 'blocks' ? 'block' : noteRoute[2]
         const raw = await readBody(req)
@@ -187,6 +227,11 @@ export function createProxyHandler({
           payload: opPayload,
           now: now(),
           quota,
+          // El claim de la suscripción viaja en el token verificado: el proxy
+          // no gasta una lectura por operación para saber si el plan está activo.
+          claims: identity.claims ?? null,
+          emailVerified: identity.emailVerified === true,
+          subscriptionLimiter,
         })
         sendOperation(res, result, cors)
         return
@@ -194,6 +239,7 @@ export function createProxyHandler({
 
       if (path === '/v1/billing/portal') {
         if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        if (!enforceRateLimit(res, 'billing', identity, req, cors)) return
         if (!checkout) throw new HttpError(503, 'checkout-not-configured')
         const raw = await readBody(req)
         const payload = parseJson(raw)
@@ -207,8 +253,56 @@ export function createProxyHandler({
         return
       }
 
+      // Plan Equipo (D14): $12/mes hasta 5 personas. El equipo lo crea el
+      // dueño en Firestore (las reglas validan los invariantes); acá se marca
+      // quién paga y se abre la suscripción recurrente del MoR.
+      if (path === '/v1/team/checkout') {
+        if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        if (!enforceRateLimit(res, 'billing', identity, req, cors)) return
+        if (!checkout) throw new HttpError(503, 'checkout-not-configured')
+        const raw = await readBody(req)
+        const payload = parseJson(raw)
+        const teamId =
+          typeof payload.teamId === 'string' && payload.teamId ? payload.teamId : identity.uid
+        const linked = await linkTeamPayer(store, { teamId, uid: identity.uid, now: now() })
+        if (!linked.ok) throw new HttpError(linked.status ?? 400, linked.error)
+        const session = await checkout.createTeamSession({
+          uid: identity.uid,
+          email: identity.email,
+          teamId,
+          successUrl: safeReturnUrl(payload.successUrl, allowedOrigins),
+        })
+        json(
+          res,
+          200,
+          { ...session, teamId, priceUsd: TEAM_PRICE_USD, maxSeats: TEAM_MAX_SEATS },
+          cors
+        )
+        return
+      }
+
+      // Suscripción individual (D15): $5/mes que apaga el medidor humano.
+      if (path === '/v1/billing/subscribe') {
+        if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        if (!enforceRateLimit(res, 'billing', identity, req, cors)) return
+        if (!checkout) throw new HttpError(503, 'checkout-not-configured')
+        if (checkout.subscriptionEnabled === false) {
+          throw new HttpError(503, 'subscription-not-configured')
+        }
+        const payload = parseJson(await readBody(req))
+        await checkout.ensureCustomer?.({ uid: identity.uid, email: identity.email })
+        const session = await checkout.createSubscriptionSession({
+          uid: identity.uid,
+          email: identity.email,
+          successUrl: safeReturnUrl(payload.successUrl, allowedOrigins),
+        })
+        json(res, 200, session, cors)
+        return
+      }
+
       if (path === '/v1/billing/checkout') {
         if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        if (!enforceRateLimit(res, 'billing', identity, req, cors)) return
         if (!checkout) throw new HttpError(503, 'checkout-not-configured')
         const raw = await readBody(req)
         const payload = parseJson(raw)
@@ -229,6 +323,22 @@ export function createProxyHandler({
           cancelUrl: safeReturnUrl(payload.cancelUrl, allowedOrigins),
         })
         json(res, 200, { ...session, amountUsd }, cors)
+        return
+      }
+
+      // Borrar devuelve el stock de storage, así que es el proxy el que borra:
+      // un `deleteDoc` del cliente dejaba `allowance/{uid}.storageBytes` inflado
+      // para siempre (ticket #15).
+      const deleteRoute = /^\/v1\/notes\/([^/]+)$/.exec(path)
+      if (deleteRoute) {
+        if (req.method !== 'DELETE') throw new HttpError(405, 'method-not-allowed')
+        if (!enforceRateLimit(res, 'notes', identity, req, cors)) return
+        const noteId = decodeURIComponent(deleteRoute[1])
+        const result = await deleteNoteOperation(store, {
+          senderUid: identity.uid,
+          noteId,
+        })
+        sendOperation(res, result, cors)
         return
       }
 

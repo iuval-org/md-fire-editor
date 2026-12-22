@@ -62,7 +62,14 @@ afterAll(async () => {
 
 describe('sync cost', () => {
   it('measures a typing session and a cold join', async () => {
-    const { FirestoreYjsProvider } = await import('../src/lib/collab/provider')
+    const { FirestoreYjsProvider, FLUSH_MS, DEFAULT_FLUSH_MS } = await import(
+      '../src/lib/collab/provider'
+    )
+    // The throttle is what the numbers are a function of, so a run that did not
+    // actually get the requested value must fail instead of reporting a latency
+    // that belongs to a different constant (`docs/pricing.md` §5.1).
+    const requested = Number(process.env.VITE_SYNC_FLUSH_MS)
+    expect(FLUSH_MS).toBe(requested > 0 ? requested : DEFAULT_FLUSH_MS)
 
     const aliceFs = env.authenticatedContext(OWNER).firestore()
     const bobFs = env.authenticatedContext('bench-bob').firestore()
@@ -80,8 +87,8 @@ describe('sync cost', () => {
 
     const aliceDoc = new Y.Doc()
     const bobDoc = new Y.Doc()
-    const alice = new FirestoreYjsProvider(NOTE_ID, aliceDoc, aliceFs, NO_LOCAL_LANE)
-    const bob = new FirestoreYjsProvider(NOTE_ID, bobDoc, bobFs, NO_LOCAL_LANE)
+    const alice = new FirestoreYjsProvider(NOTE_ID, aliceDoc, aliceFs, NO_LOCAL_LANE, undefined, 'live')
+    const bob = new FirestoreYjsProvider(NOTE_ID, bobDoc, bobFs, NO_LOCAL_LANE, undefined, 'live')
     alice.connect()
     bob.connect()
     await sleep(800)
@@ -112,13 +119,14 @@ describe('sync cost', () => {
 
     // Cold join: a third client that has nothing.
     const coldDoc = new Y.Doc()
-    const cold = new FirestoreYjsProvider(NOTE_ID, coldDoc, aliceFs, NO_LOCAL_LANE)
+    const cold = new FirestoreYjsProvider(NOTE_ID, coldDoc, aliceFs, NO_LOCAL_LANE, undefined, 'live')
     const coldStart = Date.now()
     cold.connect()
     for (let i = 0; i < 100 && coldDoc.getText('content').length === 0; i++) await sleep(50)
     const coldMs = Date.now() - coldStart
 
     const report = {
+      flushMs: FLUSH_MS,
       typingSeconds: Number((typingMs / 1000).toFixed(1)),
       firstRemoteEditMs: firstRemoteAt,
       blocksWritten: alice.stats.blocksWritten + bob.stats.blocksWritten,

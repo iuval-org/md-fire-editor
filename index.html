@@ -42,12 +42,26 @@
         "offers": [
       { "@type": "Offer", "name": "Free daily quota", "price": "0", "priceCurrency": "USD" },
       {
+        "@type": "Offer",
+        "name": "Monthly plan",
+        "price": "5.00",
+        "priceCurrency": "USD",
+        "priceSpecification": {
+          "@type": "UnitPriceSpecification",
+          "price": "5.00",
+          "priceCurrency": "USD",
+          "billingDuration": "P1M",
+          "billingIncrement": 1,
+          "unitCode": "MON"
+        }
+      },
+      {
         "@type": "AggregateOffer",
         "name": "Prepaid credits",
-        "lowPrice": "1",
+        "lowPrice": "5",
         "highPrice": "100",
         "priceCurrency": "USD",
-        "offerCount": 3
+        "offerCount": 2
       }
     ]
       }

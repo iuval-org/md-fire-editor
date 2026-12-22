@@ -5,6 +5,8 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createProxyHandler } from '../server/src/http.mjs'
 import { createMemoryStore } from '../server/src/memory.mjs'
+import { FREE_HUMAN_OPS } from '../server/src/core.mjs'
+import { clientIp, createProxyRateLimiters, createRateLimiter } from '../server/src/rateLimit.mjs'
 
 const now = new Date('2026-11-23T10:00:00.000Z')
 const DAY = '2026-11-23'
@@ -43,11 +45,30 @@ async function start(seed: Record<string, unknown> = {}, options: Record<string,
       url: `https://checkout.test/${packUsd}?uid=${uid}`,
       id: 'cs_1',
     })),
+    createSubscriptionSession: vi.fn(async ({ uid }: { uid: string }) => ({
+      url: `https://checkout.test/sub?uid=${uid}`,
+      id: 'cs_sub',
+    })),
+    subscriptionEnabled: true,
     parseWebhook: vi.fn(async (raw: string) => JSON.parse(raw)),
   }
   const handler = createProxyHandler({
     store,
-    verifyIdToken: async (token: string) => (token === 'good' ? { uid: 'owner', email: 'o@x' } : null),
+    verifyIdToken: async (token: string) => {
+      if (token === 'good') return { uid: 'owner', email: 'o@x', emailVerified: true }
+      if (token === 'unverified') return { uid: 'owner', email: 'o@x', emailVerified: false }
+      if (token === 'other') return { uid: 'other', email: 'other@x', emailVerified: true }
+      // Token con el claim del plan (D15): el proxy no lee nada extra.
+      if (token === 'sub') {
+        return {
+          uid: 'owner',
+          email: 'o@x',
+          emailVerified: true,
+          claims: { subscription: true, subscriptionUntil: Math.floor(now.getTime() / 1000) + 30 * 86_400 },
+        }
+      }
+      return null
+    },
     checkout,
     now: () => now,
     allowedOrigins: ['https://app.test'],
@@ -61,7 +82,7 @@ async function start(seed: Record<string, unknown> = {}, options: Record<string,
 }
 
 afterEach(async () => {
-  if (!server) return
+  if (!server?.listening) return
   const address = server.address()
   await new Promise<void>((resolve) => server.close(() => resolve()))
   expect(address).not.toBeNull()
@@ -76,6 +97,12 @@ const post = (path: string, body: unknown, token = 'good', headers: Record<strin
       ...headers,
     },
     body: JSON.stringify(body),
+  })
+
+const del = (path: string, token = 'good') =>
+  fetch(`${base}${path}`, {
+    method: 'DELETE',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
   })
 
 describe('proxy HTTP', () => {
@@ -106,18 +133,20 @@ describe('proxy HTTP', () => {
       chargeUsd: 0,
       state: 'free',
     })
-    expect(receipt.allowance).toMatchObject({ day: DAY, opsUsed: 1, quota: 700 })
+    expect(receipt.allowance).toMatchObject({ day: DAY, humanOps: 1, opsUsed: 1, quota: FREE_HUMAN_OPS })
     expect(store.docs.has('notes/n1/updates/op_aaaaaaaaaaaa')).toBe(true)
   })
 
   it('responde 402 con el estado cuando no hay saldo ni cuota', async () => {
-    await start({ [`allowance/owner/days/${DAY}`]: { day: DAY, opsUsed: 700 } })
+    // Bucket viejo: `opsUsed` es el nombre anterior de `humanOps` y se sigue
+    // leyendo, así que un día escrito antes del split también frena.
+    await start({ [`allowance/owner/days/${DAY}`]: { day: DAY, opsUsed: FREE_HUMAN_OPS } })
     const response = await post('/v1/notes/n1/blocks', { opId: 'op_bbbbbbbbbbbb', block })
     const body = await response.json()
 
     expect(response.status).toBe(402)
     expect(body).toMatchObject({ ok: false, error: 'no-funds', state: 'free-exhausted' })
-    expect(body.allowance).toMatchObject({ day: DAY, opsUsed: 700 })
+    expect(body.allowance).toMatchObject({ day: DAY, humanOps: FREE_HUMAN_OPS })
   })
 
   it('un payload inválido no escribe ni cobra', async () => {
@@ -138,9 +167,23 @@ describe('proxy HTTP', () => {
     const receipt = await response.json()
 
     expect(response.status).toBe(200)
-    expect(receipt.allowance.opsUsed).toBe(3)
+    expect(receipt.allowance.humanOps).toBe(3)
     expect(store.docs.get('notes/n1/body/main')).toMatchObject({ markdown: '# hola' })
     expect(store.docs.get('notes/n1')).toMatchObject({ title: 'Nueva' })
+  })
+
+  it('el body con expectedVersion viejo responde 409 sin escribir', async () => {
+    // El escritorio manda la versión que leyó: si el remoto ya cambió, no pisa.
+    await start({ 'notes/n1': noteDoc({ version: 4 }) })
+    const response = await post('/v1/notes/n1/body', {
+      opId: 'op_bodyconflict',
+      body: { markdown: 'editado', version: 5, expectedVersion: 2 },
+    })
+    const body = await response.json()
+
+    expect(response.status).toBe(409)
+    expect(body).toMatchObject({ ok: false, error: 'version-conflict', version: 4 })
+    expect(store.docs.has('notes/n1/body/main')).toBe(false)
   })
 
   it('acepta el prefijo /api de la rewrite de Hosting', async () => {
@@ -154,7 +197,7 @@ describe('proxy HTTP', () => {
     const account = await response.json()
 
     expect(response.status).toBe(200)
-    expect(account).toMatchObject({ day: DAY, opsUsed: 0, quota: 700, state: 'free', admin: false })
+    expect(account).toMatchObject({ day: DAY, humanOps: 0, opsUsed: 0, quota: FREE_HUMAN_OPS, state: 'free', admin: false })
   })
 
   it('acepta cualquier monto dentro del rango, no solo los presets', async () => {
@@ -163,15 +206,17 @@ describe('proxy HTTP', () => {
     expect(await ok.json()).toMatchObject({ url: 'https://checkout.test/20?uid=owner', amountUsd: 20 })
 
     // Monto libre y decimal: los presets son de la UI.
-    const custom = await post('/v1/billing/checkout', { amountUsd: 3.5 })
+    const custom = await post('/v1/billing/checkout', { amountUsd: 7.5 })
     expect(custom.status).toBe(200)
-    expect(await custom.json()).toMatchObject({ amountUsd: 3.5 })
+    expect(await custom.json()).toMatchObject({ amountUsd: 7.5 })
     expect(checkout.createSession).toHaveBeenCalledWith(
-      expect.objectContaining({ uid: 'owner', packUsd: 3.5 })
+      expect.objectContaining({ uid: 'owner', packUsd: 7.5 })
     )
 
-    // Fuera de rango no hay checkout.
-    expect((await post('/v1/billing/checkout', { amountUsd: 0.5 })).status).toBe(400)
+    // Fuera de rango no hay checkout: el piso es $5, no $1.
+    expect((await post('/v1/billing/checkout', { amountUsd: 1 })).status).toBe(400)
+    expect((await post('/v1/billing/checkout', { amountUsd: 4.99 })).status).toBe(400)
+    expect((await post('/v1/billing/checkout', { amountUsd: 5 })).status).toBe(200)
     expect((await post('/v1/billing/checkout', { amountUsd: 100.01 })).status).toBe(400)
   })
 
@@ -256,7 +301,7 @@ describe('compactación por HTTP', () => {
     const receipt = await response.json()
 
     expect(response.status).toBe(200)
-    expect(receipt.allowance).toMatchObject({ opsUsed: 3, writes: 1, deletes: 2 })
+    expect(receipt.allowance).toMatchObject({ humanOps: 3, opsUsed: 3, writes: 1, deletes: 2 })
     expect(store.docs.has('notes/n1/updates/b1')).toBe(false)
     expect(store.docs.get('notes/n1/collab/manifest')).toMatchObject({ snapshot: 'AAAA' })
   })
@@ -275,5 +320,264 @@ describe('portal de tarjetas', () => {
     expect(createPortalSession).toHaveBeenCalledWith(
       expect.objectContaining({ uid: 'owner', returnUrl: 'https://app.test/ok' })
     )
+  })
+})
+
+describe('borrado de una nota por HTTP', () => {
+  it('borra la nota y devuelve los bytes al stock', async () => {
+    await start({}, {})
+    const saved = await post('/v1/notes/n1/body', {
+      opId: 'op_bodyaaaaaaaa',
+      body: { markdown: '# hola', version: 1 },
+    })
+    expect(saved.status).toBe(200)
+    expect(store.docs.get('allowance/owner')).toMatchObject({ storageBytes: 6 })
+
+    const response = await del('/v1/notes/n1')
+    const receipt = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(receipt).toMatchObject({
+      ok: true,
+      id: 'n1',
+      kind: 'delete',
+      idempotent: false,
+      deleted: true,
+      freedBytes: 6,
+    })
+    expect(store.docs.has('notes/n1')).toBe(false)
+    expect(store.docs.has('notes/n1/body/main')).toBe(false)
+    expect(store.docs.get('allowance/owner')).toMatchObject({ storageBytes: 0 })
+  })
+
+  it('el reintento de un borrado no es un error', async () => {
+    await start({}, {})
+    expect((await del('/v1/notes/n1')).status).toBe(200)
+    const again = await del('/v1/notes/n1')
+
+    expect(again.status).toBe(200)
+    expect(await again.json()).toMatchObject({ ok: true, idempotent: true, deleted: false })
+  })
+
+  it('no borra la nota de otra persona', async () => {
+    await start({ 'notes/n1': noteDoc({ ownerId: 'otro', roles: { otro: 'owner' }, memberIds: ['otro'] }) })
+    const response = await del('/v1/notes/n1')
+
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ error: 'forbidden' })
+    expect(store.docs.has('notes/n1')).toBe(true)
+  })
+
+  it('pide token y el método DELETE', async () => {
+    await start({}, {})
+    expect((await del('/v1/notes/n1', '')).status).toBe(401)
+    expect((await del('/v1/notes/n1', 'bad')).status).toBe(401)
+    // GET sobre la ruta de borrado: el método importa, el id no.
+    const wrong = await fetch(`${base}/v1/notes/n1`, { headers: { Authorization: 'Bearer good' } })
+    expect(wrong.status).toBe(405)
+  })
+
+  it('anuncia DELETE en el preflight de CORS', async () => {
+    await start({}, {})
+    const response = await fetch(`${base}/v1/notes/n1`, { method: 'OPTIONS' })
+    expect(response.status).toBe(204)
+    expect(response.headers.get('access-control-allow-methods')).toContain('DELETE')
+  })
+
+  it('un id con %2F no baja a un subdocumento', async () => {
+    await start({}, {})
+    const response = await del(`/v1/notes/${encodeURIComponent('n1/collab/manifest')}`)
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ error: 'invalid-note' })
+    expect(store.docs.has('notes/n1')).toBe(true)
+  })
+})
+
+describe('suscripción individual por HTTP (D15)', () => {
+  const periodEnd = '2026-12-23T10:00:00.000Z'
+
+  it('abre el checkout recurrente, con la vuelta restringida al origen de la app', async () => {
+    await start({}, {})
+    const response = await post('/v1/billing/subscribe', { successUrl: 'https://app.test/?sub=ok' })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ url: expect.stringContaining('/sub') })
+    expect(checkout.createSubscriptionSession).toHaveBeenCalledWith(
+      expect.objectContaining({ uid: 'owner', email: 'o@x', successUrl: 'https://app.test/?sub=ok' })
+    )
+
+    await post('/v1/billing/subscribe', { successUrl: 'https://evil.test/steal' })
+    expect(checkout.createSubscriptionSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({ successUrl: undefined })
+    )
+  })
+
+  it('sin producto recurrente responde 503 en vez de inventar un plan', async () => {
+    await start({}, { checkout: { ...checkout, subscriptionEnabled: false } })
+    expect((await post('/v1/billing/subscribe', {})).status).toBe(503)
+  })
+
+  it('el webhook escribe el entitlement y el claim, y un duplicado no duplica el período', async () => {
+    const setClaim = vi.fn()
+    await start({}, { setClaim })
+    const event = {
+      kind: 'subscription',
+      uid: 'owner',
+      eventId: 'evt_sub_1',
+      status: 'active',
+      currentPeriodEnd: periodEnd,
+      provider: 'polar',
+      subscriptionId: 'sub_1',
+      eventAt: '2026-11-23T09:00:00.000Z',
+    }
+
+    const first = await post('/v1/billing/webhook', event, '')
+    expect(first.status).toBe(200)
+    expect(await first.json()).toMatchObject({ ok: true, idempotent: false, state: 'active' })
+    expect(store.docs.get('profiles/owner').subscription).toMatchObject({
+      status: 'active',
+      currentPeriodEnd: periodEnd,
+    })
+    expect(setClaim).toHaveBeenCalledWith('owner', {
+      subscription: true,
+      subscriptionUntil: Math.floor(Date.parse(periodEnd) / 1000),
+    })
+
+    const again = await post('/v1/billing/webhook', event, '')
+    expect(await again.json()).toMatchObject({ ok: true, idempotent: true })
+    expect(store.docs.get('profiles/owner').subscription.currentPeriodEnd).toBe(periodEnd)
+  })
+
+  it('con plan, el proxy no cobra ni consume cuota', async () => {
+    await start({ 'credits/owner': { balanceUsd: 0 } }, { quota: 0 })
+    const response = await post('/v1/notes/n1/blocks', { opId: 'op_subblock001', block }, 'sub')
+    const receipt = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(receipt).toMatchObject({
+      ok: true,
+      chargeUsd: 0,
+      subscribed: true,
+      state: 'subscribed',
+    })
+    expect(receipt.allowance.humanOps).toBe(0)
+    expect(store.docs.get('credits/owner').balanceUsd).toBe(0)
+
+    // El mismo pedido sin el claim muere en el muro, con la cuota en cero.
+    const blocked = await post('/v1/notes/n1/blocks', { opId: 'op_subblock002', block })
+    expect(blocked.status).toBe(402)
+    expect(await blocked.json()).toMatchObject({ error: 'no-funds' })
+  })
+
+  it('la cuenta expone el plan y hasta cuándo', async () => {
+    await start({
+      'profiles/owner': {
+        subscription: { status: 'grace', currentPeriodEnd: periodEnd, provider: 'polar' },
+      },
+    })
+    const response = await fetch(`${base}/v1/account`, { headers: { Authorization: 'Bearer good' } })
+    expect(await response.json()).toMatchObject({
+      subscribed: true,
+      mode: 'live',
+      state: 'subscribed',
+      subscription: { status: 'grace', active: true, currentPeriodEnd: periodEnd, priceUsd: 5 },
+    })
+  })
+
+  it('expone mode: free para cuentas gratis y mode: live para pagas y admin (D1)', async () => {
+    await start()
+    const freeRes = await fetch(`${base}/v1/account`, { headers: { Authorization: 'Bearer good' } })
+    expect(await freeRes.json()).toMatchObject({ mode: 'free', state: 'free' })
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+
+    await start({ 'credits/owner': { balanceUsd: 5, totalToppedUpUsd: 5 } })
+    const paidRes = await fetch(`${base}/v1/account`, { headers: { Authorization: 'Bearer good' } })
+    expect(await paidRes.json()).toMatchObject({ mode: 'live' })
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+
+    await start({ 'admins/owner': { enabled: true } })
+    const adminRes = await fetch(`${base}/v1/account`, { headers: { Authorization: 'Bearer good' } })
+    expect(await adminRes.json()).toMatchObject({ mode: 'live', state: 'admin', admin: true })
+  })
+})
+
+describe('antabuso HTTP (#20)', () => {
+  it('rechaza con 403 a una cuenta sin email verificado que intenta usar cuota gratis', async () => {
+    await start()
+    const response = await post('/v1/notes/n1/blocks', { opId: 'op_unverified1', block }, 'unverified')
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({
+      ok: false,
+      error: 'email-not-verified',
+      state: 'email-unverified',
+    })
+    expect(store.docs.has('notes/n1/updates/op_unverified1')).toBe(false)
+
+    const account = await fetch(`${base}/v1/account`, { headers: { Authorization: 'Bearer unverified' } })
+    expect(await account.json()).toMatchObject({
+      emailVerified: false,
+      quota: 0,
+      remaining: 0,
+      state: 'email-unverified',
+    })
+  })
+
+  it('devuelve 429 ante una ráfaga en /v1/billing/checkout', async () => {
+    await start()
+    for (let i = 0; i < 10; i++) {
+      const ok = await post('/v1/billing/checkout', { amountUsd: 5 })
+      expect(ok.status).toBe(200)
+    }
+    const limited = await post('/v1/billing/checkout', { amountUsd: 5 })
+    expect(limited.status).toBe(429)
+    expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0)
+    expect(await limited.json()).toMatchObject({ error: 'rate-limited' })
+
+    // Otro UID desde otra IP no queda bloqueado por la ráfaga del primero.
+    const other = await post('/v1/billing/checkout', { amountUsd: 5 }, 'other', {
+      'x-forwarded-for': '203.0.113.20',
+    })
+    expect(other.status).toBe(200)
+  })
+
+  it('limita también ráfagas en /v1/billing/portal', async () => {
+    const ensureCustomer = vi.fn(async () => 'cus_1')
+    const createPortalSession = vi.fn(async () => ({ url: 'https://polar.sh/portal/abc', id: 'cs_1' }))
+    await start({}, { checkout: { ...checkout, ensureCustomer, createPortalSession } })
+    for (let i = 0; i < 10; i++) {
+      expect((await post('/v1/billing/portal', {})).status).toBe(200)
+    }
+    expect((await post('/v1/billing/portal', {})).status).toBe(429)
+  })
+
+  it('limita ráfagas en notas por UID e IP y se resetea al vencer la ventana', async () => {
+    let clock = now.getTime()
+    const rateLimiters = createProxyRateLimiters({
+      now: () => clock,
+      config: {
+        notes: {
+          perUid: { limit: 2, windowMs: 60_000 },
+          perIp: { limit: 3, windowMs: 60_000 },
+        },
+      },
+    })
+    await start({}, { rateLimiters })
+    expect((await post('/v1/notes/n1/blocks', { opId: 'op_rl00000001', block })).status).toBe(200)
+    expect((await post('/v1/notes/n1/blocks', { opId: 'op_rl00000002', block })).status).toBe(200)
+    expect((await post('/v1/notes/n1/blocks', { opId: 'op_rl00000003', block })).status).toBe(429)
+
+    // Avanza la ventana y vuelve a permitir.
+    clock += 60_000
+    expect((await post('/v1/notes/n1/blocks', { opId: 'op_rl00000004', block })).status).toBe(200)
+  })
+
+  it('clientIp usa el último salto de X-Forwarded-For para evitar spoofing', () => {
+    expect(
+      clientIp({ headers: { 'x-forwarded-for': '198.51.100.1, 203.0.113.9' }, socket: { remoteAddress: '10.0.0.1' } })
+    ).toBe('203.0.113.9')
+    expect(clientIp({ headers: {}, socket: { remoteAddress: '127.0.0.1' } })).toBe('127.0.0.1')
+
+    const limiter = createRateLimiter({ limit: 1, windowMs: 1000, now: () => 0 })
+    expect(limiter.check('a').allowed).toBe(true)
+    expect(limiter.check('a')).toMatchObject({ allowed: false, retryAfterSec: 1 })
   })
 })

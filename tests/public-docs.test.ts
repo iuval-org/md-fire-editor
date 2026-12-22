@@ -101,7 +101,7 @@ describe('llms.txt', () => {
     expect(llms).toContain('https://firemd.app/pricing')
   })
 
-  it('lists the eight MCP tools by name', () => {
+  it('lists the twelve MCP tools by name', () => {
     expect(MCP_TOOLS).toEqual([
       'notes_list',
       'notes_read',
@@ -109,10 +109,14 @@ describe('llms.txt', () => {
       'notes_append',
       'notes_search',
       'notes_create',
+      'notes_delete',
+      'notes_rename',
+      'notes_move',
       'tags_list',
       'folders_list',
+      'folders_create',
     ])
-    expect(llms).toContain('eight text tools')
+    expect(llms).toContain('twelve text tools')
     for (const tool of MCP_TOOLS) expect(llms, tool).toContain(tool)
   })
 
@@ -136,7 +140,7 @@ describe('agent.md', () => {
   })
 
   it('documents every MCP tool the server exposes, with the right count', () => {
-    expect(agent).toContain('eight text tools')
+    expect(agent).toContain('twelve text tools')
     for (const tool of MCP_TOOLS) expect(agent, tool).toContain(`\`${tool}\``)
   })
 

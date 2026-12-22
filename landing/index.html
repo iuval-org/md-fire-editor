@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>FireMD, Markdown notes with real-time collaboration</title>
+    <title>FireMD, a shared Markdown workspace for people and AI agents</title>
     <meta
       name="description"
-      content="FireMD is a notes app for writing in Markdown, organising notes in folders, sharing them with real permissions, and letting an AI agent read and edit them through a CLI or MCP server."
+      content="FireMD is a Markdown workspace shared by people and AI agents: folder permissions you can revoke instantly, simultaneous editing, and a plain-text CLI and MCP server. Free daily quota."
     />
     <link rel="canonical" href="https://firemd.app/info/" />
     <script type="application/ld+json">
@@ -17,17 +17,37 @@
         "applicationCategory": "BusinessApplication",
         "operatingSystem": "Web, macOS, Windows, Linux",
         "url": "https://firemd.app/",
-        "description": "Collaborative Markdown notes that stay .md files, with a CLI and an MCP server so an AI agent can read and edit them under the same permissions as a person.",
+        "description": "A Markdown workspace shared by people and AI agents. Folders with permissions that can be revoked instantly, simultaneous editing, and a plain-text CLI and MCP server with an etag guard, so an agent works under the same permissions as a person. Not end-to-end encrypted, by design.",
+        "featureList": [
+          "Folder and note permissions, revoked instantly",
+          "Simultaneous editing without overwrites",
+          "Plain-text CLI and MCP server for AI agents, with an etag guard",
+          "Notes stay Markdown files"
+        ],
         "publisher": { "@type": "Organization", "name": "FireMD", "url": "https://firemd.app/" },
         "offers": [
       { "@type": "Offer", "name": "Free daily quota", "price": "0", "priceCurrency": "USD" },
       {
+        "@type": "Offer",
+        "name": "Monthly plan",
+        "price": "5.00",
+        "priceCurrency": "USD",
+        "priceSpecification": {
+          "@type": "UnitPriceSpecification",
+          "price": "5.00",
+          "priceCurrency": "USD",
+          "billingDuration": "P1M",
+          "billingIncrement": 1,
+          "unitCode": "MON"
+        }
+      },
+      {
         "@type": "AggregateOffer",
         "name": "Prepaid credits",
-        "lowPrice": "1",
+        "lowPrice": "5",
         "highPrice": "100",
         "priceCurrency": "USD",
-        "offerCount": 3
+        "offerCount": 2
       }
     ]
       }
@@ -37,7 +57,11 @@
     <meta name="robots" content="index,follow" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://firemd.app/info/" />
-    <meta property="og:title" content="FireMD, Markdown notes with real-time collaboration" />
+    <meta property="og:title" content="FireMD, a shared Markdown workspace for people and AI agents" />
+    <meta
+      property="og:description"
+      content="Folders with instantly revocable permissions, simultaneous editing, and a plain-text CLI and MCP server so your AI agent works on the same notes as your team."
+    />
     <meta property="og:site_name" content="FireMD" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:image" content="https://firemd.app/og-image.png" />
@@ -285,13 +309,13 @@
       </header>
 
       <main>
-        <p class="eyebrow">Markdown notes</p>
-        <h1>FireMD is a notes app for Markdown, with real-time collaboration.</h1>
+        <p class="eyebrow">Markdown workspace for people and agents</p>
+        <h1>A shared Markdown workspace for people and AI agents.</h1>
         <p class="lede">
-          You write in plain Markdown and FireMD keeps it that way. Notes live in folders, sync
-          between your devices as you type, and can be shared with other people, each with their own
-          permission. The same notes can be read and edited by an AI agent you authorise, through a
-          command line interface or an MCP server.
+          Your team and your AI agents work on the same Markdown notes. Folders carry permissions
+          you can revoke instantly, two people can type in the same paragraph at once, and an agent
+          you authorise reads and edits through a plain-text CLI or MCP server, with the same
+          permissions as a person and an etag guard against overwriting.
         </p>
         <div class="actions">
           <a class="button" href="/">Open the editor</a>
@@ -305,36 +329,39 @@
         <section id="what">
           <h2>What FireMD is for</h2>
           <p class="section-lede">
-            It is for people who keep notes in Markdown and want them to behave like files, not like
-            a proprietary document. Four things it does:
+            Plenty of apps do one of these. FireMD does the four together, which is what a
+            workspace shared between people and agents needs:
           </p>
           <div class="pillars">
+            <div class="card">
+              <h3>Permissions that hold</h3>
+              <p>
+                Owner, can edit, read only, per folder and per note. Revoking access to a folder
+                cuts every note inside it at once, because the server checks the folder on each
+                operation.
+              </p>
+            </div>
+            <div class="card">
+              <h3>Simultaneous editing</h3>
+              <p>
+                Two people, or a person and an agent, can type in the same paragraph without
+                overwriting each other. Cursors are visible and edits merge as soon as the
+                connection allows.
+              </p>
+            </div>
+            <div class="card">
+              <h3>Agents in plain text</h3>
+              <p>
+                A CLI and an MCP server answer in plain text, not JSON, so listing a folder costs an
+                agent a fraction of the tokens. Every write carries an etag, so an agent never
+                overwrites a change it has not seen.
+              </p>
+            </div>
             <div class="card">
               <h3>Writing that stays Markdown</h3>
               <p>
                 Headings, lists, tables, code blocks, properties. The note you export is the note you
-                wrote, and the vault can be opened in Obsidian or any other editor.
-              </p>
-            </div>
-            <div class="card">
-              <h3>Real-time collaboration</h3>
-              <p>
-                Two people can type in the same paragraph without overwriting each other. Cursors and
-                selections are visible, and edits merge as soon as the connection allows.
-              </p>
-            </div>
-            <div class="card">
-              <h3>Permissions that hold</h3>
-              <p>
-                Owner, can edit, read only, per note and per folder. Revoking access takes effect
-                immediately, because the rules that decide it run on the server.
-              </p>
-            </div>
-            <div class="card">
-              <h3>Agents, on your terms</h3>
-              <p>
-                A CLI and an MCP server let an AI agent read and edit notes with exactly the
-                permissions you grant, in plain text, with an etag guard against overwriting.
+                wrote, and the vault opens in Obsidian or any other editor.
               </p>
             </div>
           </div>
@@ -342,20 +369,67 @@
 
         <section id="who">
           <h2>Who it is for</h2>
+          <div class="pillars">
+            <div class="card">
+              <h3>Technical teams of 2 to 5</h3>
+              <p>
+                Specs, runbooks and decisions in one shared folder, edited together, with access
+                you can take back the day someone leaves.
+              </p>
+            </div>
+            <div class="card">
+              <h3>Developers who connect Claude or Cursor</h3>
+              <p>
+                Point an agent at your notes through the MCP server or the CLI. It signs in as you,
+                sees only what you can see, and <code>firemd logout</code> revokes it.
+              </p>
+            </div>
+            <div class="card">
+              <h3>Freelancers with living documentation</h3>
+              <p>
+                Share a client folder with read or edit access, keep writing in Markdown, and close
+                the folder when the engagement ends.
+              </p>
+            </div>
+          </div>
           <p>
-            People who already write in Markdown, small teams sharing a notes folder, and anyone who
-            wants an AI agent to work on their notes without handing over an account. It is a web
-            app, <a href="/downloads/">installable as an app</a>, and it keeps working offline with
-            the notes you already opened.
+            It is a web app, <a href="/downloads/">installable as an app</a>, and it keeps working
+            offline with the notes you already opened.
+          </p>
+        </section>
+
+        <section id="privacy">
+          <h2>Privacy: what it is and what it is not</h2>
+          <p>
+            FireMD is <strong>not end-to-end encrypted</strong>, and that is a design choice, not a
+            missing feature. Folder rules run on the server and agents read the notes you share
+            with them, and both need to see the content to work. Notes are encrypted in transit and
+            at rest by the hosting provider, which can technically read them.
+          </p>
+          <p>
+            What you get instead: permissions per folder and per note that the server enforces on
+            every operation, and access you can revoke instantly, for people and agents alike. If
+            you need a service that never sees your plaintext, FireMD is not that service. The
+            <a href="/privacy/">privacy policy</a> has the details.
           </p>
         </section>
 
         <section id="price">
           <h2>What it costs</h2>
           <p>
-            There is a free daily quota: 100 MB of storage and 700 operations per day, no card
-            required. Beyond that, usage is paid from a prepaid balance bought in packs of 1, 5 or 20
-            US dollars, charged per unit at published prices. No subscription.
+            <strong>Free daily quota.</strong> 100 MB of storage, 6,000 writing actions and 700 agent
+            operations per day, renewed every day, no card required.
+          </p>
+          <p>
+            <strong>Agents, prepaid.</strong> Usage beyond the quota, and agent work in particular,
+            is paid from a prepaid balance bought in packs of 5 or 20 US dollars and charged per
+            unit at published prices.
+          </p>
+          <p>
+            <strong>5 US dollars a month, if you write every day.</strong> The individual plan
+            lifts the daily cap with unlimited human writing, collaboration and sync, billed
+            monthly and cancellable any time; agents stay prepaid and per operation. A team plan at
+            12 US dollars a month for up to 5 people is planned and not on sale yet.
           </p>
           <p>
             The details, including the per-unit tariff, are on the
@@ -377,7 +451,7 @@
         </section>
 
         <footer>
-          <p>FireMD, collaborative Markdown notes. Contact: iuvalgoldansky@gmail.com</p>
+          <p>FireMD, a shared Markdown workspace for people and AI agents. Contact: iuvalgoldansky@gmail.com</p>
           <p>
             <a href="/">Editor</a> · <a href="/pricing/">Pricing</a> ·
             <a href="/terms/">Terms</a> · <a href="/privacy/">Privacy</a> ·

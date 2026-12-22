@@ -4,6 +4,9 @@ import { DELETE_FIELD } from './core.mjs'
 
 let cached = null
 
+/** Borrados por batch: el tope de Firestore es 500 escrituras. */
+const DELETE_BATCH = 400
+
 async function adminSdk() {
   const { applicationDefault, getApps, initializeApp } = await import('firebase-admin/app')
   const { FieldValue, getFirestore } = await import('firebase-admin/firestore')
@@ -35,6 +38,21 @@ export async function createFirestoreStore() {
     async readDoc(path) {
       const snap = await db.doc(path).get()
       return snap.exists ? snap.data() : null
+    },
+
+    /**
+     * Vacía una subcolección entera por lotes (el log Yjs de una nota borrada).
+     * Va fuera de la transacción a propósito: no tiene un número acotado de
+     * documentos y Firestore cobra un tope de escrituras por transacción.
+     */
+    async deleteCollection(path) {
+      for (;;) {
+        const snap = await db.collection(path).limit(DELETE_BATCH).get()
+        if (snap.empty) return
+        const batch = db.batch()
+        snap.docs.forEach((doc) => batch.delete(doc.ref))
+        await batch.commit()
+      }
     },
 
     async runTransaction(fn) {

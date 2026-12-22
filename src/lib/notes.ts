@@ -18,7 +18,7 @@ import {
   type Firestore,
 } from 'firebase/firestore'
 import { auth, db } from '../firebase'
-import { postBody, proxyEnabled } from './proxy'
+import { deleteRemoteNote, newOpId, postBody, proxyEnabled } from './proxy'
 import {
   applyLocalOrder,
   createLocalFolder,
@@ -612,7 +612,9 @@ export async function saveNoteContent(
   // Sin proxy configurado se mantiene la escritura directa (desarrollo).
   const markdown = patch.markdown
   if (proxyEnabled && markdown !== undefined) {
-    await postBody(noteId, { ...patch, markdown })
+    // One save is one operation: the id is generated here, before the only
+    // attempt, so a caller that retries can reuse it instead of paying twice.
+    await postBody(noteId, { ...patch, markdown }, newOpId())
     return
   }
   if (!db) return
@@ -662,6 +664,13 @@ export async function moveNoteTo(note: Note, target: Folder | null): Promise<voi
 
 export async function deleteNote(noteId: string): Promise<void> {
   if (isLocalMode()) return deleteLocalNote(noteId)
+  // El proxy es el que lleva el stock de storage: borrar el documento directo
+  // dejaba `allowance/{uid}.storageBytes` cobrado para siempre, y una cuenta en
+  // `storage-over` no tenía forma de bajar por más notas que borrara.
+  if (proxyEnabled) {
+    await deleteRemoteNote(noteId)
+    return
+  }
   if (!db) return
   const database = db
   // The note goes first: it is what grants access to the body. If the second

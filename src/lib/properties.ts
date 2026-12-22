@@ -188,7 +188,7 @@ export function setProperty(markdown: string, property: Property | { key: string
 }
 
 export function formatPropertyValue(property: Property): string {
-  if (property.type === 'checkbox') return property.value ? 'sí' : 'no'
+  if (property.type === 'checkbox') return t(property.value ? 'property.yes' : 'property.no')
   if (property.type === 'list') return (property.value as string[]).join(', ')
   return String(property.value)
 }

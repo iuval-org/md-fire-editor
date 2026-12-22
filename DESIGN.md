@@ -138,17 +138,18 @@ hairline, not as an accent fill. Ghost buttons for everything secondary. A row o
 buttons is a bug.
 
 **Icons** are Lucide at its default stroke, one step per job, and the container sets the ceiling:
-`12` marks or dismisses something inside a dense line — a tree mark, a chevron, the X drawn inside a
-tab (`TabStrip`'s `.tab-close`), or the X that clears a filter or removes a property, even in a 28px
-`icon-btn--sm` (`PaneBar`'s tag-filter clear, `Menu`'s search clear, `NotePanels`' property remove);
-`14` is a standalone control — a menu item, a labelled button, a standalone 28px `icon-btn--sm`, the
-X that closes a pane, a band, a notice or a mobile sheet and each tab listed in that sheet
-(`TabStrip`'s close-pane button, `FirstVisitBand`, the sidebar notice, `MobileBar`), and the
-`Trash2` that revokes a person's access in `ShareDialog`; `16` is a tool — a 32px icon button (or a
-30px header one), the editor toolbar, a dialog row's leading tile and its trailing chevron; `18` is
-a 44px phone-chrome navigation control — the phone bar's floating buttons and the mobile settings
-back button (`.settings-back`). Any other touch target keeps its tier when it grows to 44px. Nine
-sizes had drifted in before this ladder existed; `tests/design-scale.test.ts` now rejects a tenth.
+`12` marks or dismisses something inside a dense line — a tree mark, a chevron, the quota band's
+leading mark, the X drawn inside a tab (`TabStrip`'s `.tab-close`), or the X that clears a filter or
+removes a property, even in a 28px `icon-btn--sm` (`PaneBar`'s tag-filter clear, `Menu`'s search
+clear, `NotePanels`' property remove); `14` is a standalone control — a menu item, a labelled
+button, a standalone 28px `icon-btn--sm`, the X that closes a pane, a band, a notice or a mobile
+sheet and each tab listed in that sheet (`TabStrip`'s close-pane button, `FirstVisitBand`, the
+sidebar notice, `MobileBar`), and the button that revokes a person's access (`ShareDialog`,
+`TeamPanel`); `16` is a tool — a 32px icon button (or a 30px header one), the editor toolbar, a
+dialog row's leading tile and its trailing chevron; `18` is a 44px phone-chrome navigation control —
+the phone bar's floating buttons and the mobile settings back button (`.settings-back`). Any other
+touch target keeps its tier when it grows to 44px. Nine sizes had drifted in before this ladder
+existed; `tests/design-scale.test.ts` now rejects a tenth.
 **One concept, one glyph**: a canvas is `Workflow` (cards joined by an edge) wherever it appears,
 whether in the tree, the sidebar head or the rail, and a canvas group is `Group`. `Frame` reads as
 `#` at 10px and collides with tags (`Hash`), so it is not used.

@@ -336,6 +336,111 @@ describe('notes: create', () => {
       )
     )
   })
+
+  it('caps a document at 5 people, owner included (aligned with Team plan D14/D18)', async () => {
+    const fiveIds = [OWNER, EDITOR, VIEWER, 'u4', 'u5']
+    const fiveRoles = {
+      [OWNER]: 'owner',
+      [EDITOR]: 'editor',
+      [VIEWER]: 'viewer',
+      u4: 'viewer',
+      u5: 'viewer',
+    }
+    // Root docs must be created self-owned, then shared via update.
+    await seedNote('n5', {})
+    await assertSucceeds(
+      updateDoc(doc(db(OWNER), 'notes', 'n5'), { memberIds: fiveIds, roles: fiveRoles, updatedAt: ts() })
+    )
+    await assertFails(
+      updateDoc(doc(db(OWNER), 'notes', 'n5'), {
+        memberIds: [...fiveIds, 'u6'],
+        roles: { ...fiveRoles, u6: 'viewer' },
+        updatedAt: ts(),
+      })
+    )
+    await seedFolder('f5', {})
+    await assertSucceeds(
+      updateDoc(doc(db(OWNER), 'folders', 'f5'), { memberIds: fiveIds, roles: fiveRoles, updatedAt: ts() })
+    )
+    await assertFails(
+      updateDoc(doc(db(OWNER), 'folders', 'f5'), {
+        memberIds: [...fiveIds, 'u6'],
+        roles: { ...fiveRoles, u6: 'viewer' },
+        updatedAt: ts(),
+      })
+    )
+  })
+})
+
+describe('documents shared before the 5-person cap', () => {
+  const legacyIds = [OWNER, EDITOR, VIEWER, 'u4', 'u5', 'u6', 'u7']
+  const aclFor = (ids: string[]) => ({
+    memberIds: ids,
+    roles: Object.fromEntries(
+      ids.map((id) => [id, id === OWNER ? 'owner' : id === EDITOR ? 'editor' : 'viewer'])
+    ),
+  })
+  const legacy = aclFor(legacyIds)
+
+  it('keeps the note editable by its owner and its editors', async () => {
+    await seedNote('old', legacy)
+    await assertSucceeds(updateDoc(doc(db(OWNER), 'notes', 'old'), { title: 'A', updatedAt: ts() }))
+    await assertSucceeds(updateDoc(doc(db(EDITOR), 'notes', 'old'), { title: 'B', updatedAt: ts() }))
+    await assertSucceeds(
+      updateDoc(doc(db(OWNER), 'notes', 'old'), { access: 'link-view', updatedAt: ts() })
+    )
+    await assertFails(updateDoc(doc(db(VIEWER), 'notes', 'old'), { title: 'C', updatedAt: ts() }))
+  })
+
+  for (const kind of ['notes', 'folders'] as const) {
+    it(`lets the member list of old ${kind} shrink, never grow or swap`, async () => {
+      await (kind === 'notes' ? seedNote('old', legacy) : seedFolder('old', legacy))
+      const ref = doc(db(OWNER), kind, 'old')
+      const write = (ids: string[]) => updateDoc(ref, { ...aclFor(ids), updatedAt: ts() })
+
+      await assertFails(write([...legacyIds, 'u8']))
+      await assertFails(write([...legacyIds.slice(0, 6), 'u8']))
+      // Still over the cap, one person fewer.
+      await assertSucceeds(write(legacyIds.slice(0, 6)))
+      // Who left does not come back while the document is over the cap.
+      await assertFails(write(legacyIds))
+      await assertSucceeds(write(legacyIds.slice(0, 5)))
+      await assertFails(write(legacyIds.slice(0, 6)))
+    })
+  }
+
+  it('keeps an old folder usable: rename, new notes and notes moved in', async () => {
+    await seedFolder('old', legacy)
+    await assertSucceeds(updateDoc(doc(db(OWNER), 'folders', 'old'), { name: 'B', updatedAt: ts() }))
+    const at = ts()
+    await assertSucceeds(
+      setDoc(
+        doc(db(EDITOR), 'notes', 'fresh'),
+        noteDoc({
+          ...legacy,
+          ownerId: EDITOR,
+          folderId: 'old',
+          aclSource: 'folder',
+          createdAt: at,
+          updatedAt: at,
+        })
+      )
+    )
+    await seedNote('mine')
+    await assertSucceeds(
+      updateDoc(doc(db(OWNER), 'notes', 'mine'), {
+        ...legacy,
+        folderId: 'old',
+        aclSource: 'folder',
+        updatedAt: ts(),
+      })
+    )
+    // The folder's list is not a way to give a note its own oversized one.
+    await seedNote('own')
+    await assertFails(
+      updateDoc(doc(db(OWNER), 'notes', 'own'), { ...legacy, folderId: 'old', updatedAt: ts() })
+    )
+  })
 })
 
 describe('notes in folders: create inherits the folder ACL', () => {
@@ -1030,6 +1135,79 @@ describe('profiles', () => {
     })
     await assertFails(getDoc(doc(db(), 'profiles', OWNER)))
   })
+
+  // El entitlement del plan mensual (D15) vive en este documento y lo escribe
+  // solo el proxy. Si un cliente pudiera crearlo, cambiarlo o borrarlo,
+  // regalarse el plan sería un `setDoc`.
+  const subscription = {
+    status: 'active',
+    currentPeriodEnd: '2099-01-01T00:00:00.000Z',
+    provider: 'polar',
+  }
+
+  it('a client cannot create itself a plan', async () => {
+    await assertFails(
+      setDoc(doc(db(OWNER), 'profiles', OWNER), {
+        name: 'Ana',
+        updatedAt: ts(),
+        subscription,
+      })
+    )
+  })
+
+  it('the name update keeps the server-written subscription', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'profiles', OWNER), {
+        name: 'Ana',
+        updatedAt: ts(),
+        subscription,
+      })
+    })
+    // Con merge, como escribe `directory.ts`: el campo prohibido viaja igual.
+    await assertSucceeds(
+      setDoc(doc(db(OWNER), 'profiles', OWNER), { name: 'Ana María', updatedAt: ts() }, { merge: true })
+    )
+  })
+
+  it('a client cannot change the plan nor wipe it with a full write', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'profiles', OWNER), {
+        name: 'Ana',
+        updatedAt: ts(),
+        subscription,
+      })
+    })
+    // Cambiarlo: no.
+    await assertFails(
+      setDoc(doc(db(OWNER), 'profiles', OWNER), {
+        name: 'Ana',
+        updatedAt: ts(),
+        subscription: { ...subscription, currentPeriodEnd: '2100-01-01T00:00:00.000Z' },
+      })
+    )
+    // Escribir el documento entero sin el campo: tampoco.
+    await assertFails(
+      setDoc(doc(db(OWNER), 'profiles', OWNER), { name: 'Ana', updatedAt: ts() })
+    )
+    await assertFails(updateDoc(doc(db(OWNER), 'profiles', OWNER), { subscription: null }))
+  })
+
+  it('a client cannot delete a profile that carries a plan', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'profiles', OWNER), {
+        name: 'Ana',
+        updatedAt: ts(),
+        subscription,
+      })
+    })
+    await assertFails(deleteDoc(doc(db(OWNER), 'profiles', OWNER)))
+    // El proxy, con el Admin SDK, sí puede: la regla no es un muro del servidor.
+    await assertSucceeds(
+      env.withSecurityRulesDisabled(async (ctx) => {
+        await deleteDoc(doc(ctx.firestore(), 'profiles', OWNER))
+      })
+    )
+  })
 })
 
 describe('agents', () => {
@@ -1330,6 +1508,7 @@ describe('usage and credits', () => {
     bytesWritten: 2048,
     bytesRead: 1024,
     storageBytes: 512,
+    humanOps: 8,
     updatedAt: ts(),
     ...overrides,
   })
@@ -1355,6 +1534,26 @@ describe('usage and credits', () => {
     )
     await assertFails(
       setDoc(doc(db(OWNER), 'usage', OWNER, 'days', '2026-11-22'), usageDay({ agentOps: -1 }))
+    )
+  })
+
+  it('a daily bucket counts human writing apart from agent operations', async () => {
+    // Las dos cuotas son contadores distintos: el bucket acepta los dos campos
+    // y rechaza un humano negativo igual que un agente negativo.
+    await assertSucceeds(
+      setDoc(
+        doc(db(OWNER), 'usage', OWNER, 'days', '2026-11-22'),
+        usageDay({ humanOps: 6000, agentOps: 700 })
+      )
+    )
+    await assertFails(
+      setDoc(doc(db(OWNER), 'usage', OWNER, 'days', '2026-11-22'), usageDay({ humanOps: -1 }))
+    )
+    await assertFails(
+      setDoc(
+        doc(db(OWNER), 'usage', OWNER, 'days', '2026-11-22'),
+        usageDay({ humanOps: 'muchas' })
+      )
     )
   })
 
@@ -1422,8 +1621,15 @@ describe('usage and credits', () => {
   })
 
   it('a user can request a top-up but not mark it paid', async () => {
-    // Pack de entrada de $1: el piso bajó, el techo de quien escribe no cambió.
+    // Pack de entrada de $5: el piso subió, el techo de quien escribe no cambió.
     await assertSucceeds(
+      addDoc(collection(db(OWNER), 'credits', OWNER, 'topups'), {
+        amountUsd: 5,
+        status: 'pending',
+        requestedAt: ts(),
+      })
+    )
+    await assertFails(
       addDoc(collection(db(OWNER), 'credits', OWNER, 'topups'), {
         amountUsd: 1,
         status: 'pending',
@@ -1432,7 +1638,7 @@ describe('usage and credits', () => {
     )
     await assertFails(
       addDoc(collection(db(OWNER), 'credits', OWNER, 'topups'), {
-        amountUsd: 0.5,
+        amountUsd: 4.99,
         status: 'pending',
         requestedAt: ts(),
       })
@@ -1603,5 +1809,149 @@ describe('allowance y corte del proxy', () => {
     await seedConfig(false)
     await assertFails(getDoc(doc(db(OWNER), 'config', 'proxy')))
     await assertFails(setDoc(doc(db(OWNER), 'config', 'proxy'), { enforced: false }))
+  })
+})
+
+// Plan Equipo (D14): un equipo por dueño, tope de 5 seats validado en las
+// reglas y suscripción escrita solo por el proxy. El espejo de `validTeam()`
+// está en `server/src/teams.mjs`; los dos tienen que rechazar lo mismo.
+describe('equipos: seats y suscripción', () => {
+  const TEAM = OWNER
+
+  function teamDoc(overrides: Record<string, unknown> = {}) {
+    return {
+      ownerId: OWNER,
+      name: 'Studio',
+      memberIds: [OWNER],
+      seatCount: 1,
+      plan: 'team',
+      priceUsd: 12,
+      maxSeats: 5,
+      createdAt: ts(),
+      updatedAt: ts(),
+      ...overrides,
+    }
+  }
+
+  /** Un update manda solo lo que cambia: `createdAt` no se toca. */
+  function teamUpdate(overrides: Record<string, unknown> = {}) {
+    return { memberIds: [OWNER], seatCount: 1, updatedAt: ts(), ...overrides }
+  }
+
+  async function seedTeam(overrides: Record<string, unknown> = {}) {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'teams', TEAM), teamDoc(overrides))
+    })
+  }
+
+  it('el dueño crea su equipo con un seat', async () => {
+    await assertSucceeds(setDoc(doc(db(OWNER), 'teams', TEAM), teamDoc()))
+  })
+
+  it('acepta serverTimestamp() del cliente en createdAt/updatedAt', async () => {
+    await assertSucceeds(
+      setDoc(doc(db(OWNER), 'teams', TEAM), {
+        ...teamDoc(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    )
+  })
+
+  it('acepta hasta 5 seats y rechaza el sexto', async () => {
+    await seedTeam()
+    await assertSucceeds(
+      setDoc(
+        doc(db(OWNER), 'teams', TEAM),
+        teamUpdate({ memberIds: [OWNER, EDITOR, VIEWER, 'cuatro', 'cinco'], seatCount: 5 }),
+        { merge: true }
+      )
+    )
+    await assertFails(
+      setDoc(
+        doc(db(OWNER), 'teams', TEAM),
+        teamUpdate({
+          memberIds: [OWNER, EDITOR, VIEWER, 'cuatro', 'cinco', 'sexto'],
+          seatCount: 6,
+        }),
+        { merge: true }
+      )
+    )
+  })
+
+  it('rechaza un seatCount que no coincide o un miembro repetido', async () => {
+    await seedTeam()
+    await assertFails(
+      setDoc(doc(db(OWNER), 'teams', TEAM), teamUpdate({ memberIds: [OWNER, EDITOR], seatCount: 1 }), {
+        merge: true,
+      })
+    )
+    await assertFails(
+      setDoc(doc(db(OWNER), 'teams', TEAM), teamUpdate({ memberIds: [OWNER, OWNER], seatCount: 2 }), {
+        merge: true,
+      })
+    )
+    await assertFails(
+      setDoc(doc(db(OWNER), 'teams', TEAM), teamUpdate({ memberIds: [EDITOR], seatCount: 1 }), {
+        merge: true,
+      })
+    )
+  })
+
+  it('solo el dueño escribe seats; un miembro solo lee', async () => {
+    await seedTeam({ memberIds: [OWNER, EDITOR], seatCount: 2 })
+    await assertSucceeds(getDoc(doc(db(EDITOR), 'teams', TEAM)))
+    await assertSucceeds(
+      getDocs(query(collection(db(EDITOR), 'teams'), where('memberIds', 'array-contains', EDITOR)))
+    )
+    await assertFails(getDoc(doc(db(VIEWER), 'teams', TEAM)))
+    await assertFails(
+      setDoc(doc(db(EDITOR), 'teams', TEAM), teamUpdate({ memberIds: [OWNER, EDITOR, VIEWER], seatCount: 3 }), {
+        merge: true,
+      })
+    )
+    await assertFails(deleteDoc(doc(db(EDITOR), 'teams', TEAM)))
+  })
+
+  it('el cliente no puede regalarse la suscripción', async () => {
+    await assertFails(
+      setDoc(
+        doc(db(OWNER), 'teams', TEAM),
+        teamDoc({ subscription: { provider: 'polar', status: 'active' } })
+      )
+    )
+    await seedTeam()
+    await assertFails(
+      setDoc(
+        doc(db(OWNER), 'teams', TEAM),
+        teamUpdate({ subscription: { provider: 'polar', status: 'active' } }),
+        { merge: true }
+      )
+    )
+  })
+
+  it('una suscripción escrita por el proxy no bloquea agregar seats', async () => {
+    await seedTeam({
+      subscription: {
+        provider: 'polar',
+        id: 'sub_1',
+        status: 'active',
+        currentPeriodEnd: '2027-01-21T00:00:00.000Z',
+        updatedAt: '2026-12-21T00:00:00.000Z',
+      },
+    })
+    await assertSucceeds(
+      setDoc(doc(db(OWNER), 'teams', TEAM), teamUpdate({ memberIds: [OWNER, EDITOR], seatCount: 2 }), {
+        merge: true,
+      })
+    )
+  })
+
+  it('un equipo ajeno no se puede crear ni leer', async () => {
+    await assertFails(setDoc(doc(db(EDITOR), 'teams', TEAM), teamDoc({ ownerId: EDITOR })))
+    await assertFails(
+      setDoc(doc(db(EDITOR), 'teams', EDITOR), teamDoc({ ownerId: OWNER }))
+    )
+    await assertFails(setDoc(doc(anonDb('agent-uid'), 'teams', 'agent-uid'), teamDoc({ ownerId: 'agent-uid' })))
   })
 })

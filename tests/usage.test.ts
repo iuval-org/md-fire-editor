@@ -63,8 +63,8 @@ describe('usage accounting', () => {
   })
 
   it('keeps the prepaid top-up floor and the low-balance warning line', () => {
-    // Compra mínima: el pack de entrada de $1.
-    expect(MIN_TOP_UP_USD).toBe(1)
+    // Compra mínima: $5, donde el fee del MoR deja 85 % neto.
+    expect(MIN_TOP_UP_USD).toBe(5)
     // Debajo de $1 la app avisa; no hay recarga automática.
     expect(LOW_BALANCE_USD).toBe(1)
   })
