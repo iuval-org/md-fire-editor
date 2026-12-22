@@ -627,8 +627,10 @@ export async function executeNoteOperation(store, input) {
         }
         return failure(409, 'version-conflict', { version: currentVersion })
       }
-      if (payload.expectedUpdateTime !== undefined && note[UPDATE_TIME] !== undefined) {
-        if (!sameTimestamp(payload.expectedUpdateTime, note[UPDATE_TIME])) {
+      // Fail closed: si el cliente pidió updateTime y el store no lo expone, no
+      // se puede comprobar, así que se rechaza sin cobrar en vez de escribir.
+      if (payload.expectedUpdateTime !== undefined) {
+        if (note[UPDATE_TIME] === undefined || !sameTimestamp(payload.expectedUpdateTime, note[UPDATE_TIME])) {
           return failure(409, 'precondition-failed', { currentVersion })
         }
       }

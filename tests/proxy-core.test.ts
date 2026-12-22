@@ -1178,6 +1178,28 @@ describe('operaciones de agente (Stage E4)', () => {
     expect(store.docs.get(`allowance/owner/days/${DAY}`)).toMatchObject({ agentOps: 1 })
   })
 
+  it('falla cerrado si expectedUpdateTime no puede verificarse (store sin updateTime)', async () => {
+    // Sin updatedAt/updateTime el store no puede comparar: antes se aceptaba la escritura.
+    const store = seed({ 'notes/n1': noteDoc({ version: 4 }) })
+    const result = await executeNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      kind: 'body',
+      opId: 'op_no_updtime_01',
+      actor: 'agent',
+      payload: {
+        markdown: 'no debe escribirse',
+        version: 5,
+        expectedVersion: 4,
+        expectedUpdateTime: '1999-01-01T00:00:00.000000Z',
+      },
+      now,
+    })
+    expect(result).toMatchObject({ ok: false, status: 409, error: 'precondition-failed' })
+    expect(store.docs.has('notes/n1/body/main')).toBe(false)
+    expect(store.docs.has(`allowance/owner/days/${DAY}`)).toBe(false)
+  })
+
   it('cobra y frena el borrado de agente al alcanzar agentQuota (B1)', async () => {
     const storeUnderCap = seed({
       'notes/n1/body/main': { markdown: 'hola' },
