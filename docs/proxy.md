@@ -34,7 +34,7 @@ Todas las rutas salvo el health check y el webhook piden
 | `GET` | `/health` | — | `{ ok: true }` (`/healthz` lo intercepta el frontend de Cloud Run) |
 | `GET` | `/v1/account` | — | cuota del día, storage, saldo, estado |
 | `POST` | `/v1/notes/{noteId}/blocks` | `{ opId, block }` | recibo de la operación |
-| `POST` | `/v1/notes/{noteId}/body` | `{ opId, body }` | recibo de la operación |
+| `POST` | `/v1/notes/{noteId}/body` | `{ opId, body }` con `body.expectedVersion?` | recibo de la operación |
 | `POST` | `/v1/notes/{noteId}/compact` | `{ opId, compact: { blockIds, manifest } }` | recibo (hasta 400 borrados por mensaje) |
 | `DELETE` | `/v1/notes/{noteId}` | — | `{ ok, id, kind: "delete", idempotent, deleted, freedBytes }` |
 | `POST` | `/v1/billing/checkout` | `{ amountUsd, successUrl? }` ($5 a $100, `MIN_TOP_UP_USD`) | `{ url, id, amountUsd }` |
@@ -59,7 +59,7 @@ Recibo:
 }
 ```
 
-Rechazos (no escriben nada, `402`):
+Rechazos de la operación (no escriben nada; el muro de cuota es `402`):
 
 | `error` | `state` | Significado |
 |---|---|---|
@@ -69,10 +69,17 @@ Rechazos (no escriben nada, `402`):
 
 Con el plan activo (D15) la escritura humana no se rechaza por cuota ni por saldo: el recibo
 llega con `subscribed: true` y `state: "subscribed"`, y `allowance.humanOps` no se mueve. El
-muro de storage sí sigue aplicando (es antabuso, no facturación).
+muro de storage sí sigue aplicando (es antabuso, no facturación). El sync de escritorio
+(D4/D16) **no** usa el plan: su push paga cuota/saldo del dueño como cualquier `body`.
 
 `403 forbidden` = el ACL de la nota (o de su carpeta) no le da escritura al
 remitente; `404 note-not-found`; `400` = payload inválido (no se cobra).
+
+`409 version-conflict` = el `body` traía `expectedVersion` y la nota ya no está
+en esa versión; responde `{ error, version }` con la versión actual. Es la
+precondición del push del escritorio: la escritura no ocurre y el cliente deja
+el trabajo local como copia de conflicto. La idempotencia manda: un reintento
+del mismo `opId` devuelve su recibo aunque la versión ya haya subido.
 
 `DELETE` es la excepción al orden de decisión (§3): no cobra, no consume cuota y
 no se frena en `storage-over` — es el camino de salida (ticket #15). Solo el
@@ -97,6 +104,10 @@ Un canvas guarda JSON Canvas en el mismo `markdown` y no se puede recortar, por 
 cliente pide `maxChars: 600000` (`MAX_CANVAS_CHARS`); mandar `maxChars: 9999999` no sube
 el techo. Los tags se validan por forma (lista acotada) como en las reglas: el contenido
 lo sanea el cliente y las etiquetas de Obsidian aceptan unicode y mayúsculas.
+
+El push del escritorio (`desktop/src/proxy.rs`) manda `markdown`, `version`,
+`expectedVersion`, `maxChars` y los `tags` recalculados del archivo, para que el campo
+denormalizado que filtra la app web siga al día igual que con la escritura directa.
 
 ## 3. Orden de decisión (implementado en `server/src/core.mjs`)
 
@@ -359,12 +370,13 @@ npm run test:proxy:store
 
 ## 7. Por qué el corte (E2) sigue apagado
 
-`config/proxy.enforced` ya no rompería la compactación ni el body del cliente
-web, pero **rompería a los agentes CLI/MCP**: `agent/core.mjs:writeNoteBody`
+`config/proxy.enforced` ya no rompería la compactación, ni el body del cliente
+web, ni el push del escritorio (que desde el ticket #18 escribe por el proxy),
+pero **rompería a los agentes CLI/MCP**: `agent/core.mjs:writeNoteBody`
 escribe `notes/{id}/body/main` con un patch directo (y el `vault push`). El
 corte se prende después de E4. Mientras tanto el medidor cobra igual: el
-cliente web escribe por el proxy, y la escritura directa que quede (agentes,
-escritorio) es la que E2/E4 van a cerrar.
+cliente web y el escritorio escriben por el proxy, y la escritura directa que
+queda (los agentes) es la que E2/E4 va a cerrar.
 
 ## 8. Lo que falta para cerrar E1/E5
 
@@ -373,7 +385,9 @@ escritorio) es la que E2/E4 van a cerrar.
   así que primero hay que separar modo liviano (sin presencia) de modo live (D1).
 - **Agentes CLI/MCP**: escriben por REST con el token del agente; siguen fuera
   del medidor hasta E4.
-- **Escritorio**: sigue con pull/push cada 15 s contra Firestore (D4).
+- **Escritorio**: el push escribe por el proxy (`POST /v1/notes/{id}/body`), así que
+  funciona con `config/proxy.enforced` y se mide. El pull sigue leyendo Firestore cada
+  15 s (las lecturas no se cobran, D9): pasar a un canal realtime es la fase 2 de D4.
 - **Storage**: el cargo mensual por MB extra no se debita todavía (E5).
 
 **Verificado**: el adaptador de Firestore corre contra el emulador en
