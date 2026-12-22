@@ -1,7 +1,7 @@
 // Lightweight free mode vs live paid mode (Decision D1, issue #19):
 // - Free mode makes 0 writes (and 0 deletes) to presence/{uid}, uses the
-//   slower flush cadence (LIGHTWEIGHT_FLUSH_MS), and compacts only when the
-//   note is closed or its tab hidden.
+//   slower flush cadence (LIGHTWEIGHT_FLUSH_MS), and skips
+//   client-triggered compaction.
 // - Live mode (paid/subscribed/admin) retains full presence, fast flush
 //   (FLUSH_MS), and compaction.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -177,78 +177,41 @@ describe('collab mode separation (Decision D1)', () => {
     doc.destroy()
   })
 
-  /** A connected free provider whose server log holds `blocks` blocks. */
-  async function openFreeNote(blocks: number, manifest: 'loaded' | 'pending' = 'loaded') {
-    const doc = new Y.Doc()
-    const provider = new FirestoreYjsProvider('n-rest', doc, fakeFs, () => null, null, 'free')
-    provider.connect()
-    const [onManifest, onBlocks] = onSnapshotMock.mock.calls.map(
-      (call) => call[1] as (snap: unknown) => void
-    )
-    if (manifest === 'loaded') onManifest({ exists: () => true, data: () => ({ jid: 1 }) })
-    const source = new Y.Doc()
-    const added: unknown[] = []
-    source.on('update', (update: Uint8Array) => {
-      const id = `b${added.length}`
-      const data = { jid: added.length + 1, data: Buffer.from(update).toString('base64') }
-      added.push({ type: 'added', doc: { id, data: () => data } })
-    })
-    for (let i = 0; i < blocks; i++) source.getText('t').insert(i, 'x')
-    onBlocks({ docChanges: () => added })
-    await tick()
-    return { doc, provider }
-  }
-
-  it('compacts a long log when a free note is closed', async () => {
-    const { doc, provider } = await openFreeNote(45)
-    expect(setDocMock).not.toHaveBeenCalled()
-
-    provider.destroy()
-    doc.destroy()
-    await tick()
-
-    expect(setDocMock).toHaveBeenCalledTimes(1)
-    expect(provider.stats.compactions).toBe(1)
-    expect(provider.stats.blocksDeleted).toBe(45)
-    const manifest = (setDocMock.mock.calls[0] as unknown[])[1] as { snapshot: string }
-    const restored = new Y.Doc()
-    Y.applyUpdate(restored, Buffer.from(manifest.snapshot, 'base64'))
-    expect(restored.getText('t').toString()).toBe('x'.repeat(45))
-  })
-
-  it('compacts a long log when the tab of a free note is hidden', async () => {
-    const target = Object.assign(new EventTarget(), { visibilityState: 'visible' })
-    vi.stubGlobal('document', target)
+  it('makes 0 presence writes for a note acquired before any mode is applied', async () => {
+    // A deep link acquires its note during the first render, before the shell's
+    // effect calls `setAllSessionsMode`: the module default has to be free.
+    vi.stubEnv('VITE_PROXY_URL', 'https://proxy.test')
+    vi.resetModules()
+    vi.doMock('../src/firebase', () => ({ auth: null, db: fakeFs }))
     try {
-      const { doc, provider } = await openFreeNote(45)
-      target.dispatchEvent(new Event('visibilitychange'))
+      const fresh = await import('../src/lib/collab/noteSession')
+      const session = fresh.acquireNoteSession('n-first', 'u1', user, 'view-1')
+      session.awareness.setLocalState({ user, cursor: { anchor: 1, head: 1 } })
+      await vi.advanceTimersByTimeAsync(120_000)
+      fresh.setAllSessionsMode('free')
+      session.release('view-1')
       await tick()
-      expect(provider.stats.compactions).toBe(0)
 
-      target.visibilityState = 'hidden'
-      target.dispatchEvent(new Event('visibilitychange'))
-      await tick()
-      expect(provider.stats.compactions).toBe(1)
-
-      // The log is short again: closing has nothing left to fold.
-      provider.destroy()
-      doc.destroy()
-      await tick()
-      expect(provider.stats.compactions).toBe(1)
+      expect(setDocMock).not.toHaveBeenCalled()
+      expect(deleteDocMock).not.toHaveBeenCalled()
+      expect(session.stats.presenceWrites).toBe(0)
+      expect(session.stats.presenceDeletes).toBe(0)
     } finally {
-      vi.unstubAllGlobals()
+      vi.doUnmock('../src/firebase')
+      vi.unstubAllEnvs()
+      vi.resetModules()
     }
   })
 
-  it('does not compact on close when the log is short or its base never loaded', async () => {
-    const short = await openFreeNote(10)
-    short.provider.destroy()
-    onSnapshotMock.mockClear()
-    // Folding without the manifest would overwrite the server's older content.
-    const partial = await openFreeNote(45, 'pending')
-    partial.provider.destroy()
-    await tick()
-    expect(setDocMock).not.toHaveBeenCalled()
+  it('defaults to free mode when a transport is built without one', () => {
+    const doc = new Y.Doc()
+    const provider = new FirestoreYjsProvider('n1', doc, null, () => null, null)
+    const awareness = new FirestoreAwareness('n1', 'u1', user, doc, null)
+    expect(provider.getMode()).toBe('free')
+    expect(awareness.getMode()).toBe('free')
+    awareness.destroy()
+    provider.destroy()
+    doc.destroy()
   })
 
   it('propagates mode changes to live and future note sessions', () => {

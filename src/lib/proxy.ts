@@ -43,7 +43,7 @@ export interface Receipt {
   idempotent: boolean
   chargeUsd: number
   balanceUsd: number
-  /** D1: `free` (liviano: sin presencia, flush lento, compactación solo al cerrar u ocultar la nota) o `live`. */
+  /** D1: `free` (liviano: sin presencia, flush lento, sin compactación del cliente) o `live`. */
   mode?: CollabMode
   state: AccountState
   /** D15: la operación la cubrió el plan mensual, no la cuota ni el saldo. */
@@ -75,7 +75,7 @@ export interface Account {
   /** D15: plan mensual activo (uso humano sin tope diario). */
   subscribed?: boolean
   subscription?: SubscriptionInfo | null
-  /** D1: `free` (liviano: sin presencia, flush lento, compactación solo al cerrar u ocultar la nota) o `live`. */
+  /** D1: `free` (liviano: sin presencia, flush lento, sin compactación del cliente) o `live`. */
   mode?: CollabMode
   state: AccountState
   /** Equipo del que esta cuenta es dueña y pagadora, si tiene plan (D14). */

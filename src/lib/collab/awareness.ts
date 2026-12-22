@@ -98,7 +98,8 @@ export class FirestoreAwareness {
     user: CollabUser,
     ydoc: Y.Doc,
     firestore: Firestore | null = defaultDb,
-    mode: CollabMode = 'live'
+    // Fail-closed (D1): no presence writes unless the caller asks for live.
+    mode: CollabMode = 'free'
   ) {
     this.fs = firestore
     this.noteId = noteId

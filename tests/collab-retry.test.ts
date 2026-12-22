@@ -92,7 +92,7 @@ const forbidden = () => ({ ok: false, status: 403, json: async () => ({ error: '
 function makeProvider() {
   const doc = new Y.Doc()
   // El proxy es el único escritor en este modo: el `Firestore` real no se toca.
-  const provider = new FirestoreYjsProvider('n1', doc, {} as Firestore, () => null)
+  const provider = new FirestoreYjsProvider('n1', doc, {} as Firestore, () => null, undefined, 'live')
   live.push(provider)
   const statuses: ProviderStatus[] = []
   provider.onStatus((status) => statuses.push(status))

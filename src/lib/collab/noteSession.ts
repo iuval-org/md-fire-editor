@@ -2,7 +2,7 @@ import * as Y from 'yjs'
 import { FirestoreAwareness, type CollabUser } from './awareness'
 import { FirestoreYjsProvider, type SyncStats } from './provider'
 import { YCanvas } from '../canvas/yCanvas'
-import type { CollabMode } from '../proxy'
+import { proxyEnabled, type CollabMode } from '../proxy'
 
 /**
  * One note, one document, many views.
@@ -60,7 +60,12 @@ interface Entry {
 
 const entries = new Map<string, Entry>()
 
-let currentMode: CollabMode = 'live'
+/**
+ * Fail-closed: a note can be acquired during the first render, before the shell
+ * has applied any mode, and a free account must not write presence by then.
+ * Without a proxy there are no accounts, so every session is live.
+ */
+let currentMode: CollabMode = proxyEnabled ? 'free' : 'live'
 
 export function getCollabMode(): CollabMode {
   return currentMode
@@ -69,8 +74,7 @@ export function getCollabMode(): CollabMode {
 /**
  * Updates the collaboration mode for all live sessions and any sessions opened
  * afterwards (Decision D1). Free mode disables presence writes, uses the slower
- * flush cadence and compacts only when a note is closed or hidden; live mode
- * enables all.
+ * flush cadence and skips client compaction; live mode enables all.
  */
 export function setAllSessionsMode(mode: CollabMode): void {
   currentMode = mode
