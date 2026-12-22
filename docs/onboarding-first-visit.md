@@ -120,6 +120,10 @@ desde el principio para no tener que corregirlo después.
 
 ## 3. Decisiones que hay que tomar (bloqueantes)
 
+> **Nota (21-dic-2026):** el D1 de abajo quedó superado por el **modelo dual** de
+> `prepaid-usage-model.md` §2 (D16): cuota gratis diaria + suscripción $5/mes ($12 equipo)
+> para uso humano y prepago por operación para la automatización, con piso de compra $5.
+>
 > **Cerradas el 22-nov-2026.** El modelo comercial quedó definido por el usuario:
 > **cuota gratuita mensual renovable + saldo prepago con top-up**, con el tiempo real
 > como feature paga (D1 de `prepaid-usage-model.md`). Eso resuelve D1 y convierte el

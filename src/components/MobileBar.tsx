@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, MoreHorizontal, Plus, Search, X } from 'lucide-react'
 import { plural, useT } from '../i18n/index.ts'
+import { readable, snippet } from '../lib/searchText.ts'
 
 /**
  * What the search needs from a note. Deliberately not the `Note` type: the bar
@@ -35,34 +36,6 @@ interface MobileBarProps {
 }
 
 const MAX_RESULTS = 12
-const SNIPPET_RADIUS = 42
-
-/**
- * The note's body as one readable line: markdown markers dropped, because a
- * result that opens with `# Note 48 ## Section` is quoting syntax at a reader
- * who asked for text.
- */
-function readable(markdown: string): string {
-  return markdown
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[*_`>|]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-/**
- * The note's body around the first match, on one line. A result that shows only
- * a title does not tell a reader *why* it matched.
- */
-function snippet(markdown: string, query: string): string {
-  const flat = readable(markdown)
-  const at = flat.toLowerCase().indexOf(query.toLowerCase())
-  if (at < 0) return flat.slice(0, SNIPPET_RADIUS * 2)
-  const from = Math.max(0, at - SNIPPET_RADIUS)
-  const to = Math.min(flat.length, at + query.length + SNIPPET_RADIUS)
-  return `${from > 0 ? '…' : ''}${flat.slice(from, to)}${to < flat.length ? '…' : ''}`
-}
 
 /**
  * Vault search, as the bar's one panel.
@@ -236,6 +209,7 @@ export function MobileBar({
                     ? t('mobileBar.results')
                     : plural(results.length, {
                         one: t('mobileBar.resultCount'),
+                        many: t('mobileBar.resultCountMany'),
                         other: t('mobileBar.resultCountOther'),
                       })}
                 </span>
@@ -296,6 +270,7 @@ export function MobileBar({
           onClick={() => setPanel(panel === 'tabs' ? null : 'tabs')}
           aria-label={plural(tabs.length, {
             one: t('mobileBar.openOne'),
+            many: t('mobileBar.openMany'),
             other: t('mobileBar.openOther'),
           })}
           aria-expanded={panel === 'tabs'}

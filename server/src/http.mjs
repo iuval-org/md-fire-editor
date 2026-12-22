@@ -9,6 +9,7 @@ import {
   docPath,
   executeNoteOperation,
 } from './core.mjs'
+import { clientIp, createProxyRateLimiters } from './rateLimit.mjs'
 import { TEAM_MAX_SEATS, TEAM_PRICE_USD } from './teams.mjs'
 import { createSubscriptionLimiter, subscribedFromClaim } from './subscription.mjs'
 import { getMetricsSummary, recordClientMetricEvent } from './metrics.mjs'
@@ -77,13 +78,14 @@ export function readBody(req, limit = MAX_BODY_BYTES) {
   })
 }
 
-function json(res, status, data, cors) {
+function json(res, status, data, cors, extraHeaders) {
   const body = JSON.stringify(data)
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
     'Cache-Control': 'no-store',
     ...(cors ? CORS_HEADERS : {}),
+    ...extraHeaders,
   })
   res.end(body)
 }
@@ -120,9 +122,26 @@ export function createProxyHandler({
   subscriptionLimiter = null,
   /** Techo por cuenta y por minuto de `POST /v1/metrics/event`. */
   metricsLimiter = createSubscriptionLimiter({ limit: METRIC_EVENTS_PER_MINUTE }),
+  /** Per-UID / per-IP rate limiters (anti-abuse §6). Pass `false` to disable. */
+  rateLimiters = createProxyRateLimiters({ now: () => now().getTime() }),
 } = {}) {
   if (!store) throw new Error('createProxyHandler: falta store')
   if (typeof verifyIdToken !== 'function') throw new Error('createProxyHandler: falta verifyIdToken')
+
+  function enforceRateLimit(res, bucket, identity, req, cors) {
+    if (!rateLimiters) return true
+    const result = rateLimiters.check(bucket, { uid: identity.uid, ip: clientIp(req) })
+    if (result.allowed) return true
+    const retryAfterSec = Math.max(1, result.retryAfterSec ?? 1)
+    json(
+      res,
+      429,
+      { error: 'rate-limited', retryAfterSec },
+      cors,
+      { 'Retry-After': String(retryAfterSec) }
+    )
+    return false
+  }
 
   async function authenticate(req) {
     const header = req.headers.authorization ?? ''
@@ -188,7 +207,12 @@ export function createProxyHandler({
 
       if (path === '/v1/account') {
         if (req.method !== 'GET') throw new HttpError(405, 'method-not-allowed')
-        const account = await describeAccount(store, identity.uid, { now: now(), quota })
+        if (!enforceRateLimit(res, 'account', identity, req, cors)) return
+        const account = await describeAccount(store, identity.uid, {
+          now: now(),
+          quota,
+          emailVerified: identity.emailVerified === true,
+        })
         json(res, 200, account, cors)
         return
       }
@@ -223,6 +247,7 @@ export function createProxyHandler({
       const noteRoute = /^\/v1\/notes\/([^/]+)\/(blocks|body|compact)$/.exec(path)
       if (noteRoute) {
         if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        if (!enforceRateLimit(res, 'notes', identity, req, cors)) return
         const noteId = decodeURIComponent(noteRoute[1])
         const kind = noteRoute[2] === 'blocks' ? 'block' : noteRoute[2]
         const raw = await readBody(req)
@@ -241,6 +266,7 @@ export function createProxyHandler({
           // El claim de la suscripción viaja en el token verificado: el proxy
           // no gasta una lectura por operación para saber si el plan está activo.
           claims: identity.claims ?? null,
+          emailVerified: identity.emailVerified === true,
           subscriptionLimiter,
           source: req.headers['x-firemd-source'] ?? payload.source ?? 'web',
         })
@@ -250,6 +276,7 @@ export function createProxyHandler({
 
       if (path === '/v1/billing/portal') {
         if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        if (!enforceRateLimit(res, 'billing', identity, req, cors)) return
         if (!checkout) throw new HttpError(503, 'checkout-not-configured')
         const raw = await readBody(req)
         const payload = parseJson(raw)
@@ -268,6 +295,7 @@ export function createProxyHandler({
       // quién paga y se abre la suscripción recurrente del MoR.
       if (path === '/v1/team/checkout') {
         if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        if (!enforceRateLimit(res, 'billing', identity, req, cors)) return
         if (!checkout) throw new HttpError(503, 'checkout-not-configured')
         const raw = await readBody(req)
         const payload = parseJson(raw)
@@ -293,6 +321,7 @@ export function createProxyHandler({
       // Suscripción individual (D15): $5/mes que apaga el medidor humano.
       if (path === '/v1/billing/subscribe') {
         if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        if (!enforceRateLimit(res, 'billing', identity, req, cors)) return
         if (!checkout) throw new HttpError(503, 'checkout-not-configured')
         if (checkout.subscriptionEnabled === false) {
           throw new HttpError(503, 'subscription-not-configured')
@@ -310,6 +339,7 @@ export function createProxyHandler({
 
       if (path === '/v1/billing/checkout') {
         if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        if (!enforceRateLimit(res, 'billing', identity, req, cors)) return
         if (!checkout) throw new HttpError(503, 'checkout-not-configured')
         const raw = await readBody(req)
         const payload = parseJson(raw)
@@ -339,6 +369,7 @@ export function createProxyHandler({
       const deleteRoute = /^\/v1\/notes\/([^/]+)$/.exec(path)
       if (deleteRoute) {
         if (req.method !== 'DELETE') throw new HttpError(405, 'method-not-allowed')
+        if (!enforceRateLimit(res, 'notes', identity, req, cors)) return
         const noteId = decodeURIComponent(deleteRoute[1])
         const result = await deleteNoteOperation(store, {
           senderUid: identity.uid,

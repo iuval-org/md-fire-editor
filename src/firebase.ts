@@ -121,31 +121,42 @@ try {
       popupRedirectResolver: deferredPopupResolver(),
     })
 
-    // Signed-in sessions only. A visitor's workspace lives in localStorage and
-    // makes no Firestore call there is a token to attach to, yet the provider
-    // cost them ~1.75 s of phone CPU (reCAPTCHA's 350 kB script, its iframe and
-    // worker) a couple of seconds into the visit — measured in a mobile
-    // Lighthouse trace. It starts the first time Auth reports a user, still
-    // behind `scheduleAppCheck`, and is never torn down on sign-out: the
-    // provider is per app, and initialising it twice throws.
+    // Signed-in sessions only while App Check is in monitor mode. A visitor's
+    // workspace lives in localStorage and makes no Firestore call there is a
+    // token to attach to, yet the provider cost them ~1.75 s of phone CPU
+    // (reCAPTCHA's 350 kB script, its iframe and worker) a couple of seconds
+    // into the visit — measured in a mobile Lighthouse trace. It starts the
+    // first time Auth reports a user, still behind `scheduleAppCheck`, and is
+    // never torn down on sign-out: the provider is per app, and initialising
+    // it twice throws.
+    //
+    // When `VITE_APPCHECK_ENFORCE=true`, App Check moves to startup (before any
+    // Auth or Firestore call) so enforced services do not reject early requests
+    // (see docs/proxy.md §9 for the full rollout path once E2/E4/D4 land).
     const appCheckKey = import.meta.env.VITE_APPCHECK_SITE_KEY as string | undefined
-    if (appCheckKey) {
-      const stopWatching = onAuthStateChanged(authInstance, (user) => {
-        if (!user) return
-        stopWatching()
-        scheduleAppCheck(() => {
-          try {
-            initializeAppCheck(createdApp, {
-              provider: new ReCaptchaEnterpriseProvider(appCheckKey),
-              isTokenAutoRefreshEnabled: true,
-            })
-          } catch (e) {
-            // A bad or revoked key must not take the app down: App Check is
-            // observability right now, not a gate.
-            console.warn('App Check init failed (ignored while unenforced):', e)
-          }
+    const appCheckEnforced = import.meta.env.VITE_APPCHECK_ENFORCE === 'true'
+    const startAppCheck = () => {
+      if (!appCheckKey) return
+      try {
+        initializeAppCheck(createdApp, {
+          provider: new ReCaptchaEnterpriseProvider(appCheckKey),
+          isTokenAutoRefreshEnabled: true,
         })
-      })
+      } catch (e) {
+        // A bad or revoked key must not take the app down while unenforced.
+        console.warn('App Check init failed:', e)
+      }
+    }
+    if (appCheckKey) {
+      if (appCheckEnforced) {
+        startAppCheck()
+      } else {
+        const stopWatching = onAuthStateChanged(authInstance, (user) => {
+          if (!user) return
+          stopWatching()
+          scheduleAppCheck(startAppCheck)
+        })
+      }
     }
 
     dbInstance = initializeFirestore(app, {

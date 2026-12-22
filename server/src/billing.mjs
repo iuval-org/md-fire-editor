@@ -5,6 +5,7 @@
 import {
   CREDIT_EXPIRY_MONTHS,
   MIN_TOP_UP_USD,
+  creditsExpired,
   docPath,
   roundUsd,
 } from './core.mjs'
@@ -47,11 +48,17 @@ export async function creditTopUp(
       return { ok: true, idempotent: true, eventId }
     }
     const credits = (await tx.get(docPath.credits(uid))) ?? {}
-    const balanceUsd = roundUsd((credits.balanceUsd ?? 0) + amount)
+    // Un saldo vencido no se revive cargando: lo que se acredita es el pack
+    // nuevo, con su propia vigencia de 24 meses desde ahora (D3).
+    const previousBalance = creditsExpired(credits, now)
+      ? 0
+      : Math.max(0, Number(credits.balanceUsd ?? 0))
+    const balanceUsd = roundUsd(previousBalance + amount)
     await applyMetricsUpdateTx(tx, {
       uid,
       state: 'paid',
       paid: true,
+      activity: false,
       revenue: { topupUsd: amount },
       event: {
         name: 'topup_paid',
@@ -260,6 +267,7 @@ export async function applySubscriptionEvent(
         uid,
         state: isPaid ? 'subscribed' : 'free',
         paid: isPaid,
+        activity: false,
         revenue: subscriptionUsd > 0 ? { subscriptionUsd } : null,
         event: metricEvent,
         now,

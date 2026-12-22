@@ -43,7 +43,7 @@ suite('store real de Firestore', () => {
   let deleteNoteOperation: any
 
   const op = (opId: string, kind = 'block', payload: unknown = block) =>
-    executeNoteOperation(store, { senderUid: uid, noteId, kind, opId, payload })
+    executeNoteOperation(store, { senderUid: uid, noteId, kind, opId, payload, emailVerified: true })
 
   beforeAll(async () => {
     admin!.app.initializeApp({ projectId: PROJECT, credential: admin!.app.applicationDefault() })

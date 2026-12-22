@@ -214,8 +214,9 @@ de pagos.
 
 > **Superado** por [`prepaid-usage-model.md`](prepaid-usage-model.md) D6: la gratuidad pasa a
 > ser una **cuota diaria renovable de 100 MB + 6.000 operaciones humanas + 700 de agente**
-> (contadores separados), y el tiempo real pasa a ser pago (D1). El cobro es **por día**: uso sobre la
-> cuota + margen. `quota.ts` deja de ser decorativo recién cuando el proxy es el único
+> (contadores separados), y el tiempo real pasa a ser pago (D1). Pasada la cuota, el uso humano
+> se paga con la suscripción de $5/mes ($12 equipo) y el automatizado con saldo prepago, cobrado
+> **por día** a tarifario (modelo dual, D16). `quota.ts` deja de ser decorativo recién cuando el proxy es el único
 > escritor (§3.2 de ese documento).
 
 ---
@@ -253,7 +254,7 @@ de pagos.
 Ya **no** depende de `entitlements`: ese eje se retira (D8 de ese documento).
 
 **Hecho**: `credits/{uid}` con `balanceUsd`, `thresholdUsd`, `topUpUsd` (regla: **≥ $5** para la
-recarga automática; los packs sueltos arrancan en $1),
+recarga automática; los packs sueltos arrancan en $5, D17 de `prepaid-usage-model.md`),
 `autoTopUp` y libro mayor `ledger/` **inmutable**; el usuario solo lee, un admin escribe (un
 cliente no puede acreditarse saldo). La UI muestra saldo, umbral y recarga mínima dentro del
 diálogo de uso. **Falta**: cobro off-session, webhook idempotente, SCA/3DS, reintentos,

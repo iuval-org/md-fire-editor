@@ -3,9 +3,9 @@
  *
  *   NODE_OPTIONS="--expose-gc" npx vitest run --reporter=verbose --silent=false tests/memory.probe.test.tsx
  *
- * It is deliberately excluded from `npm test` (which lists its files) because
- * the numbers move with the V8 version and the machine: the point is to compare
- * before/after a change, not to assert an absolute budget.
+ * It is deliberately excluded from `npm test` (`vitest.unit.config.ts` says so)
+ * because the numbers move with the V8 version and the machine: the point is to
+ * compare before/after a change, not to assert an absolute budget.
  *
  * Heap numbers are JS heap inside jsdom: string and ProseMirror costs are the
  * real ones, DOM nodes cost extra in a browser (so treat them as a lower bound

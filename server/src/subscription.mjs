@@ -2,8 +2,9 @@
 //
 // El prepago puro es natural para agentes y antinatural para humanos: obliga a
 // recargar a mano y a mirar un taxímetro mientras se escribe. La suscripción
-// cubre **uso humano** (escritura sin tope diario, presencia, colaboración y
-// sync de escritorio); los agentes siguen en prepago por operación real.
+// cubre **uso humano** (escritura sin tope diario, presencia y colaboración);
+// los agentes y el sync realtime de escritorio siguen en prepago por operación
+// real (D16, modelo dual).
 //
 // Lógica pura, sin SDK ni HTTP: la usan el webhook (escribir el entitlement), el
 // proxy (decidir si una operación humana se cobra) y los tests. El estado vive

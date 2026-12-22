@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import './index.css'
+import { startLocale } from './i18n/index.ts'
 import { startTheme } from './lib/theme.ts'
 import { readDesktopLinkParams } from './lib/desktopLink.ts'
 import { migrateLegacyKeys } from './lib/storage.ts'
@@ -24,6 +25,16 @@ function boot() {
   // it here means no flash of the default palette on reload.
   startTheme()
 
+  // Same reason, one hop later: the remembered language (or the browser's) is
+  // applied before the tree mounts, and only that catalogue's chunk is fetched.
+  // A catalogue that cannot load still has to leave a screen: the app paints in
+  // the language already in memory.
+  void startLocale()
+    .catch(() => undefined)
+    .then(paint)
+}
+
+function paint() {
   // A rejected promise or a script error outside the render tree: React cannot
   // see those, and the reporter drags in the Firebase SDK, so it is lazy.
   void import('./lib/errors.ts').then(({ installGlobalErrorHandlers }) =>

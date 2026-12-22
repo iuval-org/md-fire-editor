@@ -12,15 +12,20 @@
         "notes_append",
         "notes_search",
         "notes_create",
+        "notes_delete",
+        "notes_rename",
+        "notes_move",
         "tags_list",
-        "folders_list"
+        "folders_list",
+        "folders_create"
       ],
       "description": "Read and edit the user's Markdown notes. The MCP server ships with the CLI and runs locally under the user's own session, so Firestore rules apply to an agent exactly as they do to a person: there are no service keys and no bypass. This URL is the integration guide, which documents login, every command, permissions and exit codes.",
       "representativeQueries": [
         "find my notes about the film script",
         "append today's meeting notes to my daily note",
         "search my notes for anything tagged invoice",
-        "list the folders in my workspace"
+        "list the folders in my workspace",
+        "rename my note about the film script and move it into the Scripts folder"
       ]
     }
   ]

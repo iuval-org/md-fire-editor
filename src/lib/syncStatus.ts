@@ -54,8 +54,9 @@ export function syncDetail(status: ProviderStatus): string | null {
   }
   if (status.pendingWrites > 0) {
     return plural(status.pendingWrites, {
-      one: t('sync.unsentOne', { count: status.pendingWrites }),
-      other: t('sync.unsentOther', { count: status.pendingWrites }),
+      one: t('sync.unsentOne'),
+      many: t('sync.unsentMany'),
+      other: t('sync.unsentOther'),
     })
   }
   // "Conectando" already says everything there is to say while it connects.

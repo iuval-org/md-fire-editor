@@ -65,6 +65,7 @@ const op = (store: ReturnType<typeof storeWith>, input: Record<string, unknown> 
     kind: 'block',
     opId: 'op_aaaaaaaaaaaa',
     payload: block(),
+    emailVerified: true,
     now,
     ...input,
   })

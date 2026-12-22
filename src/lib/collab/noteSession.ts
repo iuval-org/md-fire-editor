@@ -2,6 +2,7 @@ import * as Y from 'yjs'
 import { FirestoreAwareness, type CollabUser } from './awareness'
 import { FirestoreYjsProvider, type SyncStats } from './provider'
 import { YCanvas } from '../canvas/yCanvas'
+import { proxyEnabled, type CollabMode } from '../proxy'
 
 /**
  * One note, one document, many views.
@@ -60,6 +61,30 @@ interface Entry {
 const entries = new Map<string, Entry>()
 
 /**
+ * Fail-closed: a note can be acquired during the first render, before the shell
+ * has applied any mode, and a free account must not write presence by then.
+ * Without a proxy there are no accounts, so every session is live.
+ */
+let currentMode: CollabMode = proxyEnabled ? 'free' : 'live'
+
+export function getCollabMode(): CollabMode {
+  return currentMode
+}
+
+/**
+ * Updates the collaboration mode for all live sessions and any sessions opened
+ * afterwards (Decision D1). Free mode disables presence writes, uses the slower
+ * flush cadence and skips client compaction; live mode enables all.
+ */
+export function setAllSessionsMode(mode: CollabMode): void {
+  currentMode = mode
+  entries.forEach((entry) => {
+    entry.session.provider.setMode(mode)
+    entry.session.awareness.setMode(mode)
+  })
+}
+
+/**
  * Lifts the plan wall on every open note at once.
  *
  * The queue that a rejected write leaves behind belongs to each session, and
@@ -86,7 +111,8 @@ export function acquireNoteSession(
    * is inert. The editor stack is identical, so the visitor sees the real
    * editor instead of a textarea.
    */
-  local = false
+  local = false,
+  mode: CollabMode = currentMode
 ): NoteSession {
   const key = keyOf(uid, noteId)
   const existing = entries.get(key)
@@ -96,8 +122,15 @@ export function acquireNoteSession(
   }
 
   const doc = new Y.Doc()
-  const provider = new FirestoreYjsProvider(noteId, doc, local ? null : undefined)
-  const awareness = new FirestoreAwareness(noteId, uid, user, doc, local ? null : undefined)
+  const provider = new FirestoreYjsProvider(
+    noteId,
+    doc,
+    local ? null : undefined,
+    undefined,
+    undefined,
+    mode
+  )
+  const awareness = new FirestoreAwareness(noteId, uid, user, doc, local ? null : undefined, mode)
   let seedAvailable = true
   let primary: string | null = null
   let canvas: YCanvas | null = null

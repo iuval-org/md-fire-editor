@@ -10,6 +10,7 @@ import type * as Y from 'yjs'
 import type { Firestore } from 'firebase/firestore'
 import { db as defaultDb } from '../../firebase'
 import { base64ToJson, jsonToBase64 } from './encoding'
+import type { CollabMode } from '../proxy'
 
 export interface CollabUser {
   name: string
@@ -87,6 +88,8 @@ export class FirestoreAwareness {
     if (!this.destroyed) void this.write({ force: true })
   }
   private destroyed = false
+  private connected = false
+  private mode: CollabMode
   private readonly fs: Firestore | null
 
   constructor(
@@ -94,17 +97,66 @@ export class FirestoreAwareness {
     uid: string,
     user: CollabUser,
     ydoc: Y.Doc,
-    firestore: Firestore | null = defaultDb
+    firestore: Firestore | null = defaultDb,
+    // Fail-closed (D1): no presence writes unless the caller asks for live.
+    mode: CollabMode = 'free'
   ) {
     this.fs = firestore
     this.noteId = noteId
     this.uid = uid
     this.user = user
     this.clientID = ydoc.clientID
+    this.mode = mode
+  }
+
+  getMode(): CollabMode {
+    return this.mode
+  }
+
+  /**
+   * Switches between lightweight free mode (0 presence writes, no listener) and
+   * live mode (full realtime presence).
+   */
+  setMode(mode: CollabMode): void {
+    if (this.mode === mode) return
+    if (mode === 'free') {
+      this.stopPresence()
+      this.remove()
+      this.mode = 'free'
+      this.lastSent = ''
+      this.lastSentAt = 0
+      this.states = new Map()
+      this.users = new Map()
+      this.peers = 0
+      if (this.localState) this.states.set(this.clientID, this.localState)
+      this.emitUpdate()
+      this.userListeners.forEach((l) => l(this.getUsers()))
+      return
+    }
+    this.mode = 'live'
+    if (this.connected && !this.destroyed) {
+      this.startPresence()
+    }
   }
 
   connect(): void {
     if (!this.fs || this.destroyed) return
+    this.connected = true
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibility)
+      document.addEventListener('pagehide', this.onPageHide)
+      document.addEventListener('pageshow', this.onPageShow)
+      this.hidden = document.visibilityState === 'hidden'
+    }
+
+    if (this.mode === 'live') {
+      this.startPresence()
+    }
+  }
+
+  private startPresence(): void {
+    if (!this.fs || this.destroyed || this.unsub) return
 
     this.unsub = onSnapshot(
       collection(this.fs, 'notes', this.noteId, 'presence'),
@@ -148,15 +200,21 @@ export class FirestoreAwareness {
       () => undefined
     )
 
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', this.onVisibility)
-      document.addEventListener('pagehide', this.onPageHide)
-      document.addEventListener('pageshow', this.onPageShow)
-      this.hidden = document.visibilityState === 'hidden'
-    }
-
     this.heartbeat = setInterval(() => void this.write({ force: true }), heartbeatPeriod(this.peers))
     void this.write({ force: true })
+  }
+
+  private stopPresence(): void {
+    if (this.heartbeat) {
+      clearInterval(this.heartbeat)
+      this.heartbeat = null
+    }
+    if (this.writeTimer) {
+      clearTimeout(this.writeTimer)
+      this.writeTimer = null
+    }
+    this.unsub?.()
+    this.unsub = null
   }
 
   /** Re-arms the beat for the current audience. */
@@ -211,14 +269,13 @@ export class FirestoreAwareness {
 
   destroy(): void {
     this.destroyed = true
+    this.connected = false
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.onVisibility)
       document.removeEventListener('pagehide', this.onPageHide)
       document.removeEventListener('pageshow', this.onPageShow)
     }
-    if (this.heartbeat) clearInterval(this.heartbeat)
-    if (this.writeTimer) clearTimeout(this.writeTimer)
-    this.unsub?.()
+    this.stopPresence()
     this.listeners.clear()
     this.userListeners.clear()
     this.remove()
@@ -227,6 +284,7 @@ export class FirestoreAwareness {
   /** Best effort: the delete is queued even while the page is going away. */
   private remove(): void {
     if (!this.fs) return
+    if (this.mode === 'free' && this.lastSentAt === 0) return
     void deleteDoc(doc(this.fs, 'notes', this.noteId, 'presence', this.uid))
       .then(() => {
         this.stats.deletes++
@@ -235,12 +293,13 @@ export class FirestoreAwareness {
   }
 
   private scheduleWrite() {
+    if (this.mode !== 'live') return
     if (this.writeTimer) clearTimeout(this.writeTimer)
     this.writeTimer = setTimeout(() => void this.write(), WRITE_THROTTLE_MS)
   }
 
   private async write({ force = false } = {}): Promise<void> {
-    if (!this.fs || this.destroyed || !this.localState) return
+    if (!this.fs || this.destroyed || !this.localState || this.mode !== 'live') return
     if (this.hidden && !force) return
 
     const cursor = (this.localState.cursor ?? {}) as { anchor?: unknown; head?: unknown }

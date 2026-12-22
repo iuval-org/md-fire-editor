@@ -69,10 +69,11 @@ de datos, cambios de reglas, riesgos y orden sugerido. La revisión del plan com
 precios en [`docs/pricing.md`](docs/pricing.md) (números reproducibles con
 `node scripts/pricing-model.mjs`).
 
-El modelo comercial vigente —uso prepago, cuota gratuita diaria que se renueva, el cargo por día
-sobre el uso que pasa la cuota, la suscripción individual de $5/mes para uso humano (D15), el
-proxy que mide y debita, y qué pasa cuando se termina la
-cuota— está en
+El modelo comercial vigente es **dual** (D16): cuota gratuita diaria que se renueva y
+suscripción de $5/mes ($12 equipo hasta 5) para el uso humano; prepago por operación real,
+cobrado por día sobre lo que pasa la cuota, para CLI/MCP y sync realtime de escritorio; piso
+de compra $5. Eso, el proxy que mide y debita, el ARPU que lo justifica y qué pasa cuando se
+termina la cuota están en
 [`docs/prepaid-usage-model.md`](docs/prepaid-usage-model.md). Ese documento reemplaza el
 modelo de precios de `pricing.md` §4 y §7. El proxy que lo implementa (API, datos que escribe,
 despliegue en Cloud Run y cómo prender el corte de escritura directa) está en
@@ -157,7 +158,8 @@ la regla lo verifica con un `get()` de la carpeta, así que un cliente no puede
 Validaciones activas en reglas: campos permitidos por colección (lista blanca), tipos,
 cuerpo ≤ 600.000 caracteres (el cliente corta en 250.000), `title` ≤ 300 caracteres,
 `access` en enum, `ownerId` y `createdAt` inmutables, el dueño no puede degradarse a sí
-mismo, `roles` y `memberIds` deben estar sincronizados (≤ 50 miembros), bloques de `updates`
+mismo, `roles` y `memberIds` deben estar sincronizados (≤ 5 personas,
+dueño incluido; un documento anterior con más solo puede achicar la lista), bloques de `updates`
 ≤ 500 KB, cursor/selección de presencia ≤ 4/8 KB.
 
 El cuerpo está separado de la nota a propósito: el listado del panel lateral es **una** query
@@ -220,11 +222,11 @@ de abrir un issue público.
 
 ### Recomendado para producción real
 
-1. Habilitar **App Check** y pasar a *enforced* — pero antes devolver la
-   inicialización al arranque: `src/lib/appCheckSchedule.ts` la retrasa hasta que
-   la página cargó y el usuario está quieto (o la pestaña queda oculta, o pasan
-   30 s), así que los primeros requests van sin token. En *monitor* eso sólo
-   cuesta cobertura; en *enforced* se rechazan.
+1. Habilitar **App Check** y pasar a *enforced* — una vez completados E2/E4/D4
+   (ver `docs/proxy.md` §9): compilar la web con `VITE_APPCHECK_ENFORCE=true`
+   para mover la inicialización al arranque (sin el retraso de
+   `src/lib/appCheckSchedule.ts`), evitar que CLI/Desktop escriban directo a
+   Firestore y verificar tráfico 0 sin token antes de activar *enforced*.
 2. Plan **Blaze** + backups/PITR de Firestore.
 3. Definir un presupuesto de alertas: cada sesión de tipeo escribe ~1,7 updates/s mientras
    se escribe (throttle de 600 ms, ya decidido por medición: `docs/pricing.md` §5.1). Con uso
@@ -335,6 +337,7 @@ precondición del `commit` hace fallar al agente en vez de pisar el cambio.
 
 ```bash
 npm test                  # unitarios (= test:unit): CRDT, ACL/carpetas, editor en jsdom, proxy…
+npm run typecheck         # tsc -b: los tipos de src/ (lo que `npm run build` corre primero)
 npm run test:rules        # firestore.rules contra el emulador
 npm run test:collab       # colaboración real (2 clientes, presencia, viewer)
 npm run test:agent        # CLI/MCP con reglas aplicadas (auth real del emulador)
@@ -344,8 +347,14 @@ npm run test:proxy:store  # el store del proxy contra el emulador
 npm run test:all          # unit + rules + collab + agent + vault (requiere Java 21+)
 ```
 
-CI (`.github/workflows/tests.yml`) corre lint, unitarios, reglas y colaboración en cada push a
-`main` y en cada pull request, sin secretos.
+`test:unit` **descubre** los tests (`vitest.unit.config.ts`), no los enumera: cualquier
+`tests/*.test.ts(x)` nuevo entra en `npm test` al aterrizar. Quedan afuera los que necesitan el
+emulador (`*.integration.test.ts`, reglas, agente, vault-cli) y los que miden en vez de afirmar
+(`memory.probe.test.tsx`, `sync.bench.test.ts`), porque cada uno tiene su propio script.
+
+CI (`.github/workflows/tests.yml`) corre, sin secretos y en cada push a `main` y en cada pull
+request: `lint`, `typecheck`, unitarios, las cinco suites del emulador (reglas, colaboración,
+agente, vault, proxy store) y `cargo test` del motor de escritorio (`desktop/`).
 
 Los tests de colaboración levantan el emulador de Firestore, conectan dos clientes Yjs
 reales y verifican que convergen, que un cliente tardío se hidrata desde la bitácora y

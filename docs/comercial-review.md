@@ -1,5 +1,12 @@
 # Revisión del plan comercial — 21-nov-2026
 
+> **Registro.** Esta revisión es del 21-nov-2026. El modelo comercial vigente es el **modelo
+> dual** de [`prepaid-usage-model.md`](prepaid-usage-model.md) §2 (D16): cuota gratis diaria +
+> suscripción $5/mes ($12 equipo hasta 5) para uso humano, prepago por operación real para
+> CLI/MCP y sync realtime de escritorio, piso de compra $5. Los costos vigentes están en
+> [`pricing.md`](pricing.md) §1-§2 y el ARPU en `prepaid-usage-model.md` §2.5. Los precios de
+> abajo ($3, $4, $15, créditos) son la propuesta revisada, no lo que se cobra.
+
 Revisión del documento `comercial-y-marketing.md` contra el estado real del producto y
 contra precios verificados. Conclusiones ordenadas por severidad.
 
@@ -21,9 +28,9 @@ de $4 tiene margen holgado.
 | 1 | "Markdown local, archivos .md en disco" es falso: la fuente de verdad es Firestore | no hay acceso a filesystem ni export; "abrir la misma carpeta" (§7.3) no existe | (a) construir vault local (File System Access API, solo Chromium; o app de escritorio) o (b) reposicionar a "markdown exportable" + Export .md/ZIP e Import |
 | 2 | "E2E encryption" | no existe; incompatible con búsqueda server-side, agentes y ACLs actuales | quitarlo del copy |
 | 3 | "Exportable siempre" | no hay export | Export por nota y ZIP de todo (implementado) |
-| 4 | Sin monetización completa: cuota y créditos implementados, checkout pendiente | el medidor, la cuota gratuita y el saldo prepago existen; no hay pasarela ni débito automático | cuota gratuita mensual renovable + créditos prepagos; checkout con MoR o MercadoPago/dLocal |
+| 4 | Sin monetización completa: cuota, saldo y suscripción implementados, checkout sin claves | el medidor, la cuota gratuita, el saldo prepago, el proxy que debita y el plan de $5/mes existen; faltan las claves del MoR | modelo dual (`prepaid-usage-model.md` D16): cuota diaria + suscripción humana + prepago de automatización; checkout con MoR (Polar) |
 | 5 | Stripe no opera desde Uruguay | stripe.com/global lista Brasil, México, España; no Uruguay | MoR (Paddle/Lemon Squeezy/Polar ~5% + $0.50) o entidad US/EU; MercadoPago/dLocal local |
-| 6 | $0.05–0.10 por sesión | fee mínimo $0.30 → 300% del precio | mínimo de cobro $3 prepago, o sesiones dentro del plan team |
+| 6 | $0.05–0.10 por sesión | fee mínimo $0.30 → 300% del precio | mínimo de cobro $3 prepago, o sesiones dentro del plan team (resuelto: piso de compra **$5**, D17 de `prepaid-usage-model.md`) |
 | 7 | Sin analítica: los KPIs de §7.4 son inmedibles | no hay eventos | 5–7 eventos (implementado) |
 
 ## 2. Correcciones numéricas
@@ -52,11 +59,14 @@ Con el perfil medido del sync v2 (2,7 escrituras/s de tipeo, presencia cada 1,2 
 **Exposición principal: el free tier sin medidor.** 1.000 usuarios heavy = **$513/mes** sin
 ingresos. Hace falta límite duro de uso o mover el canal caliente a RTDB.
 
-> **Resuelto en el diseño**: [`prepaid-usage-model.md`](prepaid-usage-model.md) reemplaza los
-> precios flat de esta tabla por un tarifario único por uso medido, con cuota gratuita
-> **diaria** (100 MB + 700 ops) y un proxy como único escritor. El cobro es por día: uso
-> sobre la cuota + margen. La columna «Precio» de arriba ($4/$12/$15) queda como registro de
-> la propuesta anterior.
+> **Resuelto en el diseño**: [`prepaid-usage-model.md`](prepaid-usage-model.md) §2 reemplaza
+> los precios de esta tabla por el **modelo dual** (D16): cuota gratuita **diaria** (100 MB +
+> 6.000 ops humanas + 700 de agente), **suscripción de $5/mes** para el uso humano (**$12**
+> equipo hasta 5, D18) y **tarifario prepago por operación** para CLI/MCP y sync realtime de
+> escritorio, con un proxy como único escritor. El margen del plan individual es 96 % bruto
+> ($0,18 de costo sobre $5, `pricing.md` §2); el del equipo depende de cuántos miembros
+> escriban (la fila «Team 5, 5 activos» de arriba es el peor caso). La columna «Precio» de
+> arriba ($4/$12/$15) queda como registro de la propuesta anterior.
 
 Dos errores conceptuales:
 

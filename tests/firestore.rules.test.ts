@@ -336,6 +336,111 @@ describe('notes: create', () => {
       )
     )
   })
+
+  it('caps a document at 5 people, owner included (aligned with Team plan D14/D18)', async () => {
+    const fiveIds = [OWNER, EDITOR, VIEWER, 'u4', 'u5']
+    const fiveRoles = {
+      [OWNER]: 'owner',
+      [EDITOR]: 'editor',
+      [VIEWER]: 'viewer',
+      u4: 'viewer',
+      u5: 'viewer',
+    }
+    // Root docs must be created self-owned, then shared via update.
+    await seedNote('n5', {})
+    await assertSucceeds(
+      updateDoc(doc(db(OWNER), 'notes', 'n5'), { memberIds: fiveIds, roles: fiveRoles, updatedAt: ts() })
+    )
+    await assertFails(
+      updateDoc(doc(db(OWNER), 'notes', 'n5'), {
+        memberIds: [...fiveIds, 'u6'],
+        roles: { ...fiveRoles, u6: 'viewer' },
+        updatedAt: ts(),
+      })
+    )
+    await seedFolder('f5', {})
+    await assertSucceeds(
+      updateDoc(doc(db(OWNER), 'folders', 'f5'), { memberIds: fiveIds, roles: fiveRoles, updatedAt: ts() })
+    )
+    await assertFails(
+      updateDoc(doc(db(OWNER), 'folders', 'f5'), {
+        memberIds: [...fiveIds, 'u6'],
+        roles: { ...fiveRoles, u6: 'viewer' },
+        updatedAt: ts(),
+      })
+    )
+  })
+})
+
+describe('documents shared before the 5-person cap', () => {
+  const legacyIds = [OWNER, EDITOR, VIEWER, 'u4', 'u5', 'u6', 'u7']
+  const aclFor = (ids: string[]) => ({
+    memberIds: ids,
+    roles: Object.fromEntries(
+      ids.map((id) => [id, id === OWNER ? 'owner' : id === EDITOR ? 'editor' : 'viewer'])
+    ),
+  })
+  const legacy = aclFor(legacyIds)
+
+  it('keeps the note editable by its owner and its editors', async () => {
+    await seedNote('old', legacy)
+    await assertSucceeds(updateDoc(doc(db(OWNER), 'notes', 'old'), { title: 'A', updatedAt: ts() }))
+    await assertSucceeds(updateDoc(doc(db(EDITOR), 'notes', 'old'), { title: 'B', updatedAt: ts() }))
+    await assertSucceeds(
+      updateDoc(doc(db(OWNER), 'notes', 'old'), { access: 'link-view', updatedAt: ts() })
+    )
+    await assertFails(updateDoc(doc(db(VIEWER), 'notes', 'old'), { title: 'C', updatedAt: ts() }))
+  })
+
+  for (const kind of ['notes', 'folders'] as const) {
+    it(`lets the member list of old ${kind} shrink, never grow or swap`, async () => {
+      await (kind === 'notes' ? seedNote('old', legacy) : seedFolder('old', legacy))
+      const ref = doc(db(OWNER), kind, 'old')
+      const write = (ids: string[]) => updateDoc(ref, { ...aclFor(ids), updatedAt: ts() })
+
+      await assertFails(write([...legacyIds, 'u8']))
+      await assertFails(write([...legacyIds.slice(0, 6), 'u8']))
+      // Still over the cap, one person fewer.
+      await assertSucceeds(write(legacyIds.slice(0, 6)))
+      // Who left does not come back while the document is over the cap.
+      await assertFails(write(legacyIds))
+      await assertSucceeds(write(legacyIds.slice(0, 5)))
+      await assertFails(write(legacyIds.slice(0, 6)))
+    })
+  }
+
+  it('keeps an old folder usable: rename, new notes and notes moved in', async () => {
+    await seedFolder('old', legacy)
+    await assertSucceeds(updateDoc(doc(db(OWNER), 'folders', 'old'), { name: 'B', updatedAt: ts() }))
+    const at = ts()
+    await assertSucceeds(
+      setDoc(
+        doc(db(EDITOR), 'notes', 'fresh'),
+        noteDoc({
+          ...legacy,
+          ownerId: EDITOR,
+          folderId: 'old',
+          aclSource: 'folder',
+          createdAt: at,
+          updatedAt: at,
+        })
+      )
+    )
+    await seedNote('mine')
+    await assertSucceeds(
+      updateDoc(doc(db(OWNER), 'notes', 'mine'), {
+        ...legacy,
+        folderId: 'old',
+        aclSource: 'folder',
+        updatedAt: ts(),
+      })
+    )
+    // The folder's list is not a way to give a note its own oversized one.
+    await seedNote('own')
+    await assertFails(
+      updateDoc(doc(db(OWNER), 'notes', 'own'), { ...legacy, folderId: 'old', updatedAt: ts() })
+    )
+  })
 })
 
 describe('notes in folders: create inherits the folder ACL', () => {

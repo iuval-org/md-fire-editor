@@ -63,7 +63,11 @@ export function NotePanels({
           aria-expanded={tagsOpen}
         >
           <ChevronRight size={11} className={`chev${tagsOpen ? ' open' : ''}`} />
-          {plural(tags.length, { one: t('note.tagOne', { count: tags.length }), other: t('note.tagOther', { count: tags.length }) })}
+          {plural(tags.length, {
+            one: t('note.tagOne'),
+            many: t('note.tagMany'),
+            other: t('note.tagOther'),
+          })}
         </button>
         {tagsOpen &&
           tags.map((tag) => (
@@ -73,7 +77,7 @@ export function NotePanels({
           ))}
         {tagsOpen && tags.length > 0 && onRenameTag && (
           <button className="panel-toggle" onClick={onRenameTag}>
-            renombrar…
+            {t('note.renameTag')}
           </button>
         )}
       </div>
@@ -85,7 +89,11 @@ export function NotePanels({
           aria-expanded={propsOpen}
         >
           <ChevronRight size={11} className={`chev${propsOpen ? ' open' : ''}`} />
-          {plural(properties.length, { one: t('note.propertyOne', { count: properties.length }), other: t('note.propertyOther', { count: properties.length }) })}
+          {plural(properties.length, {
+            one: t('note.propertyOne'),
+            many: t('note.propertyMany'),
+            other: t('note.propertyOther'),
+          })}
         </button>
       </div>
 

@@ -222,6 +222,7 @@ export async function applyMetricsUpdateTx(
     uid = null,
     state = null,
     paid = null,
+    activity = true,
     event = null,
     once = null,
     revenue = null,
@@ -246,18 +247,29 @@ export async function applyMetricsUpdateTx(
     // la cuota gratuita vuelve a `free`, pero hoy fue una cuenta paga.
     const wasPaid = sameDay && Boolean(prev.paid)
     const nextPaid = wasPaid || (typeof paid === 'boolean' ? paid : PAID_STATES.has(nextState))
+    const wasActive = sameDay && prev.lastActiveDay === day
+    const countsActivity = activity && !wasActive
 
-    if (!sameDay || prev.state !== nextState || wasPaid !== nextPaid) {
-      if (!sameDay) deltas.activeAccounts += 1
-      else deltas.accountsByState[normalizeAccountState(prev.state)] -= 1
+    if (!sameDay || prev.state !== nextState || wasPaid !== nextPaid || countsActivity) {
+      if (countsActivity) deltas.activeAccounts += 1
+      if (sameDay) deltas.accountsByState[normalizeAccountState(prev.state)] -= 1
       deltas.accountsByState[nextState] += 1
       if (nextPaid && !wasPaid) deltas.paidAccounts += 1
+      const nextLastActiveDay = activity ? day : (prev?.lastActiveDay ?? null)
+      const nextLastPaidDay = nextPaid ? day : (prev?.lastPaidDay ?? null)
+      const nextLastActivePaidDay =
+        nextLastActiveDay && nextLastPaidDay
+          ? nextLastActiveDay <= nextLastPaidDay
+            ? nextLastActiveDay
+            : nextLastPaidDay
+          : null
       Object.assign(account, {
         day,
         state: nextState,
         paid: nextPaid,
-        lastActiveDay: day,
+        ...(activity ? { lastActiveDay: day } : {}),
         ...(nextPaid ? { lastPaidDay: day } : {}),
+        ...(nextLastActivePaidDay ? { lastActivePaidDay: nextLastActivePaidDay } : {}),
       })
       changed = true
     }
@@ -382,9 +394,10 @@ export async function getMetricsSummary(store, { days = 30, now = new Date() } =
   // La ventana termina hoy, así que "activa en la ventana" es "último día activo
   // dentro de la ventana": dos `count()` y un documento por día, sin importar
   // cuántas cuentas haya.
-  const [mau, paidAccounts, ...dailyDocs] = await Promise.all([
+  const [mau, paidAccounts, activePaidAccounts, ...dailyDocs] = await Promise.all([
     store.countSince(docPath.metricsAccounts(), 'lastActiveDay', dayList[0]),
     store.countSince(docPath.metricsAccounts(), 'lastPaidDay', dayList[0]),
+    store.countSince(docPath.metricsAccounts(), 'lastActivePaidDay', dayList[0]),
     ...dayList.map((day) => store.readDoc(docPath.metricsDaily(day))),
   ])
 
@@ -441,10 +454,12 @@ export async function getMetricsSummary(store, { days = 30, now = new Date() } =
   }
 
   const totalRevenueUsd = roundUsd(subscriptionRevenueUsd + topupRevenueUsd)
-  const conversionRate = mau > 0 ? roundRate(paidAccounts / mau) : 0
+  const conversionRate = mau > 0 ? roundRate(activePaidAccounts / mau) : 0
   const arpu = paidAccounts > 0 ? roundUsd(totalRevenueUsd / paidAccounts) : 0
   const churnBase = Math.max(paidAccounts, started)
-  const monthlyChurnRate = churnBase > 0 ? roundRate(cancelled / churnBase) : 0
+  const windowMonths = dayList.length / 30
+  const monthlyChurnRate =
+    churnBase > 0 && windowMonths > 0 ? roundRate(cancelled / churnBase / windowMonths) : 0
 
   return {
     windowDays: dayList.length,

@@ -143,6 +143,7 @@ describe('contadores diarios server-side', () => {
       quota: 1,
       now: NOW,
       source: 'desktop',
+      emailVerified: true,
     })
     expect(ok.ok).toBe(true)
 
@@ -155,6 +156,7 @@ describe('contadores diarios server-side', () => {
       quota: 1,
       now: NOW,
       source: 'desktop',
+      emailVerified: true,
     })
     expect(blocked.ok).toBe(false)
     expect(blocked.status).toBe(402)
@@ -289,7 +291,7 @@ describe('consulta única de KPIs (MAU, conversión, ARPU, churn)', () => {
       'notes/n_cancel': noteDoc('u_cancel'),
     })
 
-    // 4 cuentas activas en la ventana: u_free (gratis), u_topup ($10), u_sub ($5), u_cancel ($5 y cancela)
+    // 1 cuenta activa en la ventana (u_free); las 3 de billing no registraron actividad de app.
     await executeNoteOperation(store, {
       senderUid: 'u_free',
       noteId: 'n_free',
@@ -297,6 +299,7 @@ describe('consulta única de KPIs (MAU, conversión, ARPU, churn)', () => {
       opId: 'op_free_0001',
       payload: block(),
       now: dayAgo,
+      emailVerified: true,
     })
     await creditTopUp(store, {
       uid: 'u_topup',
@@ -390,9 +393,9 @@ describe('consulta única de KPIs (MAU, conversión, ARPU, churn)', () => {
     expect(okRes.status).toBe(200)
     expect(okRes.json).toMatchObject({
       windowDays: 30,
-      mau: 4,
+      mau: 1,
       paidAccounts: 3,
-      conversionRate: 0.75,
+      conversionRate: 0,
       revenue: {
         topupUsd: 10,
         subscriptionUsd: 10,
@@ -518,6 +521,7 @@ describe('costo de medir', () => {
       opId,
       payload: block(),
       now: NOW,
+      emailVerified: true,
       ...extra,
     })
 
@@ -547,10 +551,17 @@ describe('costo de medir', () => {
   it('el resumen no lee un documento por cuenta y deduplica entre días', async () => {
     const seed: Record<string, unknown> = {}
     for (let i = 0; i < 300; i += 1) {
-      seed[`metricsAccounts/u${i}`] = { lastActiveDay: DAY, ...(i < 30 ? { lastPaidDay: DAY } : {}) }
+      seed[`metricsAccounts/u${i}`] = {
+        lastActiveDay: DAY,
+        ...(i < 30 ? { lastPaidDay: DAY, lastActivePaidDay: DAY } : {}),
+      }
     }
     // Fuera de la ventana de 30 días.
-    seed['metricsAccounts/old'] = { lastActiveDay: '2026-11-21', lastPaidDay: '2026-11-21' }
+    seed['metricsAccounts/old'] = {
+      lastActiveDay: '2026-11-21',
+      lastPaidDay: '2026-11-21',
+      lastActivePaidDay: '2026-11-21',
+    }
     const store = createMemoryStore({ ...seed, 'notes/n1': noteDoc('u1') })
     await write(store, 'op_dedupe001', { now: at('2026-12-20T12:00:00.000Z') })
     await write(store, 'op_dedupe002')
@@ -560,7 +571,7 @@ describe('costo de medir', () => {
     const summary = await getMetricsSummary(store, { days: 30, now: NOW })
     expect(summary).toMatchObject({ mau: 300, paidAccounts: 30, conversionRate: 0.1 })
     expect(readDoc).toHaveBeenCalledTimes(30)
-    expect(countSince).toHaveBeenCalledTimes(2)
+    expect(countSince).toHaveBeenCalledTimes(3)
   })
 
   it('quien recarga y sigue dentro de la cuota gratuita no deja de ser cuenta paga', async () => {
@@ -586,7 +597,13 @@ describe('eventos por HTTP', () => {
     const handler = createProxyHandler({
       store,
       now: () => NOW,
-      verifyIdToken: async (token: string) => ({ uid: 'u1', email: null, claims: options.claims, token }),
+      verifyIdToken: async (token: string) => ({
+        uid: 'u1',
+        email: null,
+        emailVerified: true,
+        claims: options.claims,
+        token,
+      }),
       logger: { error: () => undefined },
       ...options,
     })
@@ -696,5 +713,100 @@ describe('eventos por HTTP', () => {
       }
     }
     expect([...store.docs.keys()].filter((path) => path.startsWith('metricsEvents/'))).toHaveLength(5)
+  })
+})
+
+describe('actividad vs webhooks y normalización mensual', () => {
+  it('no cuenta pagos ni webhooks sin actividad como MAU y activa la conversión al usar la app', async () => {
+    const store = createMemoryStore({
+      'admins/admin1': { createdAt: NOW },
+      'notes/n_payer': noteDoc('payer_1'),
+      'notes/n_admin': noteDoc('admin1'),
+    })
+
+    // Solo webhook de recarga: cuenta paga, MAU 0, conversión 0.
+    await creditTopUp(store, {
+      uid: 'payer_1',
+      amountUsd: 10,
+      eventId: 'ord_only_webhook',
+      provider: 'polar',
+      now: NOW,
+    })
+    // Operación de admin no cuenta como actividad.
+    await executeNoteOperation(store, {
+      senderUid: 'admin1',
+      noteId: 'n_admin',
+      kind: 'block',
+      opId: 'op_admin_0001',
+      payload: block(),
+      now: NOW,
+    })
+
+    const before = await getMetricsSummary(store, { days: 30, now: NOW })
+    expect(before.mau).toBe(0)
+    expect(before.paidAccounts).toBe(1)
+    expect(before.conversionRate).toBe(0)
+
+    // Cuando el pagador abre la app y edita una nota, pasa a MAU 1 y conversión 1.
+    await executeNoteOperation(store, {
+      senderUid: 'payer_1',
+      noteId: 'n_payer',
+      kind: 'block',
+      opId: 'op_payer_0001',
+      payload: block(),
+      now: NOW,
+      emailVerified: true,
+    })
+
+    const after = await getMetricsSummary(store, { days: 30, now: NOW })
+    expect(after.mau).toBe(1)
+    expect(after.paidAccounts).toBe(1)
+    expect(after.conversionRate).toBe(1)
+  })
+
+  it('normaliza monthlyChurnRate a 30 días cuando la ventana es distinta', async () => {
+    const store = createMemoryStore()
+    await applySubscriptionEvent(
+      store,
+      {
+        uid: 'u1',
+        eventId: 'evt_s1',
+        status: 'active',
+        currentPeriodEnd: PERIOD_END,
+        provider: 'polar',
+        eventAt: NOW.toISOString(),
+      },
+      { now: NOW }
+    )
+    await applySubscriptionEvent(
+      store,
+      {
+        uid: 'u2',
+        eventId: 'evt_s2',
+        status: 'active',
+        currentPeriodEnd: PERIOD_END,
+        provider: 'polar',
+        eventAt: NOW.toISOString(),
+      },
+      { now: NOW }
+    )
+    await applySubscriptionEvent(
+      store,
+      {
+        uid: 'u2',
+        eventId: 'evt_c2',
+        status: 'cancelled',
+        cancelAtPeriodEnd: true,
+        currentPeriodEnd: PERIOD_END,
+        provider: 'polar',
+        eventAt: NOW.toISOString(),
+      },
+      { now: NOW }
+    )
+
+    const m30 = await getMetricsSummary(store, { days: 30, now: NOW })
+    const m90 = await getMetricsSummary(store, { days: 90, now: NOW })
+    expect(m30.churn.monthlyChurnRate).toBeCloseTo(0.5, 4)
+    expect(m90.churn.monthlyChurnRate).toBeCloseTo(0.5 / 3, 4)
   })
 })
