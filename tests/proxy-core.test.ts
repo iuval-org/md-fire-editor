@@ -219,6 +219,7 @@ describe('precondición de versión del push de escritorio', () => {
       kind: 'body',
       opId,
       payload: { markdown: 'editado', version: 1, ...payload },
+      emailVerified: true,
       now,
     })
 
