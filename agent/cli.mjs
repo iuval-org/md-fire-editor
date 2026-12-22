@@ -34,7 +34,7 @@ ids: 8 caracteres (prefijo único alcanza). Salida en texto, nunca JSON.
 Al loguearte con tu cuenta sos vos: ves tus carpetas con tus permisos.
 login --agent crea una cuenta anónima aparte, que sólo ve lo que el dueño le
 comparta como miembro de una carpeta (rol "Lectura" o "Escritura").
-env: FIREMD_API_KEY, FIREMD_PROJECT, FIREMD_ID_TOKEN (tests), FIREMD_SITE`
+env: FIREMD_API_KEY, FIREMD_PROJECT, FIREMD_PROXY_URL, FIREMD_ID_TOKEN (tests), FIREMD_SITE`
 
 if (!process.argv[2] || ['-h', '--help', 'help'].includes(process.argv[2])) {
   process.stdout.write(`${HELP}\n`)
@@ -117,9 +117,11 @@ try {
     default: {
       const db = await openStore()
 
-      // Cuota gratuita de agentes: se frena antes de tocar Firestore si el día
-      // ya llegó al tope. Los admins no tienen tope. El mensaje dice cómo seguir.
-      if (!(await db.isAdmin())) {
+      // Con el proxy activo, la cuota de agentes y el saldo se verifican y
+      // descuentan server-side en `allowance/{payer}/days/{day}` (no escribible
+      // por el cliente). Sin proxy (p. ej. emulador local), se consulta ese
+      // mismo documento del servidor como freno preventivo.
+      if (!db.proxy && !(await db.isAdmin())) {
         const used = await db.agentOpsUsed()
         if (used >= AGENT_OPS_PER_DAY) {
           fail(
@@ -237,7 +239,7 @@ try {
   }
 } catch (error) {
   if (error instanceof AgentError) {
-    const code = { E_NOT_FOUND: 3, E_ETAG: 2, E_AMBIGUOUS: 4, E_USAGE: 64 }[error.code] ?? 1
+    const code = { E_NOT_FOUND: 3, E_ETAG: 2, E_AMBIGUOUS: 4, E_QUOTA: 3, E_USAGE: 64 }[error.code] ?? 1
     fail(error.message, code)
   }
   if (error instanceof RateLimitError) fail(error.message, 75)

@@ -203,7 +203,7 @@ rl.on('line', async (line) => {
       try {
         limiter.charge()
         db.resetBudget()
-        if (!(await db.isAdmin())) {
+        if (!db.proxy && !(await db.isAdmin())) {
           const used = await db.agentOpsUsed()
           if (used >= AGENT_OPS_PER_DAY) {
             throw new AgentError(

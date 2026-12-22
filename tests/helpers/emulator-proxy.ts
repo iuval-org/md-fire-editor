@@ -1,0 +1,112 @@
+// In-process prepaid proxy server backed by `@firebase/rules-unit-testing`
+// (`withSecurityRulesDisabled`) so `test:agent` and `test:vault` run against
+// the real Firestore emulator with `config/proxy.enforced == true` without
+// needing `firebase-admin` installed in `server/`.
+
+import http from 'node:http'
+import { randomUUID } from 'node:crypto'
+import type { AddressInfo } from 'node:net'
+import type { RulesTestEnvironment } from '@firebase/rules-unit-testing'
+import {
+  collection,
+  deleteDoc,
+  deleteField,
+  doc,
+  getDoc,
+  getDocs,
+  runTransaction,
+} from 'firebase/firestore'
+import { createProxyHandler } from '../../server/src/http.mjs'
+import { DELETE_FIELD } from '../../server/src/core.mjs'
+
+function toWebFirestore(value: unknown): unknown {
+  if (value === DELETE_FIELD) return deleteField()
+  if (Array.isArray(value)) return value.map(toWebFirestore)
+  if (value && typeof value === 'object' && !(value instanceof Date)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, toWebFirestore(v)])
+    )
+  }
+  return value
+}
+
+function decodeJwtPayload(token: string): Record<string, unknown> | null {
+  try {
+    const part = token.split('.')[1]
+    if (!part) return null
+    return JSON.parse(Buffer.from(part, 'base64url').toString('utf8'))
+  } catch {
+    return null
+  }
+}
+
+export async function startEmulatorProxy(env: RulesTestEnvironment) {
+  const store = {
+    async readDoc(path: string) {
+      let data: Record<string, unknown> | null = null
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        const snap = await getDoc(doc(ctx.firestore(), path))
+        data = snap.exists() ? (snap.data() as Record<string, unknown>) : null
+      })
+      return data
+    },
+
+    async deleteCollection(path: string) {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        const snap = await getDocs(collection(ctx.firestore(), path))
+        for (const d of snap.docs) await deleteDoc(d.ref)
+      })
+    },
+
+    async runTransaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
+      let result!: T
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore()
+        result = await runTransaction(db, async (t) =>
+          fn({
+            async get(path: string) {
+              const snap = await t.get(doc(db, path))
+              return snap.exists() ? snap.data() : null
+            },
+            set(path: string, data: Record<string, unknown>, opts?: { merge?: boolean }) {
+              const payload = toWebFirestore(data) as Record<string, unknown>
+              t.set(doc(db, path), payload, opts?.merge ? { merge: true } : {})
+            },
+            delete(path: string) {
+              t.delete(doc(db, path))
+            },
+            newId() {
+              return randomUUID().replace(/-/g, '').slice(0, 20)
+            },
+          })
+        )
+      })
+      return result
+    },
+  }
+
+  const handler = createProxyHandler({
+    store,
+    verifyIdToken: async (token: string) => {
+      const payload = decodeJwtPayload(token)
+      const uid = (payload?.user_id ?? payload?.sub) as string | undefined
+      if (!uid) return null
+      return {
+        uid,
+        email: (payload?.email as string | undefined) ?? null,
+        claims: payload,
+      }
+    },
+    logger: { error: () => undefined },
+  })
+
+  const server = http.createServer(handler)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  const url = `http://127.0.0.1:${port}/api`
+
+  return {
+    url,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  }
+}

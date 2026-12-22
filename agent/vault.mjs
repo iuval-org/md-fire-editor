@@ -187,6 +187,10 @@ export async function push(db, { dir = defaultDir() } = {}) {
         result.conflicts.push({ file, conflict: conflictFile })
         continue
       }
+      if (error instanceof AgentError && error.code === 'E_QUOTA') {
+        await writeManifest(target, manifest)
+        throw error
+      }
       result.errors.push(`${file}: ${error.message}`)
     }
   }

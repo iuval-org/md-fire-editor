@@ -123,7 +123,11 @@ export class RestStore {
     return value
   }
 
-  /** Operaciones de agente del día en curso, con caché de un minuto. */
+  /**
+   * Operaciones de agente del día en curso medidas por el servidor
+   * (`allowance/{uid}/days/{day}`, no escribible por el cliente). Caché de un
+   * minuto.
+   */
   async agentOpsUsed() {
     const now = Date.now()
     if (this.quotaCache && now - this.quotaCache.at < 60_000) return this.quotaCache.ops
@@ -131,7 +135,7 @@ export class RestStore {
     if (!uid || typeof uid !== 'string') return 0
     const day = new Date().toISOString().slice(0, 10)
     try {
-      const doc = await this.get(`usage/${uid}/days`, day)
+      const doc = await this.get(`allowance/${uid}/days`, day)
       const ops = Number(doc?.data?.agentOps ?? 0)
       this.quotaCache = { at: now, ops }
       return ops

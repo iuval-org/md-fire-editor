@@ -13,11 +13,15 @@
 import { createHash } from 'node:crypto'
 import { currentUid, idToken, readCredentials } from './auth.mjs'
 import { RestStore } from './firestore-rest.mjs'
+import { ProxyClient, ProxyError, newOpId, resolveProxyUrl } from './proxy.mjs'
 
 export class AgentError extends Error {
-  constructor(message, code) {
+  constructor(message, code, extra = {}) {
     super(message)
     this.code = code
+    if (extra.status !== undefined) this.status = extra.status
+    if (extra.state !== undefined) this.state = extra.state
+    if (extra.renewsAt !== undefined) this.renewsAt = extra.renewsAt
   }
 }
 
@@ -28,10 +32,18 @@ export async function openStore() {
   const token = await idToken()
   const creds = await readCredentials()
   const projectId = process.env.FIREMD_PROJECT || creds?.projectId || 'md-sync-app'
-  if (!cache || cache.token !== token || cache.projectId !== projectId) {
+  const proxyUrl = resolveProxyUrl()
+  if (
+    !cache ||
+    cache.token !== token ||
+    cache.projectId !== projectId ||
+    cache.proxyUrl !== proxyUrl
+  ) {
     cache = new RestStore({ projectId, token })
     cache.token = token
     cache.projectId = projectId
+    cache.proxyUrl = proxyUrl
+    cache.proxy = proxyUrl ? new ProxyClient({ url: proxyUrl, token }) : null
     cache.uid = await currentUid()
   }
   return cache
@@ -317,11 +329,50 @@ function assertCanvasJson(text) {
   return parsed
 }
 
-/** Writes the body and the note metadata in one atomic commit. */
-async function writeNoteBody(db, note, markdown) {
+function mapProxyError(error) {
+  if (error instanceof ProxyError) {
+    if (['E_QUOTA', 'E_ETAG', 'E_NOT_FOUND'].includes(error.code)) {
+      return new AgentError(error.message, error.code, {
+        status: error.status,
+        state: error.state,
+        renewsAt: error.renewsAt,
+      })
+    }
+  }
+  return error
+}
+
+/** Writes the body and the note metadata in one atomic commit (or via proxy). */
+async function writeNoteBody(db, note, markdown, { opId } = {}) {
   const next = String(markdown ?? '')
   const version = (note.data.version ?? 0) + 1
   const canvas = isCanvasDoc(note)
+  const tags = canvas ? [] : extractTags(next)
+
+  if (db.proxy) {
+    try {
+      const receipt = await db.proxy.postBody(
+        note.id,
+        {
+          markdown: next,
+          tags,
+          version,
+          maxChars: canvas ? 600000 : 250000,
+          expectedVersion: note.data.version ?? 0,
+          ...(note.updateTime ? { expectedUpdateTime: note.updateTime } : {}),
+        },
+        { opId: opId ?? newOpId() }
+      )
+      if (db.metering && db.usage) {
+        db.usage.writes += 3
+        db.usage.bytesWritten += Buffer.byteLength(next, 'utf8')
+      }
+      return { markdown: next, version, receipt }
+    } catch (error) {
+      throw mapProxyError(error)
+    }
+  }
+
   await db.patchMany([
     {
       collection: `notes/${note.id}/body`,
@@ -335,7 +386,7 @@ async function writeNoteBody(db, note, markdown) {
       collection: 'notes',
       id: note.id,
       // A canvas has no frontmatter: its tags would come from raw JSON.
-      fields: { markdownBytes: next.length, tags: canvas ? [] : extractTags(next) },
+      fields: { markdownBytes: next.length, tags },
       transforms: [{ fieldPath: 'version', increment: 1 }, { fieldPath: 'updatedAt' }],
       updateTime: note.updateTime,
     },
@@ -367,7 +418,7 @@ export async function readNote(db, ref, { maxBytes = 0 } = {}) {
 }
 
 /** Exact-substring edits; returns byte deltas instead of the new document. */
-export async function patchNote(db, ref, edits, { etag, replaceAll = false } = {}) {
+export async function patchNote(db, ref, edits, { etag, replaceAll = false, opId } = {}) {
   if (!Array.isArray(edits) || edits.length === 0) throw new AgentError('no hay ediciones', 'E_USAGE')
 
   const doc = await resolveNote(db, ref)
@@ -412,8 +463,9 @@ export async function patchNote(db, ref, edits, { etag, replaceAll = false } = {
   try {
     // Compare-and-swap on the read revision: a concurrent edit fails here
     // instead of silently overwriting. Body and note commit together.
-    await writeNoteBody(db, doc, next)
+    await writeNoteBody(db, doc, next, { opId })
   } catch (error) {
+    if (error instanceof AgentError) throw error
     if (error.status === 400 || error.code === 'FAILED_PRECONDITION') {
       throw new AgentError('la nota cambió mientras editabas (reintentá con un etag nuevo)', 'E_ETAG')
     }
@@ -432,7 +484,7 @@ export async function patchNote(db, ref, edits, { etag, replaceAll = false } = {
  * Replaces the whole body (disk → cloud). Used by `vault push`: the etag makes
  * a stale local copy fail instead of overwriting somebody else's edit.
  */
-export async function replaceNote(db, ref, markdown, { etag, canvas = false } = {}) {
+export async function replaceNote(db, ref, markdown, { etag, canvas = false, opId } = {}) {
   const doc = await resolveNote(db, ref)
   const current = await readNoteBody(db, doc)
   const currentEtag = etagOf({ markdown: current, version: doc.data.version ?? 0 })
@@ -454,7 +506,15 @@ export async function replaceNote(db, ref, markdown, { etag, canvas = false } = 
     throw new AgentError('la nota supera 250 KB', 'E_USAGE')
   }
 
-  await writeNoteBody(db, doc, next)
+  try {
+    await writeNoteBody(db, doc, next, { opId })
+  } catch (error) {
+    if (error instanceof AgentError) throw error
+    if (error.status === 400 || error.code === 'FAILED_PRECONDITION') {
+      throw new AgentError('la nota cambió mientras editabas (reintentá con un etag nuevo)', 'E_ETAG')
+    }
+    throw error
+  }
 
   return {
     id: doc.id,
@@ -463,7 +523,7 @@ export async function replaceNote(db, ref, markdown, { etag, canvas = false } = 
   }
 }
 
-export async function appendNote(db, ref, text) {
+export async function appendNote(db, ref, text, { opId } = {}) {
   if (!text) throw new AgentError('falta el texto', 'E_USAGE')
   const doc = await resolveNote(db, ref)
   if (isCanvasDoc(doc)) {
@@ -472,7 +532,15 @@ export async function appendNote(db, ref, text) {
   const current = await readNoteBody(db, doc)
   const next = current.endsWith('\n') ? `${current}${text}` : `${current}\n${text}`
 
-  await writeNoteBody(db, doc, next)
+  try {
+    await writeNoteBody(db, doc, next, { opId })
+  } catch (error) {
+    if (error instanceof AgentError) throw error
+    if (error.status === 400 || error.code === 'FAILED_PRECONDITION') {
+      throw new AgentError('la nota cambió mientras editabas (reintentá con un etag nuevo)', 'E_ETAG')
+    }
+    throw error
+  }
 
   return {
     id: doc.id,
@@ -529,6 +597,15 @@ export async function createNote(db, { title = 'Sin título', folder, body = '',
 
 export async function deleteNote(db, ref) {
   const doc = await resolveNote(db, ref)
+  if (db.proxy) {
+    try {
+      await db.proxy.deleteNote(doc.id)
+      if (db.metering && db.usage) db.usage.deletes += 1
+      return { id: doc.id }
+    } catch (error) {
+      throw mapProxyError(error)
+    }
+  }
   // The note goes first: it is what grants access to the body. An orphan body
   // (if the second call fails) is unreachable; a note with no body would look
   // like an empty note.
