@@ -501,17 +501,28 @@ service cloud.firestore {
     // ---------- display names ----------
     // uid -> { name }. Readable by any signed-in user so the share panel can show
     // who a member is; carries no email or other personal data.
+    //
+    // El mismo documento lleva `subscription` (D15), el entitlement del plan
+    // mensual: lo escribe solo el proxy con el Admin SDK. Un cliente puede
+    // cambiar su nombre, nunca crear ni tocar ese campo — ni borrarlo escribiendo
+    // el documento entero (por eso la escritura del nombre va con merge).
     match /profiles/{profileId} {
       allow get: if signedIn();
 
       allow create, update: if signedIn()
         && profileId == uid()
-        && request.resource.data.keys().hasOnly(['name', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['name', 'updatedAt', 'subscription'])
         && isString(request.resource.data.name)
         && request.resource.data.name.size() <= 120
-        && isTimestamp(request.resource.data.updatedAt);
+        && isTimestamp(request.resource.data.updatedAt)
+        // Crear con `subscription` sería regalarse un plan: solo el proxy lo crea.
+        && (!request.resource.data.keys().hasAny(['subscription']) || resource != null)
+        && (!(resource != null && resource.data.keys().hasAny(['subscription']))
+          || (request.resource.data.keys().hasAny(['subscription'])
+            && request.resource.data.subscription == resource.data.subscription));
 
-      allow delete: if profileId == uid();
+      allow delete: if profileId == uid()
+        && !resource.data.keys().hasAny(['subscription']);
     }
 
     // ---------- equipos (plan $12/mes hasta 5 personas) ----------

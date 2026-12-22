@@ -110,9 +110,21 @@ import {
 import { FREE_TIER } from './lib/quota'
 import { requestTopUp } from './lib/credits'
 import { subscribeAllowance, type ServerAllowance } from './lib/allowance'
-import { proxyEnabled, startCheckout, startTeamCheckout } from './lib/proxy'
+import {
+  proxyEnabled,
+  startCheckout,
+  startPortal,
+  startSubscription,
+  startTeamCheckout,
+} from './lib/proxy'
 import { addTeamMember, ensureTeam, removeTeamMember } from './lib/team'
 import { TeamPanel } from './components/TeamPanel'
+import {
+  subscribeSubscription,
+  subscriptionActiveAt,
+  type Subscription,
+} from './lib/subscription'
+import { auth } from './firebase'
 import { heaviestNote } from './lib/quotaWall'
 import { retryAllSessions } from './lib/collab/noteSession'
 import { GuestDraftDialog } from './components/GuestDraftDialog'
@@ -451,6 +463,8 @@ function AppTree() {
   const [credits, setCredits] = useState<Credits | null>(null)
   /** Cuota medida por el proxy; null hasta que el proxy escriba la del día. */
   const [serverAllowance, setServerAllowance] = useState<ServerAllowance | null>(null)
+  /** Suscripción individual $5/mes (D15): la escribe el webhook del MoR. */
+  const [subscription, setSubscription] = useState<Subscription | null>(null)
   /** A guest draft waiting to be offered after sign-in. */
   const [guestDraft, setGuestDraft] = useState<GuestDraft | null>(null)
   const [guestSaving, setGuestSaving] = useState(false)
@@ -579,6 +593,7 @@ function AppTree() {
       setUsage(null)
       setCredits(null)
       setServerAllowance(null)
+      setSubscription(null)
       return
     }
     if (!usageOpen) return
@@ -591,6 +606,15 @@ function AppTree() {
       offAllowance()
     }
   }, [user, usageOpen])
+
+  // El plan (D15) se lee en cuanto se abre el panel: la pestaña de cuenta lo
+  // nombra y la de uso lo muestra y lo gestiona. Es un solo documento, y no se
+  // reabre al cambiar de pestaña.
+  const settingsOpen = settingsTab !== null
+  useEffect(() => {
+    if (!user || !settingsOpen) return
+    return subscribeSubscription(user.uid, setSubscription)
+  }, [user, settingsOpen])
 
   const handleStats = useCallback(
     (stats: SyncStats) => {
@@ -2056,6 +2080,27 @@ function AppTree() {
   }, [t])
 
   /**
+   * El MoR de la suscripción devuelve al comprador con `?sub=ok` (D15). El claim
+   * que lee el proxy llega con el ID token, que Firebase rota cada hora: se
+   * fuerza uno nuevo para que el plan valga desde la primera tecla y no dentro
+   * de una hora. El parámetro se consume: recargar no repite el aviso.
+   */
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('sub') !== 'ok') return
+    params.delete('sub')
+    const rest = params.toString()
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`
+    )
+    void auth?.currentUser?.getIdToken(true).catch(() => undefined)
+    retryAllSessions()
+    setNotice(t('notice.subscribed'))
+  }, [t])
+
+  /**
    * A top-up made on another device lands in `credits`, which is only watched
    * while the usage panel is open. When the balance goes up, a wall here is
    * gone: retry the queue instead of waiting for the daily renewal.
@@ -2141,7 +2186,15 @@ function AppTree() {
             </div>
             <div>
               <dt>{t('settings.tabs.usage')}</dt>
-              <dd>{guest ? t('settings.account.facts.guest') : isAdmin ? t('settings.account.facts.admin') : t('settings.account.facts.free')}</dd>
+              <dd>
+                {guest
+                  ? t('settings.account.facts.guest')
+                  : isAdmin
+                    ? t('settings.account.facts.admin')
+                    : subscriptionActiveAt(subscription)
+                      ? t('settings.account.facts.plan')
+                      : t('settings.account.facts.free')}
+              </dd>
             </div>
           </dl>
           {guest ? (
@@ -2197,6 +2250,7 @@ function AppTree() {
                 usage={usage}
                 credits={credits}
                 serverAllowance={serverAllowance}
+                subscription={subscription}
                 isAdmin={isAdmin}
                 notes={notes.length}
                 folders={folders.length}
@@ -2210,6 +2264,23 @@ function AppTree() {
                 }}
                 onRefreshDiagnostics={refreshDiagnostics}
                 onMigrateBodies={() => void handleMigrateBodies()}
+                onSubscribe={
+                  proxyEnabled
+                    ? async () => {
+                        // Sin proxy no hay quien cree la suscripción ni quien lea el claim.
+                        const session = await startSubscription()
+                        location.assign(session.url)
+                      }
+                    : undefined
+                }
+                onManageSubscription={
+                  proxyEnabled
+                    ? async () => {
+                        const session = await startPortal()
+                        location.assign(session.url)
+                      }
+                    : undefined
+                }
                 onRequestTopUp={async (amountUsd) => {
                   // Con el proxy, cargar saldo es una sesión de checkout del MoR: el
                   // saldo se acredita cuando el webhook firmado confirma el pago.
