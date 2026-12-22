@@ -35,13 +35,14 @@ type Paths<T, Prefix extends string = ''> = {
 /** Every valid dot path, e.g. `'auth.signIn'`. */
 export type MessageKey = Paths<Messages>
 
-export type Locale = 'en' | 'es' | 'de'
+export type Locale = 'en' | 'es' | 'de' | 'fr'
 
 /** BCP 47 tags for `Intl` (dates, numbers, relative times). */
 export const LOCALE_TAGS: Record<Locale, string> = {
   en: 'en-US',
   es: 'es-ES',
   de: 'de-DE',
+  fr: 'fr-FR',
 }
 
 /**
@@ -53,6 +54,7 @@ export const LOCALE_NAMES: Record<Locale, string> = {
   en: 'English',
   es: 'Español',
   de: 'Deutsch',
+  fr: 'Français',
 }
 
 /**
@@ -65,6 +67,7 @@ const LOADERS: Record<Locale, () => Promise<Messages>> = {
   en: async () => en,
   es: async () => (await import('./es.ts')).es,
   de: async () => (await import('./de.ts')).de,
+  fr: async () => (await import('./fr.ts')).fr,
 }
 
 /** Lookup helper, so the call site never narrows `LOADERS[next]` to `never`. */
@@ -211,10 +214,21 @@ export function t(key: MessageKey, params?: Params): string {
   )
 }
 
-/** Plural form for the current locale; `count` is available as `{count}`. */
-export function plural(count: number, forms: { one: string; other: string }): string {
+/**
+ * Plural form for the current locale; `{count}` is the number written the way
+ * the language writes it ("1 000 000").
+ *
+ * `many` is the third CLDR category of French and Spanish, used for exact
+ * millions ("1 000 000 de notes"). A language without it never selects it, and
+ * a caller that leaves it out gets `other`.
+ */
+export function plural(
+  count: number,
+  forms: { one: string; many?: string; other: string }
+): string {
   const rule = new Intl.PluralRules(localeTag()).select(count)
-  const template = rule === 'one' ? forms.one : forms.other
+  const template =
+    rule === 'one' ? forms.one : rule === 'many' ? (forms.many ?? forms.other) : forms.other
   return template.replace(/\{count\}/g, format(count))
 }
 

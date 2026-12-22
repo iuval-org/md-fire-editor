@@ -78,6 +78,7 @@ describe('LanguagePanel', () => {
       'English',
       'Español',
       'Deutsch',
+      'Français',
     ])
     expect(card('English').getAttribute('aria-pressed')).toBe('true')
     expect(card('Español').getAttribute('aria-pressed')).toBe('false')
@@ -110,6 +111,17 @@ describe('LanguagePanel', () => {
     expect(document.body.textContent).toContain('In diesem Browser gespeichert.')
     expect(document.documentElement.lang).toBe('de-DE')
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('de')
+  })
+
+  it('switches to French without a reload', async () => {
+    mount()
+    await clickAndSettle('Français', () => currentLocale() === 'fr')
+
+    expect(card('Français').getAttribute('aria-pressed')).toBe('true')
+    expect(card('Français').getAttribute('lang')).toBe('fr')
+    expect(document.body.textContent).toContain('Enregistrée dans ce navigateur.')
+    expect(document.documentElement.lang).toBe('fr-FR')
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('fr')
   })
 
   it('comes back to English and remembers that too', async () => {

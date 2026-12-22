@@ -17,6 +17,7 @@ import {
 import { en } from '../src/i18n/en.ts'
 import { es } from '../src/i18n/es.ts'
 import { de } from '../src/i18n/de.ts'
+import { fr } from '../src/i18n/fr.ts'
 
 describe('t', () => {
   it('reads a dot path from the catalogue', () => {
@@ -99,7 +100,12 @@ describe('Spanish catalogue', () => {
   it('names each language in its own language, outside the catalogue', () => {
     // A selector whose labels come from the catalogue would translate itself:
     // "Spanish" would read "Español" only after switching to it.
-    expect(LOCALE_NAMES).toEqual({ en: 'English', es: 'Español', de: 'Deutsch' })
+    expect(LOCALE_NAMES).toEqual({
+      en: 'English',
+      es: 'Español',
+      de: 'Deutsch',
+      fr: 'Français',
+    })
   })
 })
 
@@ -128,8 +134,13 @@ describe('locale preference', () => {
     expect(browserLocale(['de-AT'])).toBe('de')
     expect(browserLocale(['de', 'es'])).toBe('de')
     expect(browserLocale(['es', 'de'])).toBe('es')
-    // Lower Sorbian is not German: the whole language subtag has to match.
+    expect(browserLocale(['fr-FR'])).toBe('fr')
+    expect(browserLocale(['fr-CA', 'es'])).toBe('fr')
+    expect(browserLocale(['es', 'fr'])).toBe('es')
+    // Lower Sorbian is not German and North Frisian is not French: the whole
+    // language subtag has to match.
     expect(browserLocale(['dsb', 'den'])).toBe('en')
+    expect(browserLocale(['frr'])).toBe('en')
     expect(browserLocale(['ja-JP'])).toBe('en')
     expect(browserLocale([])).toBe('en')
   })
@@ -208,17 +219,20 @@ describe('catalogue shape', () => {
     expect(walk(en, 'en')).toEqual([])
     expect(walk(es, 'es')).toEqual([])
     expect(walk(de, 'de')).toEqual([])
+    expect(walk(fr, 'fr')).toEqual([])
   })
 
   it('keeps every key of the English catalogue: `tsc` enforces it, this says where', () => {
     const english = Object.keys(flatten(en)).sort()
     expect(Object.keys(flatten(es)).sort()).toEqual(english)
     expect(Object.keys(flatten(de)).sort()).toEqual(english)
+    expect(Object.keys(flatten(fr)).sort()).toEqual(english)
   })
 
   it.each([
     ['es', es],
     ['de', de],
+    ['fr', fr],
   ])('keeps the placeholders of every value in %s, so no sentence loses its param', (_, messages) => {
     const english = flatten(en)
     const translated = flatten(messages)

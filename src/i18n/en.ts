@@ -4,7 +4,9 @@
  * Rules for translators (and for adding a language):
  * - Keys mirror the surface that shows the text, not the Spanish original.
  * - Values are plain strings; `{name}` marks a placeholder passed as a param.
- * - Counts use `plural(count, { one, other })`, never a hand-written "s" suffix.
+ * - Counts use `plural(count, { one, many, other })`, never a hand-written "s"
+ *   suffix. `many` is the exact-million form of French and Spanish ("1 000 000
+ *   de notes"); English repeats `other` there.
  * - Keep values free of markup; components wrap them in `<strong>`/`<code>`.
  */
 export const en = {
@@ -27,9 +29,12 @@ export const en = {
   },
   note: {
     tagOne: '{count} tag',
+    tagMany: '{count} tags',
     propertyOne: '{count} property',
+    propertyMany: '{count} properties',
     propertyOther: '{count} properties',
     renamedTag: 'Tag renamed in {count} note.',
+    renamedTagMany: 'Tag renamed in {count} notes.',
     renamedTagOther: 'Tag renamed in {count} notes.',
     renameTag: 'rename…',
     tagOther: '{count} tags',
@@ -178,6 +183,7 @@ export const en = {
     next: 'Next note',
     newNote: 'New note',
     openOne: '{count} open note',
+    openMany: '{count} open notes',
     openOther: '{count} open notes',
     search: 'Search notes',
     menu: 'Note actions',
@@ -187,6 +193,7 @@ export const en = {
     results: 'Results',
     noResults: 'No note matches “{query}”.',
     resultCount: '{count} result',
+    resultCountMany: '{count} results',
     resultCountOther: '{count} results',
     inNote: 'In note',
     clear: 'Clear search',
@@ -257,6 +264,7 @@ export const en = {
     offlineDetailAtRisk:
       'Your changes are waiting in this browser and sync when you reconnect. This browser has not promised to keep them if storage runs low — export the note to keep a copy.',
     unsentOne: '{count} change not sent yet',
+    unsentMany: '{count} changes not sent yet',
     unsentOther: '{count} changes not sent yet',
     paused: 'Sync paused',
     pausedDetail:

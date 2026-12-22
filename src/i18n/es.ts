@@ -6,7 +6,7 @@
  * - Las claves son las mismas que `en.ts`: tipado como `Messages`, `tsc` falla si
  *   falta una o si sobra alguna.
  * - Los valores son strings planos; `{nombre}` marca un parámetro.
- * - Las cantidades van por `plural(count, { one, other })`.
+ * - Las cantidades van por `plural(count, { one, many, other })`.
  * - Voz rioplatense, la misma de la app de escritorio: "Entrá", "Podés", "Creá".
  */
 import type { Messages } from './index.ts'
@@ -31,9 +31,12 @@ export const es: Messages = {
   },
   note: {
     tagOne: '{count} etiqueta',
+    tagMany: '{count} de etiquetas',
     propertyOne: '{count} propiedad',
+    propertyMany: '{count} de propiedades',
     propertyOther: '{count} propiedades',
     renamedTag: 'Etiqueta renombrada en {count} nota.',
+    renamedTagMany: 'Etiqueta renombrada en {count} de notas.',
     renamedTagOther: 'Etiqueta renombrada en {count} notas.',
     renameTag: 'renombrar…',
     tagOther: '{count} etiquetas',
@@ -182,6 +185,7 @@ export const es: Messages = {
     next: 'Nota siguiente',
     newNote: 'Nueva nota',
     openOne: '{count} nota abierta',
+    openMany: '{count} de notas abiertas',
     openOther: '{count} notas abiertas',
     search: 'Buscar notas',
     menu: 'Acciones de la nota',
@@ -191,6 +195,7 @@ export const es: Messages = {
     results: 'Resultados',
     noResults: 'Ninguna nota coincide con «{query}».',
     resultCount: '{count} resultado',
+    resultCountMany: '{count} de resultados',
     resultCountOther: '{count} resultados',
     inNote: 'En la nota',
     clear: 'Limpiar la búsqueda',
@@ -262,6 +267,7 @@ export const es: Messages = {
     offlineDetailAtRisk:
       'Tus cambios esperan en este navegador y se sincronizan cuando vuelvas a conectarte. Este navegador no prometió conservarlos si se llena el almacenamiento: exportá la nota para tener una copia.',
     unsentOne: '{count} cambio sin enviar',
+    unsentMany: '{count} de cambios sin enviar',
     unsentOther: '{count} cambios sin enviar',
     paused: 'Sincronización pausada',
     pausedDetail:

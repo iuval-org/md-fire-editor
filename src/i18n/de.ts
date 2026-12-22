@@ -29,9 +29,11 @@
  * - A non-breaking space (U+00A0, typed literally) goes between a number and its
  *   unit or currency sign and inside "z. B.". `tests/i18n-de.test.ts` fails on an
  *   ordinary space there.
- * - German has only `one` and `other`, and 0 takes `other` ("0 Notizen"), so the
- *   two forms of `plural()` are enough. A count outside `plural()` is written so
- *   nothing has to agree with it ("Importierte Notizen: {count}").
+ * - German has only `one` and `other`, and 0 takes `other` ("0 Notizen"), so
+ *   `plural()` never selects `many` here. The `*Many` keys exist because `Messages`
+ *   requires them: they repeat the `other` wording, which is never shown. A count
+ *   outside `plural()` is written so nothing has to agree with it
+ *   ("Importierte Notizen: {count}").
  */
 import type { Messages } from './index.ts'
 
@@ -55,9 +57,12 @@ export const de: Messages = {
   },
   note: {
     tagOne: '{count} Tag',
+    tagMany: '{count} Tags',
     propertyOne: '{count} Eigenschaft',
+    propertyMany: '{count} Eigenschaften',
     propertyOther: '{count} Eigenschaften',
     renamedTag: 'Tag in {count} Notiz umbenannt.',
+    renamedTagMany: 'Tag in {count} Notizen umbenannt.',
     renamedTagOther: 'Tag in {count} Notizen umbenannt.',
     renameTag: 'umbenennen…',
     tagOther: '{count} Tags',
@@ -200,6 +205,7 @@ export const de: Messages = {
     next: 'Nächste Notiz',
     newNote: 'Neue Notiz',
     openOne: '{count} geöffnete Notiz',
+    openMany: '{count} geöffnete Notizen',
     openOther: '{count} geöffnete Notizen',
     search: 'Notizen suchen',
     menu: 'Aktionen für die Notiz',
@@ -209,6 +215,7 @@ export const de: Messages = {
     results: 'Ergebnisse',
     noResults: 'Keine Notiz passt zu „{query}“.',
     resultCount: '{count} Ergebnis',
+    resultCountMany: '{count} Ergebnisse',
     resultCountOther: '{count} Ergebnisse',
     inNote: 'In der Notiz',
     clear: 'Suche leeren',
@@ -279,6 +286,7 @@ export const de: Messages = {
     offlineDetailAtRisk:
       'Deine Änderungen warten in diesem Browser und werden synchronisiert, sobald du wieder verbunden bist. Dieser Browser hat nicht zugesagt, sie zu behalten, wenn der Speicher knapp wird – exportiere die Notiz, um eine Kopie zu haben.',
     unsentOne: '{count} Änderung noch nicht gesendet',
+    unsentMany: '{count} Änderungen noch nicht gesendet',
     unsentOther: '{count} Änderungen noch nicht gesendet',
     paused: 'Sync pausiert',
     pausedDetail:

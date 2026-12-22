@@ -1,10 +1,11 @@
 # i18n migration
 
-Status: **done**, in three languages. The runtime and the catalogues cover the whole
+Status: **done**, in four languages. The runtime and the catalogues cover the whole
 app: sign-in, sidebar, rail, tabs, pane bar, crash screen, the menus and every dialog
 (usage, move, share, agents, sort, rename tag, theme, language, guest draft), the
 editor chrome, the desktop link page and the canvas. No user-facing string is left
-inline in Spanish — and none in English inside `src/i18n/es.ts` or `src/i18n/de.ts`.
+inline in Spanish — and none in English inside `src/i18n/es.ts`, `src/i18n/de.ts` or
+`src/i18n/fr.ts`.
 
 What stays in Spanish on purpose: code comments and developer-only invariant messages
 (they never reach the UI).
@@ -36,14 +37,14 @@ plural(n, { one: '{count} note', other: '{count} notes' })
 
 ## Languages
 
-English is the default and the only catalogue in the boot chunk. Spanish and
-German each ship as a lazy chunk (`import()` inside `LOADERS`), so they cost nothing
-until someone picks one.
+English is the default and the only catalogue in the boot chunk. Spanish, German and
+French each ship as a lazy chunk (`import()` inside `LOADERS`), so the boot chunk
+carries the runtime and English only.
 
 The choice lives in `localStorage['firemd-locale']` and is applied by `startLocale()`
 before the tree mounts, so a returning visitor never sees a flash of the other
-language. With nothing stored, it comes from `navigator.languages`: the first tag
-with a translation wins (Spanish or German), anything else gets English. `setLocale()` also rewrites the
+language. With nothing stored, it comes from `navigator.languages`: the first tag with
+a translation wins (Spanish, German or French), anything else gets English. `setLocale()` also rewrites the
 `lang` of `<html>`, which is what a screen reader reads out loud.
 
 The selector is **Settings → Language**: one card per language, each named in its own
@@ -66,15 +67,44 @@ glossary, the typography rules and who reviewed it; read it before editing a val
 | Landing, pricing, downloads | no | static pages: a translation means new URLs and `hreflang`, not a catalogue |
 | Privacy, terms, refund | no | legal text: the English version is the one that binds |
 
-**Plurals.** German has only `one` and `other`, and zero is `other` ("0 Notizen"), so the
-two forms of `plural()` are enough. A sentence that shows a count *outside* `plural()` is
-worded so nothing agrees with it ("Importierte Notizen: 1").
+**Plurals.** German has only `one` and `other`, and zero is `other` ("0 Notizen"), so two
+forms would be enough. `plural()` also takes the optional `many` of French and Spanish;
+German never selects that category, so `src/i18n/de.ts` repeats the `other` wording for
+the `*Many` keys. A sentence that shows a count *outside* `plural()` is worded so nothing
+agrees with it ("Importierte Notizen: 1").
 
 **Numbers.** `formatBytes()` and `formatUsd()` follow `localeTag()`: "2,0 KB", "5,00 $".
 The byte units live in the catalogue (`units.*`).
 
 `tests/i18n-de.test.ts` covers the plural forms, `Intl` output, typography, values left
 in English and the length of fixed-size labels.
+
+## French (`fr`, fr-FR)
+
+`src/i18n/fr.ts` ships as its own lazy chunk, like Spanish. Its header holds the
+glossary, the typography rules and who reviewed it; read it before editing a value.
+
+**It ships web-only.** Decided per surface in #29:
+
+| Surface | French | Why |
+|---|---|---|
+| Web app | yes | the whole catalogue |
+| CLI and MCP (`agent/`) | no, English | output and tool descriptions are a contract read by agents |
+| Desktop (`desktop/`) | no, English | French copy quotes its buttons in English ("Sign in with my account") |
+| Landing, pricing, downloads | no, English | static pages: a translation means new URLs and `hreflang`, not a catalogue |
+| Privacy, terms, refund | no, English | legal text: the English version is the one that binds |
+
+**Plurals.** `plural()` takes an optional `many`, the third CLDR category of French and
+Spanish: `Intl` selects it for exact millions ("1 000 000 de notes"). Zero is singular
+in French ("0 note"). `{count}` is formatted by `plural()` itself, so callers pass the
+raw template: `one: t('note.tagOne')`. A sentence that shows a count *outside*
+`plural()` is worded so nothing agrees with it ("Notes importées : 1").
+
+**Numbers.** `formatBytes()` and `formatUsd()` follow `localeTag()`: "2,0 Ko",
+"5,00 $US". The byte units live in the catalogue (`units.*`).
+
+`tests/i18n-fr.test.ts` covers the three plural forms, `Intl` output, non-breaking
+spaces, values left in English and the length of fixed-size labels.
 
 ## Adding a language
 

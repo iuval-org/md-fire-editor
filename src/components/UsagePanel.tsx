@@ -547,7 +547,7 @@ export function UsagePanel({
                 diagnostics.pendingBodies.count === 0
                   ? t('usage.diagnostics.pendingNone')
                   : t('usage.diagnostics.pendingListed', {
-                      count: diagnostics.pendingBodies.count,
+                      count: diagnostics.pendingBodies.count.toLocaleString(localeTag()),
                       size: formatBytes(diagnostics.pendingBodies.characters * 2),
                     })
               }
