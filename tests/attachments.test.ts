@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createMemoryStore } from '../server/src/memory.mjs'
 import { STORAGE_LIMIT_BYTES, deleteNoteOperation } from '../server/src/core.mjs'
 import {
@@ -12,8 +15,24 @@ import {
   uploadAttachmentOperation,
 } from '../server/src/attachments.mjs'
 import { createProxyHandler } from '../server/src/http.mjs'
+import { pushAttachments } from '../agent/vault.mjs'
 import { parseInline } from '../src/lib/canvas/markdownCard'
-import { attachmentMarkdown, isAttachmentPath, isImagePath } from '../src/lib/attachments'
+const mockAuthState = vi.hoisted(() => ({
+  currentUser: null as { getIdToken: () => Promise<string> } | null,
+}))
+vi.mock('../src/firebase', () => ({
+  get auth() {
+    return mockAuthState.currentUser ? { currentUser: mockAuthState.currentUser } : null
+  },
+}))
+
+import {
+  attachmentMarkdown,
+  findReferencedAttachments,
+  isAttachmentPath,
+  isImagePath,
+  openProxyAttachment,
+} from '../src/lib/attachments'
 import { rewriteAttachmentLinks } from '../src/lib/vault'
 
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4])
@@ -363,5 +382,128 @@ describe('markdown, canvas, and link helpers', () => {
     expect(
       rewriteAttachmentLinks('![foto.png](/api/v1/notes/n1/attachments/deadbeef)', toLocal)
     ).toBe('![foto.png](attachments/foto.png)')
+  })
+
+  it('matches referenced attachments per note across Obsidian embeds and Markdown links', () => {
+    const attachments = [
+      { path: 'Adjuntos/foto.png', name: 'foto.png' },
+      { path: 'docs/spec.pdf', name: 'spec.pdf' },
+      { path: 'unused.png', name: 'unused.png' },
+    ]
+    const n1Refs = findReferencedAttachments('See ![[foto.png]] and [doc](docs/spec.pdf)', attachments)
+    expect(n1Refs.map((a) => a.path)).toEqual(['Adjuntos/foto.png', 'docs/spec.pdf'])
+
+    const n2Refs = findReferencedAttachments('![alt](./Adjuntos/foto.png)', attachments)
+    expect(n2Refs.map((a) => a.path)).toEqual(['Adjuntos/foto.png'])
+
+    expect(findReferencedAttachments('plain text only', attachments)).toEqual([])
+  })
+
+  it('keeps n2 attachment readable after deleting n1 when linked to both notes', async () => {
+    const store = seedBase()
+    const blobStore = createMemoryBlobStore()
+    const up1 = await uploadAttachmentOperation(store, blobStore, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      bytes: PNG_BYTES,
+      name: 'shared.png',
+      contentType: 'image/png',
+    })
+    const up2 = await uploadAttachmentOperation(store, blobStore, {
+      senderUid: 'owner',
+      noteId: 'n2',
+      bytes: PNG_BYTES,
+      name: 'shared.png',
+      contentType: 'image/png',
+    })
+    expect(up1.ok).toBe(true)
+    expect(up2.ok).toBe(true)
+    expect(up2.deduplicated).toBe(true)
+
+    const del1 = await deleteNoteOperation(store, {
+      senderUid: 'owner',
+      noteId: 'n1',
+      blobStore,
+    })
+    expect(del1.ok).toBe(true)
+    expect(del1.freedBytes).toBe(0)
+
+    const get2 = await getAttachmentOperation(store, blobStore, {
+      senderUid: 'owner',
+      noteId: 'n2',
+      hash: up2.hash,
+    })
+    expect(get2.ok).toBe(true)
+    expect(get2.bytes.equals(PNG_BYTES)).toBe(true)
+    expect((await store.readDoc('allowance/owner')).storageBytes).toBe(PNG_BYTES.length)
+  })
+
+  it('CLI pushAttachments links each attachment to every referencing note', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'firemd-cli-att-'))
+    try {
+      await mkdir(join(dir, 'attachments'), { recursive: true })
+      await writeFile(join(dir, 'n1.md'), '![[foto.png]]\n')
+      await writeFile(join(dir, 'n2.md'), '![pic](attachments/foto.png)\n')
+      await writeFile(join(dir, 'n3.md'), 'no attachments\n')
+      await writeFile(join(dir, 'attachments/foto.png'), PNG_BYTES)
+
+      const calls: string[] = []
+      const fetchFn = async (url: string) => {
+        calls.push(url)
+        return { ok: true, statusText: 'OK' }
+      }
+      const manifest = {
+        version: 1,
+        files: {
+          'n1.md': { id: 'note-1' },
+          'n2.md': { id: 'note-2' },
+          'n3.md': { id: 'note-3' },
+        },
+        attachments: {},
+      }
+      const res = await pushAttachments(
+        { proxyUrl: 'https://proxy.example', idToken: 'tok' },
+        { dir, manifest, fetchFn }
+      )
+      expect(res.uploaded).toBe(1)
+      expect(res.errors).toEqual([])
+      expect(calls).toEqual([
+        'https://proxy.example/v1/notes/note-1/attachments',
+        'https://proxy.example/v1/notes/note-2/attachments',
+      ])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('openProxyAttachment fetches with bearer auth and opens a blob URL', async () => {
+    const hash = 'a'.repeat(64)
+    const url = `/api/v1/notes/n1/attachments/${hash}`
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(PDF_BYTES, { status: 200, headers: { 'Content-Type': 'application/pdf' } })
+    )
+    const createObjectURL = vi.fn(() => 'blob:mock-pdf-url')
+    const openSpy = vi.fn()
+    const origUrl = globalThis.URL.createObjectURL
+    const origWindow = (globalThis as { window?: unknown }).window
+    globalThis.URL.createObjectURL = createObjectURL
+    ;(globalThis as { window?: unknown }).window = { open: openSpy }
+
+    mockAuthState.currentUser = { getIdToken: async () => 'secret-token' }
+
+    try {
+      const opened = await openProxyAttachment(url)
+      expect(opened).toBe(true)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      const [, init] = fetchSpy.mock.calls[0]
+      expect((init?.headers as Record<string, string>)?.Authorization).toBe('Bearer secret-token')
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      expect(openSpy).toHaveBeenCalledWith('blob:mock-pdf-url', '_blank', 'noopener,noreferrer')
+    } finally {
+      fetchSpy.mockRestore()
+      globalThis.URL.createObjectURL = origUrl
+      ;(globalThis as { window?: unknown }).window = origWindow
+      mockAuthState.currentUser = null
+    }
   })
 })

@@ -45,6 +45,7 @@ import {
 } from './lib/vault'
 import {
   downloadAttachmentBytes,
+  findReferencedAttachments,
   listNoteAttachments,
   uploadAttachment,
 } from './lib/attachments'
@@ -1075,12 +1076,7 @@ function AppTree() {
         if (!first && created.length > 0) first = created[0]
       }
 
-      const pushNote = async (
-        title: string,
-        markdown: string,
-        folderName: string | null,
-        kind: NoteKind = 'note'
-      ) => {
+      const resolveImportFolder = async (folderName: string | null): Promise<Folder | undefined> => {
         let folder: Folder | undefined
         if (folderName) {
           // `GUIONES/V3` becomes V3 inside GUIONES, one folder per segment.
@@ -1101,14 +1097,31 @@ function AppTree() {
             parentId = folder.id
           }
         }
-        queue.push({
-          title,
-          markdown: markdown.slice(0, kind === 'canvas' ? MAX_CANVAS_CHARS : 250_000),
-          // A canvas has no frontmatter: its tags come from the cards.
-          tags: kind === 'canvas' ? canvasTagsOf(markdown) : extractTags(markdown),
-          folder: folder ?? null,
-          ...(kind === 'canvas' ? { kind } : {}),
-        })
+        return folder
+      }
+
+      const toNewNoteInput = (
+        title: string,
+        markdown: string,
+        folder: Folder | undefined,
+        kind: NoteKind
+      ): NewNoteInput => ({
+        title,
+        markdown: markdown.slice(0, kind === 'canvas' ? MAX_CANVAS_CHARS : 250_000),
+        // A canvas has no frontmatter: its tags come from the cards.
+        tags: kind === 'canvas' ? canvasTagsOf(markdown) : extractTags(markdown),
+        folder: folder ?? null,
+        ...(kind === 'canvas' ? { kind } : {}),
+      })
+
+      const pushNote = async (
+        title: string,
+        markdown: string,
+        folderName: string | null,
+        kind: NoteKind = 'note'
+      ) => {
+        const folder = await resolveImportFolder(folderName)
+        queue.push(toNewNoteInput(title, markdown, folder, kind))
         progress.done += 1
         publishProgress()
         if (queue.length >= 50) await flush()
@@ -1140,46 +1153,53 @@ function AppTree() {
               streamed += 1
             }
             if (proxyEnabled && plan.attachments.length > 0 && bufferedNotes.length > 0) {
-              const linkMap = new Map<string, string>()
-              const firstNoteId = await pushNote(
-                bufferedNotes[0].title,
-                bufferedNotes[0].markdown,
-                bufferedNotes[0].folder,
-                bufferedNotes[0].kind
-              ).then(async () => {
-                await flush()
-                return first
-              })
-              if (firstNoteId) {
-                for await (const att of streamVaultAttachments(zipBytes, plan)) {
+              const vaultAttachments: VaultAttachment[] = []
+              for await (const att of streamVaultAttachments(zipBytes, plan)) {
+                vaultAttachments.push(att)
+              }
+              // Commit any earlier queued notes so this vault's notes never share
+              // a closure variable (`first`) with unrelated files in the picker.
+              await flush()
+              const failedAttachmentPaths = new Set<string>()
+              for (const n of bufferedNotes) {
+                const referenced = findReferencedAttachments(n.markdown, vaultAttachments)
+                if (referenced.length === 0) {
+                  await pushNote(n.title, n.markdown, n.folder, n.kind)
+                  continue
+                }
+                const folder = await resolveImportFolder(n.folder)
+                const { created, failed } = await importNotes(uid, [
+                  toNewNoteInput(n.title, n.markdown, folder, n.kind),
+                ])
+                imported += created.length
+                if (failed > 0) failedNotes += failed
+                if (!first && created.length > 0) first = created[0]
+                progress.done += 1
+                publishProgress()
+                const noteId = created[0]
+                if (!noteId) continue
+                const linkMap = new Map<string, string>()
+                for (const att of referenced) {
                   try {
                     const blob = new Blob([new Uint8Array(att.bytes)], { type: att.contentType })
                     const uploaded = await uploadAttachment(
-                      firstNoteId,
+                      noteId,
                       Object.assign(blob, { name: att.name })
                     )
                     linkMap.set(att.path, uploaded.url)
                     linkMap.set(att.name, uploaded.url)
                   } catch {
-                    skippedAttachments += 1
+                    failedAttachmentPaths.add(att.path)
+                  }
+                }
+                if (linkMap.size > 0) {
+                  const updated = rewriteAttachmentLinks(n.markdown, linkMap)
+                  if (updated !== n.markdown) {
+                    await saveNoteContent(noteId, { markdown: updated }).catch(() => undefined)
                   }
                 }
               }
-              if (linkMap.size > 0) {
-                const updatedFirst = rewriteAttachmentLinks(bufferedNotes[0].markdown, linkMap)
-                if (firstNoteId && updatedFirst !== bufferedNotes[0].markdown) {
-                  await saveNoteContent(firstNoteId, { markdown: updatedFirst }).catch(() => undefined)
-                }
-                for (let i = 1; i < bufferedNotes.length; i++) {
-                  const n = bufferedNotes[i]
-                  await pushNote(n.title, rewriteAttachmentLinks(n.markdown, linkMap), n.folder, n.kind)
-                }
-              } else {
-                for (let i = 1; i < bufferedNotes.length; i++) {
-                  const n = bufferedNotes[i]
-                  await pushNote(n.title, n.markdown, n.folder, n.kind)
-                }
-              }
+              skippedAttachments += failedAttachmentPaths.size
             } else {
               for (const n of bufferedNotes) {
                 await pushNote(n.title, n.markdown, n.folder, n.kind)

@@ -107,8 +107,22 @@ pub fn title_from_markdown(markdown: &str, fallback: &str) -> String {
     fallback.to_string()
 }
 
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 pub struct FirestoreBackend {
     store: RestStore,
+    proxy_url: Option<String>,
+    http: reqwest::blocking::Client,
 }
 
 impl FirestoreBackend {
@@ -125,13 +139,41 @@ impl FirestoreBackend {
                 "no se pudo determinar la identidad del agente".into(),
             ));
         }
+        let proxy_url = std::env::var("FIREMD_PROXY_URL")
+            .ok()
+            .map(|value| value.trim().trim_end_matches('/').to_string())
+            .filter(|value| !value.is_empty());
+        let http = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(45))
+            .build()?;
         Ok(Self {
             store: RestStore::new(&project, &token, &creds.uid)?,
+            proxy_url,
+            http,
         })
     }
 
     pub fn from_store(store: RestStore) -> Self {
-        Self { store }
+        let proxy_url = std::env::var("FIREMD_PROXY_URL")
+            .ok()
+            .map(|value| value.trim().trim_end_matches('/').to_string())
+            .filter(|value| !value.is_empty());
+        let http = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(45))
+            .build()
+            .unwrap_or_else(|_| reqwest::blocking::Client::new());
+        Self {
+            store,
+            proxy_url,
+            http,
+        }
+    }
+
+    pub fn with_proxy_url(mut self, proxy_url: Option<String>) -> Self {
+        self.proxy_url = proxy_url
+            .map(|value| value.trim().trim_end_matches('/').to_string())
+            .filter(|value| !value.is_empty());
+        self
     }
 }
 
@@ -319,6 +361,139 @@ impl Backend for FirestoreBackend {
             id,
             etag: etag_of(body, 1),
         })
+    }
+
+    fn list_attachments(&self, note_id: &str) -> Result<Vec<AttachmentInfo>> {
+        let Some(proxy_url) = self.proxy_url.as_deref() else {
+            return Ok(Vec::new());
+        };
+        let url = format!(
+            "{proxy_url}/v1/notes/{}/attachments",
+            percent_encode(note_id)
+        );
+        let response = self
+            .http
+            .get(&url)
+            .header("Authorization", format!("Bearer {}", self.store.token))
+            .send()?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(Vec::new());
+        }
+        if !response.status().is_success() {
+            return Err(AppError::Firestore(format!(
+                "list attachments HTTP {}",
+                response.status()
+            )));
+        }
+        let body: serde_json::Value = response.json()?;
+        let items = body
+            .get("attachments")
+            .and_then(serde_json::Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| {
+                        Some(AttachmentInfo {
+                            hash: item.get("hash")?.as_str()?.to_string(),
+                            name: item
+                                .get("name")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("attachment")
+                                .to_string(),
+                            content_type: item
+                                .get("contentType")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("application/octet-stream")
+                                .to_string(),
+                            bytes: item
+                                .get("bytes")
+                                .and_then(serde_json::Value::as_u64)
+                                .unwrap_or(0) as usize,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(items)
+    }
+
+    fn download_attachment(&self, note_id: &str, hash: &str) -> Result<Option<Vec<u8>>> {
+        let Some(proxy_url) = self.proxy_url.as_deref() else {
+            return Ok(None);
+        };
+        let url = format!(
+            "{proxy_url}/v1/notes/{}/attachments/{}",
+            percent_encode(note_id),
+            percent_encode(hash)
+        );
+        let response = self
+            .http
+            .get(&url)
+            .header("Authorization", format!("Bearer {}", self.store.token))
+            .send()?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !response.status().is_success() {
+            return Err(AppError::Firestore(format!(
+                "download attachment HTTP {}",
+                response.status()
+            )));
+        }
+        Ok(Some(response.bytes()?.to_vec()))
+    }
+
+    fn upload_attachment(
+        &self,
+        note_id: &str,
+        name: &str,
+        content_type: &str,
+        bytes: &[u8],
+    ) -> Result<Option<AttachmentInfo>> {
+        let Some(proxy_url) = self.proxy_url.as_deref() else {
+            return Ok(None);
+        };
+        let url = format!(
+            "{proxy_url}/v1/notes/{}/attachments",
+            percent_encode(note_id)
+        );
+        let response = self
+            .http
+            .post(&url)
+            .header("Authorization", format!("Bearer {}", self.store.token))
+            .header("Content-Type", content_type)
+            .header("X-Attachment-Name", percent_encode(name))
+            .body(bytes.to_vec())
+            .send()?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let detail = response.text().unwrap_or_default();
+            return Err(AppError::Firestore(format!(
+                "upload attachment HTTP {status}: {detail}"
+            )));
+        }
+        let body: serde_json::Value = response.json()?;
+        let Some(hash) = body.get("hash").and_then(serde_json::Value::as_str) else {
+            return Err(AppError::Firestore(
+                "upload attachment response missing hash".into(),
+            ));
+        };
+        Ok(Some(AttachmentInfo {
+            hash: hash.to_string(),
+            name: body
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(name)
+                .to_string(),
+            content_type: body
+                .get("contentType")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(content_type)
+                .to_string(),
+            bytes: body
+                .get("bytes")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(bytes.len() as u64) as usize,
+        }))
     }
 }
 

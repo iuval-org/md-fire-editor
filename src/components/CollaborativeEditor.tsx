@@ -14,7 +14,9 @@ import { setContentOutsideHistory } from '../lib/editor/content'
 import { MarkdownEmitter } from '../lib/editor/markdownEmitter'
 import {
   isImageFile,
+  isProxyAttachmentUrl,
   isSupportedAttachmentFile,
+  openProxyAttachment,
   uploadAttachment,
 } from '../lib/attachments'
 import { proxyEnabled } from '../lib/proxy'
@@ -226,6 +228,16 @@ export function CollaborativeEditor({
           const instance = (view as unknown as { editor?: Editor }).editor
           if (!instance) return false
           return uploadAndInsertFiles(instance, files)
+        },
+        handleClick: (_view, _pos, event) => {
+          const target = event.target as HTMLElement | null
+          const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null
+          if (!anchor) return false
+          const href = anchor.getAttribute('href') ?? ''
+          if (!isProxyAttachmentUrl(href)) return false
+          event.preventDefault()
+          void openProxyAttachment(href)
+          return true
         },
       },
       onCreate: ({ editor: instance }) => {

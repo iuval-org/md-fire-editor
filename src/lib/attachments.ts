@@ -95,6 +95,59 @@ export function isProxyAttachmentUrl(src: string): boolean {
 }
 
 /**
+ * Normalizes a markdown link target for matching against vault attachment paths
+ * and basenames (handles `./` prefixes and percent-encoding).
+ */
+function targetCandidates(raw: string): string[] {
+  const cleaned = raw.trim().replace(/^\.\//, '')
+  const out = [cleaned]
+  const base = cleaned.split('/').pop() ?? cleaned
+  if (base !== cleaned) out.push(base)
+  try {
+    const decoded = decodeURIComponent(cleaned)
+    if (decoded !== cleaned) {
+      out.push(decoded)
+      const decodedBase = decoded.split('/').pop() ?? decoded
+      if (decodedBase !== decoded) out.push(decodedBase)
+    }
+  } catch {
+    /* invalid percent-encoding */
+  }
+  return out
+}
+
+/**
+ * Returns the subset of `attachments` (identified by `path`) referenced by
+ * `markdown` via Obsidian `![[target]]` embeds or Markdown links/images.
+ */
+export function findReferencedAttachments<T extends { path: string; name: string }>(
+  markdown: string,
+  attachments: readonly T[]
+): T[] {
+  if (!markdown || attachments.length === 0) return []
+  const matchedKeys = new Set<string>()
+
+  // ![[image.png]] or ![[folder/image.png|alt]]
+  const embedRe = /!\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g
+  let m: RegExpExecArray | null
+  while ((m = embedRe.exec(markdown)) !== null) {
+    for (const key of targetCandidates(m[1])) matchedKeys.add(key)
+  }
+
+  // ![alt](path) or [label](path)
+  const linkRe = /!?\[[^\]]*\]\(([^)]+)\)/g
+  while ((m = linkRe.exec(markdown)) !== null) {
+    for (const key of targetCandidates(m[1])) matchedKeys.add(key)
+  }
+
+  if (matchedKeys.size === 0) return []
+  return attachments.filter((att) => {
+    const normalizedPath = att.path.trim().replace(/^\.\//, '')
+    return matchedKeys.has(normalizedPath) || matchedKeys.has(att.name)
+  })
+}
+
+/**
  * Formats an uploaded attachment as standard Markdown:
  * images as `![name](url)`, other binaries (PDFs) as `[name](url)`.
  */
@@ -214,6 +267,14 @@ export async function resolveAttachmentObjectUrl(src: string): Promise<string | 
   } catch {
     return null
   }
+}
+
+export async function openProxyAttachment(src: string): Promise<boolean> {
+  if (!isProxyAttachmentUrl(src)) return false
+  const objectUrl = await resolveAttachmentObjectUrl(src)
+  if (!objectUrl) return false
+  window.open(objectUrl, '_blank', 'noopener,noreferrer')
+  return true
 }
 
 export function clearAttachmentCache(): void {

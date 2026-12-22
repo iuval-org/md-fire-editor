@@ -152,6 +152,8 @@ fn default_version() -> u32 {
 pub struct AttachmentManifestEntry {
     #[serde(rename = "noteId")]
     pub note_id: String,
+    #[serde(rename = "noteIds", default, skip_serializing_if = "Vec::is_empty")]
+    pub note_ids: Vec<String>,
     pub hash: String,
     pub path: String,
     pub bytes: usize,

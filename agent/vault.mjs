@@ -65,7 +65,6 @@ async function listMarkdown(dir, base = dir, out = []) {
   return out
 }
 
-/** Cloud → disk. Returns the number of files written. */
 const ATTACHMENT_EXT = /\.(png|jpe?g|gif|webp|avif|svg|bmp|ico|pdf)$/i
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
@@ -155,9 +154,43 @@ export async function pullAttachments(db, { dir, notes, manifest, nextManifest, 
   return { written, skipped }
 }
 
+function attachmentTargetKeys(raw) {
+  const cleaned = String(raw ?? '').trim().replace(/^\.\//, '').replace(/\\/g, '/')
+  const keys = [cleaned]
+  const base = cleaned.split('/').pop() ?? cleaned
+  if (base !== cleaned) keys.push(base)
+  try {
+    const decoded = decodeURIComponent(cleaned)
+    if (decoded !== cleaned) {
+      keys.push(decoded)
+      const decodedBase = decoded.split('/').pop() ?? decoded
+      if (decodedBase !== decoded) keys.push(decodedBase)
+    }
+  } catch {
+    // invalid percent-encoding
+  }
+  return keys
+}
+
+function collectReferencedKeys(markdown) {
+  const keys = new Set()
+  if (!markdown) return keys
+  const embedRe = /!\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g
+  let m
+  while ((m = embedRe.exec(markdown)) !== null) {
+    for (const k of attachmentTargetKeys(m[1])) keys.add(k)
+  }
+  const linkRe = /!?\[[^\]]*\]\(([^)]+)\)/g
+  while ((m = linkRe.exec(markdown)) !== null) {
+    for (const k of attachmentTargetKeys(m[1])) keys.add(k)
+  }
+  return keys
+}
+
 /**
- * Push local binary attachments to the proxy for the first visible note in the
- * manifest (content-addressed per owner, so all notes share the blob).
+ * Push local binary attachments to the proxy, linking each attachment to every
+ * manifest note whose markdown references it (content-addressed per owner, so
+ * storage is charged once).
  */
 export async function pushAttachments(db, { dir, manifest, fetchFn = fetch }) {
   const proxyUrl = (db?.proxyUrl ?? process.env.FIREMD_PROXY_URL ?? '').replace(/\/+$/, '')
@@ -167,8 +200,15 @@ export async function pushAttachments(db, { dir, manifest, fetchFn = fetch }) {
   const files = await listAttachments(dir)
   if (files.length === 0) return { uploaded: 0, unchanged: 0, errors: [] }
 
-  const anchorNoteId = Object.values(manifest.files ?? {})[0]?.id
-  if (!anchorNoteId) return { uploaded: 0, unchanged: 0, errors: [] }
+  const manifestEntries = Object.entries(manifest.files ?? {}).filter(([, entry]) => entry?.id)
+  if (manifestEntries.length === 0) return { uploaded: 0, unchanged: 0, errors: [] }
+
+  const noteRefs = []
+  for (const [relNote, entry] of manifestEntries) {
+    const content = await readFile(join(dir, relNote), 'utf8').catch(() => '')
+    const keys = collectReferencedKeys(content)
+    if (keys.size > 0) noteRefs.push({ id: entry.id, keys })
+  }
 
   manifest.attachments = manifest.attachments ?? {}
   let uploaded = 0
@@ -182,42 +222,70 @@ export async function pushAttachments(db, { dir, manifest, fetchFn = fetch }) {
       errors.push(`${file}: invalid attachment size`)
       continue
     }
+    const normalizedFile = file.replace(/\\/g, '/')
+    const baseName = normalizedFile.split('/').pop() ?? normalizedFile
+    const targetNoteIds = [...new Set(
+      noteRefs
+        .filter((n) => n.keys.has(normalizedFile) || n.keys.has(baseName))
+        .map((n) => n.id)
+    )].sort()
+    if (targetNoteIds.length === 0) continue
+
     const hash = sha256Hex(buf)
     const prev = manifest.attachments[file]
-    if (prev?.hash === hash) {
+    const prevNoteIds = Array.isArray(prev?.noteIds)
+      ? [...prev.noteIds].sort()
+      : prev?.noteId
+        ? [prev.noteId]
+        : []
+    const sameLinks =
+      prev?.hash === hash &&
+      prevNoteIds.length === targetNoteIds.length &&
+      prevNoteIds.every((id, i) => id === targetNoteIds[i])
+    if (sameLinks) {
       unchanged++
       continue
     }
-    const res = await fetchFn(
-      `${proxyUrl}/v1/notes/${encodeURIComponent(anchorNoteId)}/attachments`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': mimeForFile(file),
-          'X-Attachment-Name': encodeURIComponent(file.split(/[\\/]/).pop() ?? file),
-        },
-        body: buf,
+
+    const linkedNoteIds = []
+    for (const noteId of targetNoteIds) {
+      const res = await fetchFn(
+        `${proxyUrl}/v1/notes/${encodeURIComponent(noteId)}/attachments`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': mimeForFile(file),
+            'X-Attachment-Name': encodeURIComponent(baseName),
+          },
+          body: buf,
+        }
+      ).catch((err) => ({ ok: false, statusText: err.message }))
+      if (!res?.ok) {
+        errors.push(`${file} (${noteId}): ${res?.statusText ?? 'upload failed'}`)
+        continue
       }
-    ).catch((err) => ({ ok: false, statusText: err.message }))
-    if (!res?.ok) {
-      errors.push(`${file}: ${res?.statusText ?? 'upload failed'}`)
-      continue
+      linkedNoteIds.push(noteId)
     }
-    const info = await stat(full)
-    manifest.attachments[file] = {
-      noteId: anchorNoteId,
-      hash,
-      path: file,
-      bytes: buf.length,
-      mtime: info.mtimeMs,
+
+    if (linkedNoteIds.length > 0) {
+      const info = await stat(full)
+      manifest.attachments[file] = {
+        noteId: linkedNoteIds[0],
+        noteIds: linkedNoteIds,
+        hash,
+        path: file,
+        bytes: buf.length,
+        mtime: info.mtimeMs,
+      }
+      uploaded++
     }
-    uploaded++
   }
 
   return { uploaded, unchanged, errors }
 }
 
+/** Cloud → disk. Returns the number of files written. */
 export async function pull(db, { dir = defaultDir(), prune = false } = {}) {
   const target = resolve(dir)
   await mkdir(target, { recursive: true })
