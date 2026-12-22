@@ -1813,12 +1813,33 @@ function AppTree() {
       setNotesById((prev) => ({ ...prev, [id]: draft }))
       openNote(id)
       try {
-        const created = await addNote(targetFolder ?? undefined, id, 'note')
-        if (created) {
-          await saveNoteContent(created.id, { title: target, version: created.version + 1 })
+        let created: Note | null = null
+        try {
+          created = await addNote(targetFolder ?? undefined, id, 'note')
+        } catch {
+          created = null
         }
-      } catch {
-        setNotice(t('notice.noteCreateFailed'))
+        if (!created) {
+          // Nothing was written: take the draft and its tab back out, as handleNewNote does.
+          setWorkspace((ws) => {
+            const layout = closeNote(ws.layout, id)
+            return layout === ws.layout ? ws : { ...ws, layout }
+          })
+          setNotesById((prev) => {
+            if (!(id in prev)) return prev
+            const next = { ...prev }
+            delete next[id]
+            return next
+          })
+          setNotice(t('notice.noteCreateFailed'))
+        } else {
+          try {
+            await saveNoteContent(created.id, { title: target, version: created.version + 1 })
+          } catch {
+            // The note exists; only its title failed to save.
+            setNotice(t('notice.noteCreateFailed'))
+          }
+        }
       } finally {
         setPendingNotes((prev) => {
           const next = new Set(prev)
