@@ -14,6 +14,14 @@ use crate::model::{etag_of, Folder, NoteBody, NoteKind, NoteMeta, NoteWrite};
 use crate::proxy::{self, BodyWriter, ProxyClient};
 use crate::tags::extract_tags;
 
+#[derive(Debug, Clone)]
+pub struct AttachmentInfo {
+    pub hash: String,
+    pub name: String,
+    pub content_type: String,
+    pub bytes: usize,
+}
+
 pub trait Backend {
     fn uid(&self) -> &str;
     fn folders(&self) -> Result<Vec<Folder>>;
@@ -35,6 +43,24 @@ pub trait Backend {
         body: &str,
         kind: NoteKind,
     ) -> Result<NoteWrite>;
+    /// Lists binary attachments linked to a note (via proxy when configured).
+    fn list_attachments(&self, _note_id: &str) -> Result<Vec<AttachmentInfo>> {
+        Ok(Vec::new())
+    }
+    /// Downloads raw bytes for an attachment linked to `note_id`.
+    fn download_attachment(&self, _note_id: &str, _hash: &str) -> Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
+    /// Uploads raw attachment bytes linked to `note_id`, returning its metadata.
+    fn upload_attachment(
+        &self,
+        _note_id: &str,
+        _name: &str,
+        _content_type: &str,
+        _bytes: &[u8],
+    ) -> Result<Option<AttachmentInfo>> {
+        Ok(None)
+    }
 }
 
 /// Límites y validación de cuerpos, iguales a `core.mjs`.
@@ -86,11 +112,26 @@ pub fn title_from_markdown(markdown: &str, fallback: &str) -> String {
     fallback.to_string()
 }
 
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 pub struct FirestoreBackend {
     store: RestStore,
     /// El cuerpo se escribe por el proxy prepago: es el único camino que sigue
     /// funcionando con `config/proxy.enforced` y el único que se mide.
     writer: Box<dyn BodyWriter + Send>,
+    /// Base del proxy para adjuntos binarios: `None` los deja deshabilitados.
+    proxy_url: Option<String>,
+    http: reqwest::blocking::Client,
 }
 
 impl FirestoreBackend {
@@ -114,10 +155,26 @@ impl FirestoreBackend {
     pub fn from_store(store: RestStore) -> Result<Self> {
         // Mismo ID token que Firestore: una sola sesión y una sola renovación.
         let writer = ProxyClient::new(&proxy::base_url(), &store.token)?;
+        // Los adjuntos usan la misma base que el push: una sola definición de
+        // la URL del proxy (`FIREMD_PROXY_URL` o el rewrite del sitio).
+        let http = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(45))
+            .build()?;
         Ok(Self {
             store,
             writer: Box::new(writer),
+            proxy_url: Some(proxy::base_url()),
+            http,
         })
+    }
+
+    /// Apunta los adjuntos a otra base (los tests usan un servidor local);
+    /// `None` deshabilita la sincronización binaria.
+    pub fn with_proxy_url(mut self, proxy_url: Option<String>) -> Self {
+        self.proxy_url = proxy_url
+            .map(|value| value.trim().trim_end_matches('/').to_string())
+            .filter(|value| !value.is_empty());
+        self
     }
 }
 
@@ -281,6 +338,150 @@ impl Backend for FirestoreBackend {
             id,
             etag: etag_of(body, 1),
         })
+    }
+
+    fn list_attachments(&self, note_id: &str) -> Result<Vec<AttachmentInfo>> {
+        let Some(proxy_url) = self.proxy_url.as_deref() else {
+            return Ok(Vec::new());
+        };
+        let url = format!(
+            "{proxy_url}/v1/notes/{}/attachments",
+            percent_encode(note_id)
+        );
+        let response = self
+            .http
+            .get(&url)
+            .header("Authorization", format!("Bearer {}", self.store.token))
+            .send()?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(Vec::new());
+        }
+        if !response.status().is_success() {
+            return Err(AppError::Firestore(format!(
+                "list attachments HTTP {}",
+                response.status()
+            )));
+        }
+        let body: serde_json::Value = response.json()?;
+        let items = body
+            .get("attachments")
+            .and_then(serde_json::Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| {
+                        Some(AttachmentInfo {
+                            hash: item.get("hash")?.as_str()?.to_string(),
+                            name: item
+                                .get("name")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("attachment")
+                                .to_string(),
+                            content_type: item
+                                .get("contentType")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("application/octet-stream")
+                                .to_string(),
+                            bytes: item
+                                .get("bytes")
+                                .and_then(serde_json::Value::as_u64)
+                                .unwrap_or(0) as usize,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(items)
+    }
+
+    fn download_attachment(&self, note_id: &str, hash: &str) -> Result<Option<Vec<u8>>> {
+        let Some(proxy_url) = self.proxy_url.as_deref() else {
+            return Ok(None);
+        };
+        let url = format!(
+            "{proxy_url}/v1/notes/{}/attachments/{}",
+            percent_encode(note_id),
+            percent_encode(hash)
+        );
+        let response = self
+            .http
+            .get(&url)
+            .header("Authorization", format!("Bearer {}", self.store.token))
+            .send()?;
+        // `404`: el adjunto no está en la nube. `503`: el despliegue no tiene
+        // storage de blobs (`attachments-not-configured`). En los dos casos el
+        // adjunto simplemente no está disponible, no es un error del ciclo.
+        if matches!(
+            response.status(),
+            reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::SERVICE_UNAVAILABLE
+        ) {
+            return Ok(None);
+        }
+        if !response.status().is_success() {
+            return Err(AppError::Firestore(format!(
+                "download attachment HTTP {}",
+                response.status()
+            )));
+        }
+        Ok(Some(response.bytes()?.to_vec()))
+    }
+
+    fn upload_attachment(
+        &self,
+        note_id: &str,
+        name: &str,
+        content_type: &str,
+        bytes: &[u8],
+    ) -> Result<Option<AttachmentInfo>> {
+        let Some(proxy_url) = self.proxy_url.as_deref() else {
+            return Ok(None);
+        };
+        let url = format!(
+            "{proxy_url}/v1/notes/{}/attachments",
+            percent_encode(note_id)
+        );
+        let response = self
+            .http
+            .post(&url)
+            .header("Authorization", format!("Bearer {}", self.store.token))
+            .header("Content-Type", content_type)
+            .header("X-Attachment-Name", percent_encode(name))
+            .body(bytes.to_vec())
+            .send()?;
+        // Sin storage de blobs en el despliegue no hay nada que subir: el
+        // adjunto queda local en vez de aparecer como error en cada push.
+        if response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+            return Ok(None);
+        }
+        if !response.status().is_success() {
+            let status = response.status();
+            let detail = response.text().unwrap_or_default();
+            return Err(AppError::Firestore(format!(
+                "upload attachment HTTP {status}: {detail}"
+            )));
+        }
+        let body: serde_json::Value = response.json()?;
+        let Some(hash) = body.get("hash").and_then(serde_json::Value::as_str) else {
+            return Err(AppError::Firestore(
+                "upload attachment response missing hash".into(),
+            ));
+        };
+        Ok(Some(AttachmentInfo {
+            hash: hash.to_string(),
+            name: body
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(name)
+                .to_string(),
+            content_type: body
+                .get("contentType")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(content_type)
+                .to_string(),
+            bytes: body
+                .get("bytes")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(bytes.len() as u64) as usize,
+        }))
     }
 }
 

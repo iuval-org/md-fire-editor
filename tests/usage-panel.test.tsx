@@ -16,7 +16,7 @@ import { rejectionMessage } from '../src/lib/proxy'
 
 // The panel imports the credit list, which imports `db`; the proxy imports
 // `auth`. Neither is used here: the wall text is what this file asserts.
-vi.mock('../src/firebase', () => ({ auth: null, db: null }))
+vi.mock('../src/firebase', () => ({ auth: null, db: null, getAppCheckToken: async () => null }))
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 

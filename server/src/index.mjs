@@ -1,7 +1,12 @@
 // Punto de entrada de Cloud Run: cablea el store real, la verificación de ID
 // tokens y el MoR. Todo lo demás (core, http) es inyectable y testeable.
 import http from 'node:http'
-import { setSubscriptionClaim, verifyFirebaseIdToken } from './auth.mjs'
+import { createGcsBlobStore } from './attachments.mjs'
+import {
+  setSubscriptionClaim,
+  verifyFirebaseAppCheckToken,
+  verifyFirebaseIdToken,
+} from './auth.mjs'
 import { createFirestoreStore } from './firestore.mjs'
 import { CREDIT_PACKS } from './core.mjs'
 import { METRIC_EVENTS_PER_MINUTE, createProxyHandler } from './http.mjs'
@@ -53,6 +58,17 @@ try {
 
 const store = await createFirestoreStore()
 
+let blobStore = null
+const bucketName = process.env.STORAGE_BUCKET || process.env.FIREBASE_STORAGE_BUCKET
+if (bucketName) {
+  try {
+    const { getStorage } = await import('firebase-admin/storage')
+    blobStore = createGcsBlobStore(getStorage().bucket(bucketName))
+  } catch (error) {
+    console.warn(`attachments deshabilitados: ${error.message}`)
+  }
+}
+
 // Techo antiabuso por minuto de las operaciones cubiertas por el plan: en
 // memoria del proceso (no cuesta lecturas) y se limpia solo.
 const subscriptionLimiter = createSubscriptionLimiter()
@@ -66,7 +82,9 @@ setInterval(() => {
 
 const handler = createProxyHandler({
   store,
+  blobStore,
   verifyIdToken: verifyFirebaseIdToken,
+  verifyAppCheckToken: verifyFirebaseAppCheckToken,
   checkout,
   setClaim: setSubscriptionClaim,
   subscriptionLimiter,

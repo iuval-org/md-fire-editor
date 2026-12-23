@@ -49,6 +49,11 @@ export async function createFirestoreStore() {
       return snap.exists ? snap.data() : null
     },
 
+    async listCollection(path) {
+      const snap = await db.collection(path).get()
+      return snap.docs.map((doc) => doc.data())
+    },
+
     /** Cuántos documentos tienen `field >= value`, sin leerlos (agregación). */
     async countSince(path, field, value) {
       const snap = await db.collection(path).where(field, '>=', value).count().get()

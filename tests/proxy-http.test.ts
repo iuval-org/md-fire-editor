@@ -82,6 +82,7 @@ async function start(seed: Record<string, unknown> = {}, options: Record<string,
       }
       return null
     },
+    verifyAppCheckToken: async (token: string) => (token === 'valid-appcheck' ? { appId: 'web' } : null),
     checkout,
     now: () => now,
     allowedOrigins: ['https://app.test'],
@@ -101,9 +102,9 @@ afterEach(async () => {
   expect(address).not.toBeNull()
 })
 
-// `post` y `del` hablan como la app web; `unmarked` es un cliente a mano o el
-// escritorio, que no mandan la marca.
-const WEB = { 'X-FireMD-Client': 'web' }
+// `post` y `del` hablan como la app web (marca + token de App Check verificado);
+// `unmarked` es un cliente a mano o el escritorio, que no mandan la marca.
+const WEB = { 'X-FireMD-Client': 'web', 'X-Firebase-AppCheck': 'valid-appcheck' }
 
 const post = (path: string, body: unknown, token = 'good', headers: Record<string, string> = {}) =>
   fetch(`${base}${path}`, {
@@ -670,10 +671,73 @@ describe('suscripción individual por HTTP (D15)', () => {
     expect(await web.json()).toMatchObject({ ok: true, subscribed: true })
   })
 
-  it('el preflight de CORS admite la marca web', async () => {
+  it('X-FireMD-Client: web sin App Check válido cae al pool de agente y devuelve 402 al tope', async () => {
+    await start({
+      'notes/n1/body/main': { markdown: 'hola' },
+      'allowance/owner': { storageBytes: 4 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: 700 },
+      'credits/owner': { balanceUsd: 0 },
+    })
+
+    // Sin token de App Check: falsificar el header no abre el pool humano ni el plan D15.
+    const noAppCheck = await unmarked(
+      'POST',
+      '/v1/notes/n1/body',
+      { opId: 'op_spoof_web_001', body: { markdown: 'spoof' } },
+      'sub',
+      { 'Content-Type': 'application/json', 'X-FireMD-Client': 'web' }
+    )
+    expect(noAppCheck.status).toBe(402)
+    expect(await noAppCheck.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+
+    // Token de App Check inválido: mismo rechazo.
+    const badAppCheck = await unmarked(
+      'POST',
+      '/v1/notes/n1/body',
+      { opId: 'op_spoof_web_002', body: { markdown: 'spoof' } },
+      'sub',
+      { 'Content-Type': 'application/json', 'X-FireMD-Client': 'web', 'X-Firebase-AppCheck': 'forged' }
+    )
+    expect(badAppCheck.status).toBe(402)
+    expect(await badAppCheck.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+
+    // DELETE falsificado sin App Check tampoco evade la cuota ni borra la nota.
+    const delSpoof = await unmarked(
+      'DELETE',
+      '/v1/notes/n1',
+      undefined,
+      'sub',
+      { 'X-FireMD-Client': 'web' }
+    )
+    expect(delSpoof.status).toBe(402)
+    expect(await delSpoof.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+    expect(store.docs.has('notes/n1')).toBe(true)
+
+    // El mismo usuario desde la web real (con App Check válido) sigue pasando.
+    const realWeb = await post('/v1/notes/n1/body', { opId: 'op_real_web_001', body: { markdown: 'ok' } }, 'sub')
+    expect(realWeb.status).toBe(200)
+    expect(await realWeb.json()).toMatchObject({ ok: true, subscribed: true })
+  })
+
+  it('sin verificador de App Check configurado falla cerrado hacia agente', async () => {
+    await start(
+      {
+        [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: 700 },
+        'credits/owner': { balanceUsd: 0 },
+      },
+      { verifyAppCheckToken: null }
+    )
+    const response = await post('/v1/notes/n1/blocks', { opId: 'op_no_verifier1', block }, 'sub')
+    expect(response.status).toBe(402)
+    expect(await response.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+  })
+
+  it('el preflight de CORS admite la marca web y App Check', async () => {
     await start()
     const response = await fetch(`${base}/v1/notes/n1`, { method: 'OPTIONS' })
-    expect(response.headers.get('access-control-allow-headers')).toContain('X-FireMD-Client')
+    const allowed = response.headers.get('access-control-allow-headers') ?? ''
+    expect(allowed).toContain('X-FireMD-Client')
+    expect(allowed).toContain('X-Firebase-AppCheck')
   })
 
   it('expone mode: free para cuentas gratis y mode: live para pagas y admin (D1)', async () => {

@@ -1,0 +1,47 @@
+A  note created under firestore.rules, title stored as 72 chars of ciphertext
+A  body saved by the proxy: ok=true state=free opsUsed=3
+A  3 encrypted blocks written, 2 folded into an encrypted snapshot the server cannot read
+A  content key granted to the agent public key (delivered over loopback, not Firestore)
+G  agent read 69 chars with a granted key and no passphrase
+G  agent appended a line and wrote it back through the proxy with expectedVersion
+B  Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/149.0.7827.55 Safari/537.36
+PASS  second device decrypts the title
+PASS  second device decrypts the body, including the agent edit
+PASS  second device rebuilds the Yjs document from snapshot + tail
+PASS  a wrong passphrase is rejected
+PASS  a flipped ciphertext byte is rejected
+PASS  ciphertext served as another note is rejected
+PASS  Rust reads the same bytes by passphrase and by grant
+PASS  operator dump (10 documents) holds no secret phrase
+PASS  requests sent by device A hold no secret phrase
+PASS  control: the search finds every phrase as text and in base64
+PASS  control: the same search does find a plaintext note
+
+What the operator still sees for this note (note document):
+  access, aclSource, createdAt, folderId, markdownBytes, memberIds, ownerId, roles, tags, title, updatedAt, version
+
+Limits of the current proxy on ciphertext (header excluded):
+  300-char ASCII title  -> 440 chars -> invalid-title
+  250,000 B body, no gzip  -> 333381 chars -> accepted
+  600,000 B canvas, no gzip -> 800045 chars -> invalid-markdown-length
+
+Stored size against plaintext, real Markdown from this repo:
+  docs/proxy.md                   27138 B  no gzip 1.33x  gzip 0.55x
+  docs/prepaid-usage-model.md     47659 B  no gzip 1.33x  gzip 0.53x
+  docs/pricing.md                 28143 B  no gzip 1.33x  gzip 0.55x
+  README.md                       30269 B  no gzip 1.33x  gzip 0.58x
+  docs/sync-algorithms.md         21178 B  no gzip 1.34x  gzip 0.60x
+  docs/roadmap.md                 17463 B  no gzip 1.34x  gzip 0.60x
+
+Client CPU in the browser, median ms:
+  PBKDF2-SHA256 600k (once per unlock)             229.5
+  seal 1,000 Yjs updates of 120 B (1 per flush)    15.3
+  gzip + seal a 171855 B body (per save)           6.3
+  open + gunzip the same body (per note open)      1.6
+  open 1,000 titles (cold sidebar)                 10
+
+Side finding: direct owner write to body/main under the current rules
+  body never saved by the proxy -> accepted
+  body last saved by the proxy  -> rejected (403)
+
+All claims hold

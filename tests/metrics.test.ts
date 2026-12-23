@@ -23,6 +23,7 @@ import { EVENTS, planStateForAnalytics } from '../src/lib/analytics'
 vi.mock('../src/firebase', () => ({
   db: null,
   auth: { currentUser: { getIdToken: async () => 'user-tok' } },
+  getAppCheckToken: async () => 'valid-appcheck',
 }))
 
 const DAY = '2026-12-21'
@@ -626,6 +627,7 @@ describe('eventos por HTTP', () => {
         claims: options.claims,
         token,
       }),
+      verifyAppCheckToken: async (token: string) => (token === 'valid-appcheck' ? { appId: 'web' } : null),
       logger: { error: () => undefined },
       ...options,
     })
@@ -662,7 +664,7 @@ describe('eventos por HTTP', () => {
       { opId: 'op_route0001', block: block() },
       {
         ...(source ? { 'X-Firemd-Source': source } : {}),
-        ...(web ? { 'X-FireMD-Client': 'web' } : {}),
+        ...(web ? { 'X-FireMD-Client': 'web', 'X-Firebase-AppCheck': 'valid-appcheck' } : {}),
       }
     )
     expect(response.status).toBe(402)

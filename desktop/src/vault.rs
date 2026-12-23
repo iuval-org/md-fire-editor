@@ -41,6 +41,56 @@ pub fn safe_name(name: &str, fallback: &str) -> String {
     }
 }
 
+/// Nombre seguro para un adjunto binario: rechaza `.`, `..` y nombres con
+/// punto inicial para evitar escribir en un directorio o archivo oculto.
+pub fn safe_attachment_name(name: &str, hash: &str) -> String {
+    let fallback = &hash[..hash.len().min(12)];
+    let fallback = if fallback.is_empty() {
+        "attachment"
+    } else {
+        fallback
+    };
+    let cleaned = safe_name(name, fallback);
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." || cleaned.starts_with('.') {
+        fallback.to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Ruta `attachments/<nombre>` sin colisiones: si otro adjunto con distinto
+/// hash ya tomó el nombre, añade `-<hash8>` antes de la extensión.
+pub fn deduped_attachment_path(
+    base_name: &str,
+    hash: &str,
+    claimed_by_hash: &mut BTreeMap<String, String>,
+) -> String {
+    let base_rel = format!("attachments/{base_name}");
+    let base_key = base_rel.to_lowercase();
+    if let Some(existing) = claimed_by_hash.get(&base_key) {
+        if existing == hash {
+            return base_rel;
+        }
+        let short = &hash[..hash.len().min(8)];
+        let deduped_name = match base_name.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() => format!("{stem}-{short}.{ext}"),
+            _ => format!("{base_name}-{short}"),
+        };
+        let deduped_rel = format!("attachments/{deduped_name}");
+        claimed_by_hash.insert(deduped_rel.to_lowercase(), hash.to_string());
+        return deduped_rel;
+    }
+    claimed_by_hash.insert(base_key, hash.to_string());
+    base_rel
+}
+
+/// SHA-256 hexadecimal completo de un adjunto binario (64 hex).
+pub fn bytes_sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// `<nota>.conflicto-AAAAAMMDDHHMM.md` al lado del original.
 pub fn conflict_path(path: &str, stamp: &str) -> String {
     match path.rsplit_once('.') {
@@ -149,11 +199,26 @@ fn default_version() -> u32 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentManifestEntry {
+    #[serde(rename = "noteId")]
+    pub note_id: String,
+    #[serde(rename = "noteIds", default, skip_serializing_if = "Vec::is_empty")]
+    pub note_ids: Vec<String>,
+    pub hash: String,
+    pub path: String,
+    pub bytes: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mtime: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     #[serde(default = "default_version")]
     pub version: u32,
     #[serde(default)]
     pub files: BTreeMap<String, ManifestEntry>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attachments: BTreeMap<String, AttachmentManifestEntry>,
 }
 
 impl Default for Manifest {
@@ -161,6 +226,7 @@ impl Default for Manifest {
         Self {
             version: 1,
             files: BTreeMap::new(),
+            attachments: BTreeMap::new(),
         }
     }
 }
@@ -203,12 +269,20 @@ pub fn write_manifest(root: &Path, manifest: &Manifest) -> Result<()> {
 /// Archivos sincronizables: `.md` y `.canvas`, nunca dentro de carpetas ocultas.
 pub fn list_markdown(root: &Path) -> Result<Vec<String>> {
     let mut found = Vec::new();
-    walk(root, root, &mut found)?;
+    walk(root, root, &mut found, is_syncable)?;
     found.sort();
     Ok(found)
 }
 
-fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) -> Result<()> {
+/// Adjuntos binarios sincronizables (imágenes, PDFs), nunca dentro de carpetas ocultas.
+pub fn list_attachments(root: &Path) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    walk(root, root, &mut found, is_attachment)?;
+    found.sort();
+    Ok(found)
+}
+
+fn walk(dir: &Path, base: &Path, out: &mut Vec<String>, predicate: fn(&str) -> bool) -> Result<()> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(_) => return Ok(()),
@@ -224,8 +298,8 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) -> Result<()> {
             Err(_) => continue,
         };
         if file_type.is_dir() {
-            walk(&path, base, out)?;
-        } else if is_syncable(&name) {
+            walk(&path, base, out, predicate)?;
+        } else if predicate(&name) {
             if let Ok(relative) = path.strip_prefix(base) {
                 out.push(to_slash(relative));
             }
@@ -237,6 +311,40 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) -> Result<()> {
 pub fn is_syncable(name: &str) -> bool {
     let lower = name.to_lowercase();
     lower.ends_with(".md") || lower.ends_with(".canvas")
+}
+
+pub fn is_attachment(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    [
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".bmp", ".ico", ".pdf",
+    ]
+    .iter()
+    .any(|ext| lower.ends_with(ext))
+}
+
+pub fn mime_for_attachment(name: &str) -> &'static str {
+    let lower = name.to_lowercase();
+    if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".avif") {
+        "image/avif"
+    } else if lower.ends_with(".svg") {
+        "image/svg+xml"
+    } else if lower.ends_with(".bmp") {
+        "image/bmp"
+    } else if lower.ends_with(".ico") {
+        "image/x-icon"
+    } else if lower.ends_with(".pdf") {
+        "application/pdf"
+    } else {
+        "application/octet-stream"
+    }
 }
 
 /// Un `.conflicto-…` es trabajo local sin resolver: no se sube como nota nueva.

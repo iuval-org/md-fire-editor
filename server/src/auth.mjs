@@ -1,19 +1,43 @@
-// Verificación del ID token de Firebase. Dinámico para que el core no dependa
-// del SDK: los tests inyectan un verificador falso.
+// Verificación del ID token y App Check de Firebase. Dinámico para que el core
+// no dependa del SDK: los tests inyectan verificadores falsos.
 let auth = null
+let appCheck = null
 
-async function adminAuth() {
-  if (auth) return auth
+async function adminApp() {
   const { applicationDefault, getApps, initializeApp } = await import('firebase-admin/app')
-  const { getAuth } = await import('firebase-admin/auth')
   if (!getApps().length) {
     initializeApp({
       credential: applicationDefault(),
       ...(process.env.GOOGLE_CLOUD_PROJECT ? { projectId: process.env.GOOGLE_CLOUD_PROJECT } : {}),
     })
   }
+}
+
+async function adminAuth() {
+  if (auth) return auth
+  await adminApp()
+  const { getAuth } = await import('firebase-admin/auth')
   auth = getAuth()
   return auth
+}
+
+async function adminAppCheck() {
+  if (appCheck) return appCheck
+  await adminApp()
+  const { getAppCheck } = await import('firebase-admin/app-check')
+  appCheck = getAppCheck()
+  return appCheck
+}
+
+export async function verifyFirebaseAppCheckToken(token) {
+  if (typeof token !== 'string' || !token) return null
+  const service = await adminAppCheck()
+  try {
+    const result = await service.verifyToken(token)
+    return result?.appId ? result : null
+  } catch {
+    return null
+  }
 }
 
 export async function verifyFirebaseIdToken(token) {

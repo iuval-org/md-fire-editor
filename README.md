@@ -18,6 +18,8 @@ que una persona y gasta pocos tokens.
 - **Privacidad:** **sin cifrado de extremo a extremo (E2EE), por diseño**: las reglas de carpeta
   y los agentes necesitan leer el contenido. En su lugar hay permisos por carpeta y por nota que
   el servidor aplica en cada operación y revocación inmediata. La landing lo dice explícitamente.
+  Qué costaría ofrecer carpetas cifradas está investigado en
+  [`docs/encryption-plan.md`](docs/encryption-plan.md).
 
 Por dentro: notas en Firestore, CRDT (Yjs), login con Google, PWA instalable y fallback offline.
 

@@ -1,5 +1,10 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app'
-import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check'
+import {
+  getToken,
+  initializeAppCheck,
+  ReCaptchaEnterpriseProvider,
+  type AppCheck,
+} from 'firebase/app-check'
 import {
   browserLocalPersistence,
   browserPopupRedirectResolver,
@@ -64,6 +69,8 @@ function deferredPopupResolver(): PopupRedirectResolver | undefined {
 let app: FirebaseApp | null = null
 let authInstance: Auth | null = null
 let dbInstance: ReturnType<typeof initializeFirestore> | null = null
+let appCheckInstance: AppCheck | null = null
+let startAppCheckFn: (() => void) | null = null
 
 try {
   if (firebaseConfig.apiKey && firebaseConfig.projectId) {
@@ -136,9 +143,9 @@ try {
     const appCheckKey = import.meta.env.VITE_APPCHECK_SITE_KEY as string | undefined
     const appCheckEnforced = import.meta.env.VITE_APPCHECK_ENFORCE === 'true'
     const startAppCheck = () => {
-      if (!appCheckKey) return
+      if (appCheckInstance || !appCheckKey) return
       try {
-        initializeAppCheck(createdApp, {
+        appCheckInstance = initializeAppCheck(createdApp, {
           provider: new ReCaptchaEnterpriseProvider(appCheckKey),
           isTokenAutoRefreshEnabled: true,
         })
@@ -148,6 +155,7 @@ try {
       }
     }
     if (appCheckKey) {
+      startAppCheckFn = startAppCheck
       if (appCheckEnforced) {
         startAppCheck()
       } else {
@@ -177,6 +185,22 @@ try {
 
 export const auth = authInstance
 export const db = dbInstance
+
+/**
+ * Token de App Check para autenticar `X-FireMD-Client: web` ante el proxy.
+ * Si App Check aún no arrancó (esperando `scheduleAppCheck`), se inicia acá
+ * para que la primera escritura web no caiga al pool de agente.
+ */
+export async function getAppCheckToken(): Promise<string | null> {
+  if (!appCheckInstance) startAppCheckFn?.()
+  if (!appCheckInstance) return null
+  try {
+    const result = await getToken(appCheckInstance, false)
+    return result?.token || null
+  } catch {
+    return null
+  }
+}
 
 export function isFirebaseReady(): boolean {
   return !!app && !!auth && !!db

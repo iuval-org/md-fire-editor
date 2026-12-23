@@ -22,6 +22,18 @@ export function createMemoryStore(seed = {}) {
     async readDoc(path) {
       return docs.has(path) ? structuredClone(docs.get(path)) : null
     },
+    /** Lista los documentos hijos directos de una colección (adjuntos de una nota). */
+    async listCollection(path) {
+      const prefix = `${path}/`
+      const out = []
+      for (const [key, data] of docs.entries()) {
+        if (!key.startsWith(prefix)) continue
+        const rest = key.slice(prefix.length)
+        if (!rest.includes('/')) out.push(structuredClone(data))
+      }
+      return out
+    },
+
     /** Cuántos documentos directos de la colección tienen `field >= value`. */
     async countSince(path, field, value) {
       const prefix = `${path}/`
@@ -45,8 +57,12 @@ export function createMemoryStore(seed = {}) {
     },
     async runTransaction(fn) {
       const view = new Map([...docs].map(([path, data]) => [path, structuredClone(data)]))
+      // Igual que Firestore: una lectura después de una escritura es un error. Sin
+      // esto el core pasaba los tests con un orden que en producción falla.
+      let wrote = false
       const tx = {
         async get(path) {
+          if (wrote) throw new Error(`transacción: lectura de ${path} después de una escritura`)
           if (!view.has(path)) return null
           const data = structuredClone(view.get(path))
           if (data && typeof data === 'object' && data.updatedAt !== undefined) {
@@ -58,6 +74,7 @@ export function createMemoryStore(seed = {}) {
           return data
         },
         set(path, data, opts) {
+          wrote = true
           const entries = Object.entries(data).filter(([, value]) => value !== DELETE_FIELD)
           if (opts?.merge) {
             const next = { ...structuredClone(view.get(path) ?? {}) }
@@ -69,10 +86,12 @@ export function createMemoryStore(seed = {}) {
         },
         /** Suma sin leer; mismos mapas anidados que `FieldValue.increment`. */
         increment(path, deltas, fields = {}) {
+          wrote = true
           const next = { ...structuredClone(view.get(path) ?? {}), ...structuredClone(fields) }
           view.set(path, addDeltas(next, deltas))
         },
         delete(path) {
+          wrote = true
           view.delete(path)
         },
         newId() {

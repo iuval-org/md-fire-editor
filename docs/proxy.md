@@ -80,14 +80,19 @@ sync de escritorio (D4/D16) **no** usa el plan: su push cuenta en el pool de aut
 |---|---|---|
 | token con claim `agent: true` o proveedor `anonymous` | `agentOps` | no |
 | `X-FireMD-Actor: agent` o `actor: "agent"` (CLI/MCP) | `agentOps` | no |
-| `X-FireMD-Client: web` (la app web) | `humanOps` | sí |
+| `X-FireMD-Client: web` + `X-Firebase-AppCheck` válido (la app web) | `humanOps` | sí |
+| `X-FireMD-Client: web` sin token de App Check válido | `agentOps` | no |
 | sin marca (scripts propios, escritorio) | `agentOps` | no |
 
-La primera fila que coincide manda. `X-FireMD-Client` clasifica, no autentica: un cliente que
-la falsifica con el token de una persona pasa por web. Eso solo lo cierra App Check (§9).
+La primera fila que coincide manda. La marca `X-FireMD-Client: web` solo cuenta como humana
+cuando viene acompañada de un token de Firebase App Check verificado por el servidor
+(`getAppCheck().verifyToken`). Sin token válido (o si el verificador no está configurado), el
+proxy falla cerrado al pool `agentOps` y no aplica el plan D15.
 
-**Orden de despliegue**: primero Hosting, después el proxy. Una pestaña con el bundle anterior
-no manda la marca y consume el pool de agente hasta que se recarga.
+**Orden de despliegue**: primero Hosting compilado con `VITE_APPCHECK_SITE_KEY` (para que la
+web mande `X-FireMD-Client: web` y `X-Firebase-AppCheck`), después el proxy. Una pestaña con
+el bundle anterior o un navegador que bloquee reCAPTCHA Enterprise no manda token válido y
+consume el pool de agente hasta que se recarga o desbloquea.
 
 **Storage sobre 100 MB.** El muro es de la cuenta **sin saldo**: con `balanceUsd > 0` (no
 vencido) la escritura que cruza pasa y el stock sigue subiendo, porque el storage es un
@@ -273,6 +278,7 @@ Variables:
 |---|---|
 | `GOOGLE_CLOUD_PROJECT` | proyecto de Firestore (o el default de Cloud Run) |
 | `ALLOWED_ORIGINS` | lista separada por comas para CORS. La app llama por `/api` en su mismo origen (rewrite de Hosting), así que sólo hace falta para llamadas directas a la URL de Cloud Run |
+| `STORAGE_BUCKET` | bucket de los adjuntos (`md-sync-app.firebasestorage.app`). Sin él, las rutas de adjuntos responden 503 |
 | `POLAR_ACCESS_TOKEN` | OAT de Polar (`polar_oat_…`), scope `checkouts:write` (E6) |
 | `POLAR_CUSTOM_PRODUCT_ID` | producto "Firemd Credits" con precio libre (`custom`, mínimo $5) |
 | `POLAR_PRODUCT_5/20` | opcional: un producto por pack, si algún día se vuelve a precios fijos |
@@ -284,6 +290,19 @@ Variables:
 La service account necesita `roles/datastore.user` y `roles/firebaseauth.viewer`, y para
 escribir el Custom Claim del plan (`setCustomUserClaims`) también
 `roles/firebaseauth.admin`.
+
+Para los adjuntos necesita además `roles/storage.objectAdmin` sobre el bucket. El bucket es
+privado: sólo entra el proxy, que revisa los permisos de la nota y la cuota.
+
+```bash
+gcloud storage buckets update gs://md-sync-app.firebasestorage.app --public-access-prevention
+gcloud storage buckets add-iam-policy-binding gs://md-sync-app.firebasestorage.app \
+  --member=serviceAccount:<service-account-del-proxy> --role=roles/storage.objectAdmin
+firebase deploy --only storage --project md-sync-app   # storage.rules: niega todo a los clientes
+```
+
+`storage.rules` no frena al proxy (usa el Admin SDK). `npm run deploy` no la incluye: hay
+que desplegarla a mano si cambia.
 
 ### 5.1 Provisionar el MoR (Polar)
 
@@ -492,11 +511,10 @@ Controles activos en el proxy (ticket #20):
 3. **Compilar la web con `VITE_APPCHECK_ENFORCE=true`**: en `src/firebase.ts`, esto saltea
    `onAuthStateChanged` y `scheduleAppCheck` e inicializa App Check en el arranque, antes
    del primer request a Auth/Firestore.
-4. **Verificación opcional en el proxy**: si se requiere proteger el proxy además de
-   Firestore, validar `X-Firebase-AppCheck` con `getAppCheck().verifyToken(token)` para
-   tráfico web, manteniendo autenticación/rate-limit propios para CLI/Desktop.
-   Es también lo que vuelve infalsificable la marca `X-FireMD-Client: web` (§2): sin token
-   válido, el pedido pasa a contar como automatización.
+4. **Verificación de App Check en el proxy (activa para `actor: 'human'`)**: el proxy valida
+   `X-Firebase-AppCheck` con `getAppCheck().verifyToken(token)` cuando el cliente pide
+   `X-FireMD-Client: web`. Sin token válido el pedido falla cerrado al pool `agentOps` (sin
+   plan D15), manteniendo autenticación/rate-limit propios para CLI/Desktop.
 5. **Confirmar en consola y activar *enforced***: comprobar que el tráfico web sin token en
    modo *monitor* sea ~0% y pasar Firestore (y luego Identity Toolkit si CLI/Desktop ya no
    lo usan directo) a *enforced*.
