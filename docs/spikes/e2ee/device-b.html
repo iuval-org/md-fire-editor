@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Spike #27: second device</title>
+<script type="importmap">
+  { "imports": { "yjs": "/node_modules/yjs/dist/yjs.mjs", "lib0/": "/node_modules/lib0/" } }
+</script>
+<script type="module">
+  // Device B: a real browser with a fresh profile. It gets the account session and
+  // the passphrase the user types; every key comes from what Firestore serves it.
+  import * as Y from 'yjs'
+  import { aesKey, fromB64, open, passphraseKey, randomKey, seal, unlock, unpackBody } from '/envelope.mjs'
+
+  const text = (bytes) => new TextDecoder().decode(bytes)
+  const fails = (promise) => promise.then(() => false, () => true)
+  const median = (list) => list.sort((a, b) => a - b)[Math.floor(list.length / 2)]
+  async function time(runs, fn) {
+    const all = []
+    for (let i = 0; i < runs; i++) {
+      const start = performance.now()
+      await fn()
+      all.push(performance.now() - start)
+    }
+    return Number(median(all).toFixed(3))
+  }
+
+  async function run() {
+    const io = await (await fetch('/session.json')).json()
+    const get = async (path) => {
+      const response = await fetch(`${io.firestore}/${path}`, { headers: { Authorization: `Bearer ${io.token}` } })
+      if (!response.ok) throw new Error(`${path}: ${response.status}`)
+      return response.json()
+    }
+    const { noteId } = io
+    const note = (await get(`notes/${noteId}`)).fields
+    const { header, bytes } = unpackBody((await get(`notes/${noteId}/body/main`)).fields.markdown.stringValue)
+    const key = await unlock(io.passphrase, header, noteId)
+
+    const doc = new Y.Doc()
+    const manifest = (await get(`notes/${noteId}/collab/manifest`)).fields
+    Y.applyUpdate(doc, await open(key, fromB64(manifest.snapshot.stringValue), `${noteId}/snapshot`))
+    const tail = (await get(`notes/${noteId}/updates`)).documents ?? []
+    for (const block of tail) {
+      Y.applyUpdate(doc, await open(key, fromB64(block.fields.data.stringValue), `${noteId}/update`))
+    }
+
+    const flipped = bytes.slice()
+    flipped[flipped.length - 20] ^= 1
+    const ck = await aesKey(randomKey())
+    const typed = crypto.getRandomValues(new Uint8Array(120))
+    const large = new TextEncoder().encode(io.corpus)
+    const sealedLarge = await seal(ck, large, 'x', { gzip: true })
+    const title = await seal(ck, new TextEncoder().encode('A note title of ordinary length'), 'x')
+    return {
+      userAgent: navigator.userAgent,
+      title: text(await open(key, fromB64(note.title.stringValue), `${noteId}/title`)),
+      markdown: text(await open(key, bytes, `${noteId}/body`)),
+      collab: doc.getText('t').toString(),
+      tailBlocks: tail.length,
+      rejects: {
+        wrongPassphrase: await fails(unlock(`${io.passphrase}x`, header, noteId)),
+        flippedByte: await fails(open(key, flipped, `${noteId}/body`)),
+        servedAsAnotherNote: await fails(open(key, bytes, 'another-note/body')),
+      },
+      ms: {
+        'PBKDF2-SHA256 600k (once per unlock)': await time(5, () => passphraseKey('x', fromB64(header.salt))),
+        'seal 1,000 Yjs updates of 120 B (1 per flush)': await time(5, async () => {
+          for (let i = 0; i < 1000; i++) await seal(ck, typed, 'x')
+        }),
+        [`gzip + seal a ${large.length} B body (per save)`]: await time(15, () => seal(ck, large, 'x', { gzip: true })),
+        [`open + gunzip the same body (per note open)`]: await time(15, () => open(ck, sealedLarge, 'x')),
+        'open 1,000 titles (cold sidebar)': await time(5, () =>
+          Promise.all(Array.from({ length: 1000 }, () => open(ck, title, 'x')))
+        ),
+      },
+    }
+  }
+  run()
+    .catch((error) => ({ error: `${error.name}: ${error.message}` }))
+    .then((result) => fetch('/result', { method: 'POST', body: JSON.stringify(result) }))
+</script>
