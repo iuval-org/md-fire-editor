@@ -101,6 +101,9 @@ export const docPath = {
   noteBlocks: (noteId) => `notes/${noteId}/updates`,
   notePresence: (noteId) => `notes/${noteId}/presence`,
   noteManifest: (noteId) => `notes/${noteId}/collab/manifest`,
+  noteAttachment: (noteId, hash) => `notes/${noteId}/attachments/${hash}`,
+  noteAttachments: (noteId) => `notes/${noteId}/attachments`,
+  attachmentMeta: (ownerUid, hash) => `attachmentMeta/${ownerUid}_${hash}`,
   admin: (uid) => `admins/${uid}`,
   allowance: (uid) => `allowance/${uid}`,
   allowanceDay: (uid, day) => `allowance/${uid}/days/${day}`,
@@ -819,7 +822,7 @@ export function aggregateStorage(entries) {
  * escribir la nota, no hacer desaparecer el documento de otro.
  */
 export async function deleteNoteOperation(store, input) {
-  const { senderUid, noteId } = input ?? {}
+  const { senderUid, noteId, blobStore = null } = input ?? {}
   if (!senderUid) return failure(401, 'unauthenticated')
   if (typeof noteId !== 'string' || !noteId) return failure(400, 'missing-note')
   if (!NOTE_ID.test(noteId)) return failure(400, 'invalid-note')
@@ -857,13 +860,47 @@ export async function deleteNoteOperation(store, input) {
     return { ok: true, id: noteId, kind: 'delete', idempotent: false, deleted: true, freedBytes }
   })
 
-  // El log y la presencia son N documentos (un log Yjs llega a cientos): se
-  // vacían después del commit. Si eso falla, lo que queda es documentación
-  // colgada cuyo padre ya no existe — nadie la puede leer, no la cuenta el stock
-  // y revertir el borrado por eso sería peor.
-  if (result?.ok && result.deleted && typeof store.deleteCollection === 'function') {
-    for (const collection of [docPath.noteBlocks(noteId), docPath.notePresence(noteId)]) {
-      await store.deleteCollection(collection).catch(() => undefined)
+  // El log, presencia y adjuntos son N documentos: se vacían después del commit.
+  if (result?.ok && result.deleted) {
+    if (typeof store.listCollection === 'function') {
+      const links = await store.listCollection(docPath.noteAttachments(noteId)).catch(() => [])
+      for (const link of links) {
+        if (!link?.hash) continue
+        const ownerUid = link.ownerUid ?? senderUid
+        const freed = await store.runTransaction(async (tx) => {
+          const metaPath = docPath.attachmentMeta(ownerUid, link.hash)
+          const meta = await tx.get(metaPath)
+          if (!meta) return null
+          const refCount = Math.max(0, Number(meta.refCount ?? 1)) - 1
+          if (refCount <= 0) {
+            const bytes = Math.max(0, Number(meta.bytes ?? link.bytes ?? 0))
+            // La lectura va antes del borrado: Firestore rechaza un `get` después
+            // de una escritura y el `catch` de abajo se tragaba ese error.
+            const allowance = (await tx.get(docPath.allowance(ownerUid))) ?? {}
+            tx.delete(metaPath)
+            const before = Math.max(0, Number(allowance.storageBytes ?? 0))
+            tx.set(docPath.allowance(ownerUid), { storageBytes: Math.max(0, before - bytes) }, { merge: true })
+            return { ownerUid, hash: link.hash, bytes }
+          }
+          tx.set(metaPath, { refCount }, { merge: true })
+          return null
+        }).catch(() => null)
+        if (freed) {
+          result.freedBytes += freed.bytes
+          if (blobStore) {
+            await blobStore.delete(`attachments/${freed.ownerUid}/${freed.hash}`).catch(() => undefined)
+          }
+        }
+      }
+    }
+    if (typeof store.deleteCollection === 'function') {
+      for (const collection of [
+        docPath.noteBlocks(noteId),
+        docPath.notePresence(noteId),
+        docPath.noteAttachments(noteId),
+      ]) {
+        await store.deleteCollection(collection).catch(() => undefined)
+      }
     }
   }
 

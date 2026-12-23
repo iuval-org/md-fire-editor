@@ -2,6 +2,13 @@
 // request/response falsos o con el servidor HTTP real.
 import { applySubscriptionEvent, activateTeamSubscription, creditTopUp, linkTeamPayer } from './billing.mjs'
 import {
+  MAX_ATTACHMENT_BYTES,
+  deleteAttachmentOperation,
+  getAttachmentOperation,
+  listAttachmentsOperation,
+  uploadAttachmentOperation,
+} from './attachments.mjs'
+import {
   MAX_TOP_UP_USD,
   MIN_TOP_UP_USD,
   deleteNoteOperation,
@@ -20,9 +27,30 @@ const MAX_METRIC_BODY_BYTES = 4096
 /** Un cliente sano manda uno o dos por sesión; más que esto es un bucle. */
 export const METRIC_EVENTS_PER_MINUTE = 10
 
+/** Lo único que el navegador puede mostrar desde este origen: mapas de bits. */
+const INLINE_ATTACHMENT_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/bmp',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+])
+
+/** `filename*` (RFC 5987): `encodeURIComponent` deja pasar cuatro que no van. */
+function encodeFileName(name) {
+  return encodeURIComponent(String(name).toWellFormed()).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+  )
+}
+
 const CORS_HEADERS = {
   'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Op-Id, X-Firemd-Source',
+  'Access-Control-Allow-Headers':
+    'Authorization, Content-Type, X-Op-Id, X-Attachment-Name, X-Firemd-Source',
   'Access-Control-Max-Age': '600',
 }
 
@@ -61,6 +89,10 @@ class HttpError extends Error {
 }
 
 export function readBody(req, limit = MAX_BODY_BYTES) {
+  return readRawBody(req, limit).then((buf) => buf.toString('utf8'))
+}
+
+export function readRawBody(req, limit = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = []
     let size = 0
@@ -73,7 +105,7 @@ export function readBody(req, limit = MAX_BODY_BYTES) {
       }
       chunks.push(chunk)
     })
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('end', () => resolve(Buffer.concat(chunks)))
     req.on('error', () => reject(new HttpError(400, 'body-read-failed')))
   })
 }
@@ -110,6 +142,7 @@ function sendOperation(res, result, cors) {
 
 export function createProxyHandler({
   store,
+  blobStore = null,
   verifyIdToken,
   checkout = null,
   now = () => new Date(),
@@ -215,6 +248,96 @@ export function createProxyHandler({
         })
         json(res, 200, account, cors)
         return
+      }
+
+      const attachmentItemRoute = /^\/v1\/notes\/([^/]+)\/attachments\/([^/]+)$/.exec(path)
+      if (attachmentItemRoute) {
+        const noteId = decodeURIComponent(attachmentItemRoute[1])
+        const hash = decodeURIComponent(attachmentItemRoute[2])
+        if (req.method === 'GET') {
+          const result = await getAttachmentOperation(store, blobStore, {
+            senderUid: identity.uid,
+            noteId,
+            hash,
+          })
+          if (!result.ok) {
+            sendOperation(res, result, cors)
+            return
+          }
+          // Bytes ajenos servidos desde el origen de la API: sólo las imágenes de
+          // mapa de bits se muestran en la pestaña. Un PDF o un SVG pueden llevar
+          // código, así que se descargan, y nada de esto corre con este origen.
+          // La app no lo nota: baja los adjuntos con `fetch` y abre un `blob:`.
+          const inline = INLINE_ATTACHMENT_TYPES.has(result.contentType)
+          res.writeHead(200, {
+            'Content-Type': result.contentType,
+            'Content-Length': result.bytes.length,
+            'Cache-Control': 'private, max-age=31536000, immutable',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeFileName(result.name)}`,
+            ...(cors ? CORS_HEADERS : {}),
+          })
+          res.end(result.bytes)
+          return
+        }
+        if (req.method === 'DELETE') {
+          const result = await deleteAttachmentOperation(store, blobStore, {
+            senderUid: identity.uid,
+            noteId,
+            hash,
+          })
+          sendOperation(res, result, cors)
+          return
+        }
+        throw new HttpError(405, 'method-not-allowed')
+      }
+
+      const attachmentsRoute = /^\/v1\/notes\/([^/]+)\/attachments$/.exec(path)
+      if (attachmentsRoute) {
+        const noteId = decodeURIComponent(attachmentsRoute[1])
+        if (req.method === 'GET') {
+          const result = await listAttachmentsOperation(store, {
+            senderUid: identity.uid,
+            noteId,
+          })
+          sendOperation(res, result, cors)
+          return
+        }
+        if (req.method === 'POST') {
+          const contentTypeHeader = String(req.headers['content-type'] ?? '')
+          let bytes
+          let name
+          let contentType
+          if (contentTypeHeader.toLowerCase().includes('application/json')) {
+            const raw = await readBody(req, Math.ceil(MAX_ATTACHMENT_BYTES * 1.4))
+            const payload = parseJson(raw)
+            name = payload.name ?? req.headers['x-attachment-name'] ?? 'attachment'
+            contentType = payload.contentType ?? ''
+            if (typeof payload.data !== 'string' || !payload.data) {
+              throw new HttpError(400, 'invalid-attachment-data')
+            }
+            bytes = Buffer.from(payload.data, 'base64')
+          } else {
+            bytes = await readRawBody(req, MAX_ATTACHMENT_BYTES)
+            const rawHeaderName = req.headers['x-attachment-name']
+            name = typeof rawHeaderName === 'string' && rawHeaderName
+              ? decodeURIComponent(rawHeaderName)
+              : 'attachment'
+            contentType = contentTypeHeader
+          }
+          const result = await uploadAttachmentOperation(store, blobStore, {
+            senderUid: identity.uid,
+            noteId,
+            bytes,
+            name,
+            contentType,
+            now: now(),
+          })
+          sendOperation(res, result, cors)
+          return
+        }
+        throw new HttpError(405, 'method-not-allowed')
       }
 
       if (path === '/v1/admin/metrics') {
@@ -374,6 +497,7 @@ export function createProxyHandler({
         const result = await deleteNoteOperation(store, {
           senderUid: identity.uid,
           noteId,
+          blobStore,
         })
         sendOperation(res, result, cors)
         return

@@ -101,8 +101,7 @@ Un ciclo = `pull` + `push`:
 
 Límites conocidos:
 
-- Solo `.md` y `.canvas`. **No sincroniza adjuntos** (imágenes, PDFs): el modelo de datos
-  todavía no los tiene.
+- Sincroniza `.md`, `.canvas` y **adjuntos binarios** (imágenes y PDFs) cuando el proxy está configurado.
 - Borrar en un lado no borra en el otro: el pull no borra archivos locales y el push no borra
   notas remotas. Es a propósito, para no perder nada por accidente.
 - Los tags denormalizados se recalculan al subir, igual que en el CLI (en minúsculas).
