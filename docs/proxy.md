@@ -94,6 +94,12 @@ web mande `X-FireMD-Client: web` y `X-Firebase-AppCheck`), después el proxy. Un
 el bundle anterior o un navegador que bloquee reCAPTCHA Enterprise no manda token válido y
 consume el pool de agente hasta que se recarga o desbloquea.
 
+**Precondición de cuerpo, conservadora.** El `expectedUpdateTime` que manda el agente sale del
+**documento de la nota**, no del cuerpo: renombrar, mover de carpeta o cambiar un tag desde la
+web mueve ese `updateTime` y el siguiente `body` del agente recibe `409 precondition-failed`
+aunque el texto no haya cambiado. Falla cerrado a propósito (nunca pisa un cambio
+concurrente): el agente relee la nota y reintenta con el `updateTime` nuevo.
+
 **Storage sobre 100 MB.** El muro es de la cuenta **sin saldo**: con `balanceUsd > 0` (no
 vencido) la escritura que cruza pasa y el stock sigue subiendo, porque el storage es un
 stock y no un flujo. `storage-over` queda para la cuenta gratis o con el saldo vencido. El

@@ -336,16 +336,18 @@ function assertCanvasJson(text) {
 }
 
 function mapProxyError(error) {
-  if (error instanceof ProxyError) {
-    if (['E_QUOTA', 'E_ETAG', 'E_NOT_FOUND'].includes(error.code)) {
-      return new AgentError(error.message, error.code, {
-        status: error.status,
-        state: error.state,
-        renewsAt: error.renewsAt,
-      })
-    }
+  if (!(error instanceof ProxyError)) return error
+  if (['E_QUOTA', 'E_ETAG', 'E_NOT_FOUND'].includes(error.code)) {
+    return new AgentError(error.message, error.code, {
+      status: error.status,
+      state: error.state,
+      renewsAt: error.renewsAt,
+    })
   }
-  return error
+  // El resto (403 PERMISSION_DENIED, 400 de validación, 5xx) también es un
+  // rechazo del proxy: sale como AgentError con su mensaje y su estado, no con
+  // el stack crudo de un ProxyError en la terminal del agente.
+  return new AgentError(error.message, error.code ?? 'E_PROXY', { status: error.status })
 }
 
 /** Writes the body and the note metadata in one atomic commit (or via proxy). */

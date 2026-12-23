@@ -277,7 +277,17 @@ try {
   }
 } catch (error) {
   if (error instanceof AgentError) {
-    const code = { E_NOT_FOUND: 3, E_ETAG: 2, E_AMBIGUOUS: 4, E_QUOTA: 3, E_USAGE: 64 }[error.code] ?? 1
+    // La cuota agotada tiene su propio código (5): un agente distingue el muro de
+    // pago de una nota que no existe (3) sin parsear el mensaje. Un 403 del proxy
+    // conserva el 3 que ya tenía cuando llegaba como ProxyError suelto.
+    const code = {
+      E_NOT_FOUND: 3,
+      E_ETAG: 2,
+      E_AMBIGUOUS: 4,
+      E_QUOTA: 5,
+      E_USAGE: 64,
+      PERMISSION_DENIED: 3,
+    }[error.code] ?? 1
     fail(error.message, code)
   }
   if (error instanceof RateLimitError) fail(error.message, 75)

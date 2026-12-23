@@ -45,6 +45,74 @@ function run(args: string[], env: Record<string, string> = {}) {
   return { code: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
 }
 
+/**
+ * The two servers the CLI talks to during a write, in one process: Firestore
+ * REST (one note with one body) and the prepaid proxy, whose body route answers
+ * whatever the test is checking. Both sides are reached through the same port.
+ */
+async function mockBackend(bodyResponse: { status: number; payload: unknown }) {
+  const server = http.createServer((req, res) => {
+    const url = req.url ?? ''
+    const json = (status: number, data: unknown) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(data))
+    }
+    if (url.includes('/documents/notes/note1234/body/main')) {
+      json(200, {
+        name: 'projects/demo/databases/(default)/documents/notes/note1234/body/main',
+        fields: { markdown: { stringValue: 'hola mundo\n' } },
+      })
+      return
+    }
+    if (url.includes('/documents/notes/note1234')) {
+      json(200, {
+        name: 'projects/demo/databases/(default)/documents/notes/note1234',
+        updateTime: '2026-11-23T10:00:00.000Z',
+        fields: { title: { stringValue: 'Test' }, version: { integerValue: '1' } },
+      })
+      return
+    }
+    if (url.includes('/v1/notes/note1234/body')) {
+      json(bodyResponse.status, bodyResponse.payload)
+      return
+    }
+    json(404, {})
+  })
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  return {
+    env: {
+      FIRESTORE_EMULATOR_HOST: `127.0.0.1:${port}`,
+      FIREMD_PROXY_URL: `http://127.0.0.1:${port}/api`,
+      FIREMD_PROJECT: 'demo',
+    },
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  }
+}
+
+/** `firemd patch` against the mock backend, so the exit code is the real one. */
+function runPatch(id: string, env: Record<string, string>) {
+  return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+    const child = spawn(process.execPath, [CLI, 'patch', id, '--find', 'hola', '--replace', 'chau'], {
+      env: {
+        ...process.env,
+        NODE_OPTIONS: '',
+        FIREMD_API_KEY: 'fake-key',
+        FIREMD_ID_TOKEN: fakeToken(),
+        XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), 'firemd-cli-test-')),
+        ...env,
+      },
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (c) => { stdout += c.toString('utf8') })
+    child.stderr.on('data', (c) => { stderr += c.toString('utf8') })
+    child.on('error', reject)
+    child.on('close', (code) => resolve({ code, stdout, stderr }))
+  })
+}
+
 describe('firemd CLI entry points', () => {
   it('answers --help with the command list, without needing a session', () => {
     const help = run(['--help'], { FIREMD_ID_TOKEN: '' })
@@ -93,81 +161,23 @@ describe('firemd CLI entry points', () => {
     expect(resolveProxyUrl({ FIREMD_PROXY_URL: '' })).toBe('')
   })
 
-  it('surfaces 402 quota rejections as CLI exit 3 and MCP text errors', async () => {
-    // Minimal mock server that serves a note over Firestore REST and rejects
-    // proxy body writes with 402 free-exhausted.
-    const server = http.createServer((req, res) => {
-      const url = req.url ?? ''
-      if (url.includes('/documents/notes/note1234/body/main')) {
-        res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(
-          JSON.stringify({
-            name: 'projects/demo/databases/(default)/documents/notes/note1234/body/main',
-            fields: { markdown: { stringValue: 'hola mundo\n' } },
-          })
-        )
-        return
-      }
-      if (url.includes('/documents/notes/note1234')) {
-        res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(
-          JSON.stringify({
-            name: 'projects/demo/databases/(default)/documents/notes/note1234',
-            updateTime: '2026-11-23T10:00:00.000Z',
-            fields: {
-              title: { stringValue: 'Test' },
-              version: { integerValue: '1' },
-            },
-          })
-        )
-        return
-      }
-      if (url.includes('/v1/notes/note1234/body')) {
-        res.writeHead(402, { 'Content-Type': 'application/json' })
-        res.end(
-          JSON.stringify({
-            ok: false,
-            error: 'no-funds',
-            state: 'free-exhausted',
-            allowance: { agentQuota: 700, renewsAt: '2026-11-24T00:00:00.000Z' },
-          })
-        )
-        return
-      }
-      res.writeHead(404, { 'Content-Type': 'application/json' })
-      res.end('{}')
+  it('surfaces 402 quota rejections as CLI exit 5 (not the missing-note 3) and MCP text errors', async () => {
+    const backend = await mockBackend({
+      status: 402,
+      payload: {
+        ok: false,
+        error: 'no-funds',
+        state: 'free-exhausted',
+        allowance: { agentQuota: 700, renewsAt: '2026-11-24T00:00:00.000Z' },
+      },
     })
-
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-    const { port } = server.address() as AddressInfo
-    const env = {
-      FIRESTORE_EMULATOR_HOST: `127.0.0.1:${port}`,
-      FIREMD_PROXY_URL: `http://127.0.0.1:${port}/api`,
-      FIREMD_PROJECT: 'demo',
-    }
+    const env = backend.env
 
     try {
-      const cliRes = await new Promise<{ code: number | null; stdout: string; stderr: string }>(
-        (resolve, reject) => {
-          const child = spawn(process.execPath, [CLI, 'patch', 'note1234', '--find', 'hola', '--replace', 'chau'], {
-            env: {
-              ...process.env,
-              NODE_OPTIONS: '',
-              FIREMD_API_KEY: 'fake-key',
-              FIREMD_ID_TOKEN: fakeToken(),
-              XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), 'firemd-cli-test-')),
-              ...env,
-            },
-          })
-          let stdout = ''
-          let stderr = ''
-          child.stdout.on('data', (c) => { stdout += c.toString('utf8') })
-          child.stderr.on('data', (c) => { stderr += c.toString('utf8') })
-          child.on('error', reject)
-          child.on('close', (code) => resolve({ code, stdout, stderr }))
-        }
-      )
-      expect(cliRes.code).toBe(3)
+      const cliRes = await runPatch('note1234', env)
+      // Exit 5 = paywall (`E_QUOTA`), so an agent never confuses it with 3
+      // (`E_NOT_FOUND`) and stops retrying a note that actually exists.
+      expect(cliRes.code).toBe(5)
       expect(cliRes.stderr).toMatch(/Cuota gratuita de agentes agotada/i)
 
       // MCP server returns a clear text error with isError: true.
@@ -214,7 +224,25 @@ describe('firemd CLI entry points', () => {
         },
       })
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await backend.close()
+    }
+  })
+
+  it('prints a proxy 5xx as a clean message, not as a stack trace', async () => {
+    // A ProxyError escaping the core used to reach `fail(error.stack)`: the
+    // agent saw frames and exit 1. It is an AgentError now, with the message.
+    const backend = await mockBackend({
+      status: 503,
+      payload: { ok: false, error: 'upstream-unavailable' },
+    })
+
+    try {
+      const cliRes = await runPatch('note1234', backend.env)
+      expect(cliRes.code).toBe(1)
+      expect(cliRes.stderr).toContain('upstream-unavailable')
+      expect(cliRes.stderr).not.toMatch(/^\s+at /m)
+    } finally {
+      await backend.close()
     }
   })
 
