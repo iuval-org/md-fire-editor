@@ -710,7 +710,8 @@ describe('eventos por HTTP', () => {
     child.stderr.on('data', (chunk) => (stderr += chunk))
     const code = await new Promise((done) => child.on('close', done))
 
-    expect(stderr).toContain('Cuota gratuita de agentes agotada')
+    // English is the enforced default for the CLI (see `agent/i18n.mjs`).
+    expect(stderr).toContain('Free agent quota exhausted')
     // 5 = `E_QUOTA` (muro de pago), distinto de 3 = `E_NOT_FOUND`.
     expect(code).toBe(5)
     expect(store.docs.has('notes/n1')).toBe(true)
