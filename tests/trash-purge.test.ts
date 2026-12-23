@@ -44,6 +44,27 @@ describe('scheduled trash purge', () => {
     expect(store.docs.get('allowance/beto')).toEqual({ storageBytes: 0 })
   })
 
+  it('takes the attachment blobs with the note, as the manual delete does', async () => {
+    const store = createMemoryStore({
+      'notes/a': note('ana', daysAgo(31)),
+      'notes/a/body/main': { markdown: 'hola' },
+      'notes/a/attachments/h1': { hash: 'h1', ownerUid: 'ana', bytes: 4 },
+      'attachmentMeta/ana_h1': { hash: 'h1', ownerUid: 'ana', bytes: 4, refCount: 1 },
+      'allowance/ana': { storageBytes: 8 },
+    })
+    const deleted: string[] = []
+    const blobStore = { delete: async (path: string) => void deleted.push(path) }
+
+    expect(await purgeExpiredTrash(store, { now, blobStore: blobStore as never })).toMatchObject({
+      purged: 1,
+      failed: 0,
+      freedBytes: 8,
+    })
+    expect(deleted).toEqual(['attachments/ana/h1'])
+    expect(store.docs.has('attachmentMeta/ana_h1')).toBe(false)
+    expect(store.docs.get('allowance/ana')).toEqual({ storageBytes: 0 })
+  })
+
   it('keeps a note restored after it was listed', async () => {
     const store = createMemoryStore({ 'notes/a': note('ana', daysAgo(31)) })
     const list = store.listTrashedBefore

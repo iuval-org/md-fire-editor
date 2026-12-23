@@ -12,8 +12,18 @@ import { colorForUid } from '../lib/collab/presenceColors'
 import { buildEditorExtensions } from '../lib/editor/extensions'
 import { setContentOutsideHistory } from '../lib/editor/content'
 import { MarkdownEmitter } from '../lib/editor/markdownEmitter'
+import {
+  isImageFile,
+  isProxyAttachmentUrl,
+  isSupportedAttachmentFile,
+  openProxyAttachment,
+  uploadAttachment,
+  uploadErrorMessage,
+} from '../lib/attachments'
+import { proxyEnabled } from '../lib/proxy'
 import { EditorToolbar } from './EditorToolbar'
 import { EditorAutocomplete, type AutocompleteNote } from './EditorAutocomplete'
+import { UploadNotice } from './UploadNotice'
 import type { TagNode } from '../lib/tags'
 
 /** The editor's own markdown serialiser (tiptap-markdown). */
@@ -171,6 +181,50 @@ export function CollaborativeEditor({
     [session, userInfo, placeholder]
   )
 
+  const [uploadErrors, setUploadErrors] = useState<string[]>([])
+  const editableRef = useRef(editable)
+  const localRef = useRef(local)
+  const noteIdRef = useRef(note.id)
+  useEffect(() => {
+    editableRef.current = editable
+    localRef.current = local
+    noteIdRef.current = note.id
+  }, [editable, local, note.id])
+
+  const uploadAndInsertFiles = useMemo(
+    () => (instance: Editor, files: File[]) => {
+      if (!editableRef.current || localRef.current || !proxyEnabled) return false
+      const supported = files.filter(isSupportedAttachmentFile)
+      if (supported.length === 0) return false
+      setUploadErrors([])
+      for (const file of supported) {
+        void uploadAttachment(noteIdRef.current, file)
+          .then((att) => {
+            if (instance.isDestroyed) return
+            if (isImageFile(file)) {
+              instance.chain().focus().insertContent({
+                type: 'image',
+                attrs: { src: att.url, alt: att.name },
+              }).run()
+            } else {
+              instance.chain().focus().insertContent({
+                type: 'text',
+                text: att.name,
+                marks: [{ type: 'link', attrs: { href: att.url } }],
+              }).run()
+            }
+          })
+          .catch((error: unknown) => {
+            // The note is untouched; what the person needs is the reason.
+            const message = uploadErrorMessage(error, file.name)
+            setUploadErrors((prev) => (prev.includes(message) ? prev : [...prev, message]))
+          })
+      }
+      return true
+    },
+    []
+  )
+
   const editor = useEditor(
     {
       extensions,
@@ -181,6 +235,31 @@ export function CollaborativeEditor({
           class: 'md-editor-content',
           spellcheck: 'true',
           'aria-label': t('note.bodyLabel'),
+        },
+        handlePaste: (view, event) => {
+          const files = Array.from(event.clipboardData?.files ?? [])
+          if (files.length === 0) return false
+          const instance = (view as unknown as { editor?: Editor }).editor
+          if (!instance) return false
+          return uploadAndInsertFiles(instance, files)
+        },
+        handleDrop: (view, event, _slice, moved) => {
+          if (moved) return false
+          const files = Array.from(event.dataTransfer?.files ?? [])
+          if (files.length === 0) return false
+          const instance = (view as unknown as { editor?: Editor }).editor
+          if (!instance) return false
+          return uploadAndInsertFiles(instance, files)
+        },
+        handleClick: (_view, _pos, event) => {
+          const target = event.target as HTMLElement | null
+          const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null
+          if (!anchor) return false
+          const href = anchor.getAttribute('href') ?? ''
+          if (!isProxyAttachmentUrl(href)) return false
+          event.preventDefault()
+          void openProxyAttachment(href)
+          return true
         },
       },
       onCreate: ({ editor: instance }) => {
@@ -267,6 +346,29 @@ export function CollaborativeEditor({
           'aria-readonly': editable ? 'false' : 'true',
           'aria-label': t('note.bodyLabel'),
         },
+        handlePaste: (_view, event) => {
+          const files = Array.from(event.clipboardData?.files ?? [])
+          if (files.length === 0) return false
+          return uploadAndInsertFiles(editor, files)
+        },
+        handleDrop: (_view, event, _slice, moved) => {
+          if (moved) return false
+          const files = Array.from(event.dataTransfer?.files ?? [])
+          if (files.length === 0) return false
+          return uploadAndInsertFiles(editor, files)
+        },
+        // Tiptap's setOptions replaces editorProps wholesale, so the click
+        // handler from useEditor must be repeated here or it is silently lost.
+        handleClick: (_view, _pos, event) => {
+          const target = event.target as HTMLElement | null
+          const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null
+          if (!anchor) return false
+          const href = anchor.getAttribute('href') ?? ''
+          if (!isProxyAttachmentUrl(href)) return false
+          event.preventDefault()
+          void openProxyAttachment(href)
+          return true
+        },
       },
     })
   }, [editor, editable, t])
@@ -299,6 +401,7 @@ export function CollaborativeEditor({
       {!editable && (
         <p className="readonly-note">{t('editor.readOnly')}</p>
       )}
+      <UploadNotice messages={uploadErrors} onDismiss={() => setUploadErrors([])} />
       <EditorContent editor={editor} />
       {editable && editor && (
         <EditorAutocomplete

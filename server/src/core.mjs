@@ -23,6 +23,12 @@ import {
   subscriptionActiveAt,
   subscribedFromClaim,
 } from './subscription.mjs'
+import {
+  kindForSource,
+  normalizeSource,
+  recordAccountActivity,
+  recordQuotaWallHit,
+} from './metrics.mjs'
 
 /**
  * Cuota gratuita diaria de escritura humana (D6). El proxy solo ve escritura
@@ -98,6 +104,9 @@ export const docPath = {
   noteBlocks: (noteId) => `notes/${noteId}/updates`,
   notePresence: (noteId) => `notes/${noteId}/presence`,
   noteManifest: (noteId) => `notes/${noteId}/collab/manifest`,
+  noteAttachment: (noteId, hash) => `notes/${noteId}/attachments/${hash}`,
+  noteAttachments: (noteId) => `notes/${noteId}/attachments`,
+  attachmentMeta: (ownerUid, hash) => `attachmentMeta/${ownerUid}_${hash}`,
   admin: (uid) => `admins/${uid}`,
   allowance: (uid) => `allowance/${uid}`,
   allowanceDay: (uid, day) => `allowance/${uid}/days/${day}`,
@@ -111,6 +120,12 @@ export const docPath = {
   /** Entitlement de la suscripción individual (D15). */
   profile: (uid) => `profiles/${uid}`,
   subscriptionEvent: (provider, eventId) => `subscriptionEvents/${provider}_${eventId}`,
+  /** Analítica server-side agregada por día (sin PII ni contenido). */
+  metricsDaily: (day) => `metricsDaily/${day}`,
+  /** Último día activo/pago de cada cuenta: de acá salen MAU y cuentas pagas. */
+  metricsAccounts: () => 'metricsAccounts',
+  metricsAccount: (uid) => `metricsAccounts/${uid}`,
+  metricsEvent: (eventId) => `metricsEvents/${eventId}`,
 }
 
 // ---------- tiempo y dinero ----------
@@ -433,6 +448,8 @@ export async function executeNoteOperation(store, input) {
     claims = null,
     /** Techo antiabuso de las operaciones cubiertas por el plan (D15). */
     subscriptionLimiter = null,
+    /** Origen del evento para analítica (`web | cli | mcp | desktop`). */
+    source = 'web',
     /** Anti-abuse gate (§6): unverified accounts cannot claim free daily quota. */
     emailVerified = false,
   } = input ?? {}
@@ -452,8 +469,16 @@ export async function executeNoteOperation(store, input) {
 
   const day = dayKey(now)
   if (!DAY.test(day)) return failure(500, 'invalid-day')
+  const metricSource = normalizeSource(source)
+  const wallKind = kindForSource(metricSource)
+  let wallEvent = null
+  let activity = null
 
-  return store.runTransaction(async (tx) => {
+  const txResult = await store.runTransaction(async (tx) => {
+    // Firestore reintenta el callback: lo que anotó un intento abortado no vale.
+    wallEvent = null
+    activity = null
+
     const note = await tx.get(docPath.note(noteId))
     if (!note) return failure(404, 'note-not-found')
 
@@ -543,6 +568,14 @@ export async function executeNoteOperation(store, input) {
       const allowance = (await tx.get(docPath.allowance(payerUid))) ?? {}
       storageNow = Math.max(0, Number(allowance.storageBytes ?? 0))
       if (!admin && balanceBefore <= 0 && storageNow + storageDelta > STORAGE_LIMIT_BYTES) {
+        wallEvent = {
+          uid: payerUid,
+          kind: wallKind,
+          opsUsed: 0,
+          source: metricSource,
+          reason: 'storage-over',
+          state: 'storage-over',
+        }
         return failure(402, 'storage-over', {
           state: 'storage-over',
           storageBytes: storageNow,
@@ -577,6 +610,14 @@ export async function executeNoteOperation(store, input) {
       const state = balanceBefore <= 0
         ? (Number(credits.totalToppedUpUsd ?? 0) > 0 ? 'pay-exhausted' : 'free-exhausted')
         : 'pay-exhausted'
+      wallEvent = {
+        uid: payerUid,
+        kind: wallKind,
+        opsUsed: humanOpsBefore,
+        source: metricSource,
+        reason: 'no-funds',
+        state,
+      }
       return failure(402, 'no-funds', {
         state,
         balanceUsd: roundUsd(balanceBefore),
@@ -584,6 +625,39 @@ export async function executeNoteOperation(store, input) {
         expired,
         allowance: allowanceOf(day, { humanOps: humanOpsBefore, quota: effectiveQuota, now }),
       })
+    }
+
+    // Con plan, la operación no consume cuota (D15): el día en que vence, la
+    // cuenta arranca con la cuota gratuita entera, no con el muro ya encima.
+    // `writes`/`deletes` sí se siguen sumando: son el uso real para mostrar.
+    const humanOps = subscribed ? humanOpsBefore : humanOpsBefore + writes + deletes
+    const writesTotal = Math.max(0, Number(allowanceDay?.writes ?? humanOpsBefore)) + writes
+    const deletesTotal = Math.max(0, Number(allowanceDay?.deletes ?? 0)) + deletes
+    const balanceUsd = admin ? roundUsd(balanceBefore) : roundUsd(balanceBefore - charge.costUsd)
+    const nextState = accountState({
+      humanOps,
+      quota: effectiveQuota,
+      balanceUsd,
+      totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
+      admin,
+      subscribed,
+      emailVerified: !unverifiedSelf,
+    })
+
+    // La analítica no entra en esta transacción: la primera operación del día y
+    // los cambios de estado (los dos se saben con lo ya leído) se anotan después
+    // del commit; el resto de las operaciones no paga ninguna lectura extra.
+    const stateBefore = accountState({
+      humanOps: humanOpsBefore,
+      quota: effectiveQuota,
+      balanceUsd: balanceBefore,
+      totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
+      admin,
+      subscribed,
+      emailVerified: !unverifiedSelf,
+    })
+    if (!admin && (!allowanceDay || stateBefore !== nextState)) {
+      activity = { uid: payerUid, state: nextState }
     }
 
     // La escritura y el cobro van en el mismo commit: no hay camino donde uno
@@ -632,12 +706,6 @@ export async function executeNoteOperation(store, input) {
       tx.set(docPath.allowance(payerUid), { storageBytes: storageNow + storageDelta }, { merge: true })
     }
 
-    // Con plan, la operación no consume cuota (D15): el día en que vence, la
-    // cuenta arranca con la cuota gratuita entera, no con el muro ya encima.
-    // `writes`/`deletes` sí se siguen sumando: son el uso real para mostrar.
-    const humanOps = subscribed ? humanOpsBefore : humanOpsBefore + writes + deletes
-    const writesTotal = Math.max(0, Number(allowanceDay?.writes ?? humanOpsBefore)) + writes
-    const deletesTotal = Math.max(0, Number(allowanceDay?.deletes ?? 0)) + deletes
     tx.set(
       docPath.allowanceDay(payerUid, day),
       {
@@ -654,7 +722,6 @@ export async function executeNoteOperation(store, input) {
       { merge: true }
     )
 
-    const balanceUsd = admin ? roundUsd(balanceBefore) : roundUsd(balanceBefore - charge.costUsd)
     // Vencido: no se toca `credits/{uid}`. Escribir `balanceUsd: 0` acá borraría
     // el saldo nominal y con él la explicación del libro (D3).
     if (!admin && !expired) {
@@ -707,15 +774,7 @@ export async function executeNoteOperation(store, input) {
       ...(teamId ? { teamId } : {}),
       subscribed,
       mode: collabMode({ admin, subscribed, balanceUsd }),
-      state: accountState({
-        humanOps,
-        quota: effectiveQuota,
-        balanceUsd,
-        totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
-        admin,
-        subscribed,
-        emailVerified: !unverifiedSelf,
-      }),
+      state: nextState,
       allowance: allowanceOf(day, {
         humanOps,
         writes: writesTotal,
@@ -725,6 +784,18 @@ export async function executeNoteOperation(store, input) {
       }),
     }
   })
+
+  // Un 402 revierte la transacción principal: registramos el muro aparte para
+  // no perder el evento de analítica. Un fallo acá nunca cambia la respuesta de
+  // una escritura ya decidida, pero queda en el log.
+  const metric = wallEvent
+    ? recordQuotaWallHit(store, { ...wallEvent, now })
+    : activity
+      ? recordAccountActivity(store, { ...activity, now })
+      : null
+  await metric?.catch((error) => console.warn(`metrics: ${error?.message ?? error}`))
+
+  return txResult
 }
 
 /**
@@ -759,7 +830,7 @@ export function aggregateStorage(entries) {
  * que llega justo antes pierden la nota.
  */
 export async function deleteNoteOperation(store, input) {
-  const { senderUid, noteId, onlyExpired = false, now = new Date() } = input ?? {}
+  const { senderUid, noteId, onlyExpired = false, now = new Date(), blobStore = null } = input ?? {}
   if (!senderUid) return failure(401, 'unauthenticated')
   if (typeof noteId !== 'string' || !noteId) return failure(400, 'missing-note')
   if (!NOTE_ID.test(noteId)) return failure(400, 'invalid-note')
@@ -798,13 +869,47 @@ export async function deleteNoteOperation(store, input) {
     return { ok: true, id: noteId, kind: 'delete', idempotent: false, deleted: true, freedBytes }
   })
 
-  // El log y la presencia son N documentos (un log Yjs llega a cientos): se
-  // vacían después del commit. Si eso falla, lo que queda es documentación
-  // colgada cuyo padre ya no existe — nadie la puede leer, no la cuenta el stock
-  // y revertir el borrado por eso sería peor.
-  if (result?.ok && result.deleted && typeof store.deleteCollection === 'function') {
-    for (const collection of [docPath.noteBlocks(noteId), docPath.notePresence(noteId)]) {
-      await store.deleteCollection(collection).catch(() => undefined)
+  // El log, presencia y adjuntos son N documentos: se vacían después del commit.
+  if (result?.ok && result.deleted) {
+    if (typeof store.listCollection === 'function') {
+      const links = await store.listCollection(docPath.noteAttachments(noteId)).catch(() => [])
+      for (const link of links) {
+        if (!link?.hash) continue
+        const ownerUid = link.ownerUid ?? senderUid
+        const freed = await store.runTransaction(async (tx) => {
+          const metaPath = docPath.attachmentMeta(ownerUid, link.hash)
+          const meta = await tx.get(metaPath)
+          if (!meta) return null
+          const refCount = Math.max(0, Number(meta.refCount ?? 1)) - 1
+          if (refCount <= 0) {
+            const bytes = Math.max(0, Number(meta.bytes ?? link.bytes ?? 0))
+            // La lectura va antes del borrado: Firestore rechaza un `get` después
+            // de una escritura y el `catch` de abajo se tragaba ese error.
+            const allowance = (await tx.get(docPath.allowance(ownerUid))) ?? {}
+            tx.delete(metaPath)
+            const before = Math.max(0, Number(allowance.storageBytes ?? 0))
+            tx.set(docPath.allowance(ownerUid), { storageBytes: Math.max(0, before - bytes) }, { merge: true })
+            return { ownerUid, hash: link.hash, bytes }
+          }
+          tx.set(metaPath, { refCount }, { merge: true })
+          return null
+        }).catch(() => null)
+        if (freed) {
+          result.freedBytes += freed.bytes
+          if (blobStore) {
+            await blobStore.delete(`attachments/${freed.ownerUid}/${freed.hash}`).catch(() => undefined)
+          }
+        }
+      }
+    }
+    if (typeof store.deleteCollection === 'function') {
+      for (const collection of [
+        docPath.noteBlocks(noteId),
+        docPath.notePresence(noteId),
+        docPath.noteAttachments(noteId),
+      ]) {
+        await store.deleteCollection(collection).catch(() => undefined)
+      }
     }
   }
 
@@ -834,7 +939,7 @@ function trashExpired(note, now) {
  */
 export async function purgeExpiredTrash(
   store,
-  { now = new Date(), pageSize = 200, logger = console } = {}
+  { now = new Date(), pageSize = 200, logger = console, blobStore = null } = {}
 ) {
   const before = new Date(now.getTime() - TRASH_RETENTION_MS)
   const totals = { purged: 0, skipped: 0, failed: 0, freedBytes: 0 }
@@ -848,6 +953,8 @@ export async function purgeExpiredTrash(
           noteId: id,
           onlyExpired: true,
           now,
+          // Mismo borrado que el manual: los adjuntos sin dueño se van del bucket.
+          blobStore,
         })
         if (result.ok && result.deleted) {
           totals.purged += 1

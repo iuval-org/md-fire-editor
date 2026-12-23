@@ -11,6 +11,7 @@ import { WikilinkHighlight } from '../../components/extensions/wikilinkHighlight
 import type { CollabUser } from '../collab/awareness'
 import { t } from '../../i18n/index.ts'
 import { EditorKeys } from './keys'
+import { AttachmentImage } from './attachmentImage'
 import {
   LinkableCode,
   MarkdownSafeText,
@@ -94,6 +95,7 @@ export function buildEditorExtensions(options: {
     }),
     TagHighlight,
     WikilinkHighlight.configure({ onOpen: options.onOpenWikilink }),
+    AttachmentImage,
     EditorKeys,
     LineLayout,
     Markdown.configure({ html: false, transformPastedText: true }),

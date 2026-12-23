@@ -1,10 +1,11 @@
 // Punto de entrada de Cloud Run: cablea el store real, la verificación de ID
 // tokens y el MoR. Todo lo demás (core, http) es inyectable y testeable.
 import http from 'node:http'
+import { createGcsBlobStore } from './attachments.mjs'
 import { setSubscriptionClaim, verifyFirebaseIdToken } from './auth.mjs'
 import { createFirestoreStore } from './firestore.mjs'
 import { CREDIT_PACKS } from './core.mjs'
-import { createProxyHandler } from './http.mjs'
+import { METRIC_EVENTS_PER_MINUTE, createProxyHandler } from './http.mjs'
 import { createPolar } from './providers/polar.mjs'
 import { createProxyRateLimiters } from './rateLimit.mjs'
 import { createSubscriptionLimiter } from './subscription.mjs'
@@ -53,21 +54,36 @@ try {
 
 const store = await createFirestoreStore()
 
+let blobStore = null
+const bucketName = process.env.STORAGE_BUCKET || process.env.FIREBASE_STORAGE_BUCKET
+if (bucketName) {
+  try {
+    const { getStorage } = await import('firebase-admin/storage')
+    blobStore = createGcsBlobStore(getStorage().bucket(bucketName))
+  } catch (error) {
+    console.warn(`attachments deshabilitados: ${error.message}`)
+  }
+}
+
 // Techo antiabuso por minuto de las operaciones cubiertas por el plan: en
 // memoria del proceso (no cuesta lecturas) y se limpia solo.
 const subscriptionLimiter = createSubscriptionLimiter()
+const metricsLimiter = createSubscriptionLimiter({ limit: METRIC_EVENTS_PER_MINUTE })
 const rateLimiters = createProxyRateLimiters()
 setInterval(() => {
   subscriptionLimiter.prune()
+  metricsLimiter.prune()
   rateLimiters.prune()
 }, 60_000).unref()
 
 const handler = createProxyHandler({
   store,
+  blobStore,
   verifyIdToken: verifyFirebaseIdToken,
   checkout,
   setClaim: setSubscriptionClaim,
   subscriptionLimiter,
+  metricsLimiter,
   rateLimiters,
   allowedOrigins: (process.env.ALLOWED_ORIGINS ?? '')
     .split(',')

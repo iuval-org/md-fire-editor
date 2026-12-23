@@ -39,7 +39,19 @@ import { PrivateText } from './components/PrivateText'
 import { useAgents, useAuth, useIsAdmin, useTeam, useWorkspace } from './hooks/useFirebase'
 import type { AwarenessUser } from './lib/collab/awareness'
 import { download, noteToMarkdown, safeFileName } from './lib/export'
-import { buildVault, planVault, streamVaultNotes } from './lib/vault'
+import {
+  buildVault,
+  planVault,
+  rewriteAttachmentLinks,
+  streamVaultAttachments,
+  streamVaultNotes,
+} from './lib/vault'
+import {
+  collectExportAttachments,
+  findReferencedAttachments,
+  importNoteAttachments,
+  isAttachmentPath,
+} from './lib/attachments'
 import {
   EMPTY_CANVAS_JSON,
   MAX_CANVAS_CHARS,
@@ -47,7 +59,8 @@ import {
   looksLikeCanvas,
 } from './lib/canvas/model'
 import type { CanvasFileRef } from './lib/canvas/files'
-import { track } from './lib/analytics'
+import { planStateForAnalytics, track } from './lib/analytics'
+import { reportPlanState } from './lib/planMetrics'
 import { currentBrowser, embeddedBrowserHint } from './lib/browser'
 import {
   memoryReport,
@@ -758,6 +771,15 @@ function AppTree() {
     track('collab_session', user.uid, { peers: presence.length })
   }, [user, presence.length])
 
+  useEffect(() => {
+    if (!user) return
+    const state = planStateForAnalytics({
+      subscribed: subscription?.status === 'active' || subscription?.status === 'grace' || subscription?.status === 'cancelled',
+      quotaState: status.quotaState ?? null,
+    })
+    reportPlanState(user.uid, state)
+  }, [user, subscription?.status, status.quotaState])
+
   // A visitor who signs in brings the workspace with them: the local notes and
   // folders are copied into Firestore once, and the local copy is cleared only
   // after the whole copy succeeds. The single-draft path stays as a fallback for
@@ -1038,10 +1060,25 @@ function AppTree() {
         notes.map((note) => note.id),
         { onProgress: (done) => setNotice(`Preparando… ${done}/${notes.length} notas`) }
       )
-      const withBodies = notes.map((note) => ({ ...note, markdown: bodies.get(note.id) ?? note.markdown }))
-      const vault = buildVault(withBodies, folders)
+      const complete = notes.map((note) => ({
+        ...note,
+        markdown: bodies.get(note.id) ?? note.markdown ?? '',
+      }))
+      const exported = proxyEnabled ? await collectExportAttachments(complete) : null
+      const withBodies = exported
+        ? complete.map((note) => ({
+            ...note,
+            markdown: rewriteAttachmentLinks(note.markdown, exported.links),
+          }))
+        : complete
+      const vault = buildVault(withBodies, folders, new Date(), exported?.attachments)
       download(vault.blob, vault.fileName, 'application/zip')
-      setNotice(`Exportadas ${vault.notes} notas en ${vault.fileName} (listo para abrir en Obsidian).`)
+      const summary = { count: vault.notes, file: vault.fileName }
+      setNotice(
+        exported && exported.missing > 0
+          ? t('notice.exportDoneMissing', { ...summary, missing: exported.missing })
+          : t('notice.exportDone', summary)
+      )
       track('export', user?.uid, { kind: 'vault' })
     } catch {
       setNotice(t('notice.exportFailed'))
@@ -1098,6 +1135,9 @@ function AppTree() {
       let imported = 0
       let failedNotes = 0
       let skippedAttachments = 0
+      let failedAttachments = 0
+      /** The plan wall's own sentence, if one refused an upload. */
+      let wall: string | null = null
       let skippedJunk = 0
       let skippedLarge = 0
 
@@ -1122,12 +1162,7 @@ function AppTree() {
         if (!first && created.length > 0) first = created[0]
       }
 
-      const pushNote = async (
-        title: string,
-        markdown: string,
-        folderName: string | null,
-        kind: NoteKind = 'note'
-      ) => {
+      const resolveImportFolder = async (folderName: string | null): Promise<Folder | undefined> => {
         let folder: Folder | undefined
         if (folderName) {
           // `GUIONES/V3` becomes V3 inside GUIONES, one folder per segment.
@@ -1148,14 +1183,31 @@ function AppTree() {
             parentId = folder.id
           }
         }
-        queue.push({
-          title,
-          markdown: markdown.slice(0, kind === 'canvas' ? MAX_CANVAS_CHARS : 250_000),
-          // A canvas has no frontmatter: its tags come from the cards.
-          tags: kind === 'canvas' ? canvasTagsOf(markdown) : extractTags(markdown),
-          folder: folder ?? null,
-          ...(kind === 'canvas' ? { kind } : {}),
-        })
+        return folder
+      }
+
+      const toNewNoteInput = (
+        title: string,
+        markdown: string,
+        folder: Folder | undefined,
+        kind: NoteKind
+      ): NewNoteInput => ({
+        title,
+        markdown: markdown.slice(0, kind === 'canvas' ? MAX_CANVAS_CHARS : 250_000),
+        // A canvas has no frontmatter: its tags come from the cards.
+        tags: kind === 'canvas' ? canvasTagsOf(markdown) : extractTags(markdown),
+        folder: folder ?? null,
+        ...(kind === 'canvas' ? { kind } : {}),
+      })
+
+      const pushNote = async (
+        title: string,
+        markdown: string,
+        folderName: string | null,
+        kind: NoteKind = 'note'
+      ) => {
+        const folder = await resolveImportFolder(folderName)
+        queue.push(toNewNoteInput(title, markdown, folder, kind))
         progress.done += 1
         publishProgress()
         if (queue.length >= 50) await flush()
@@ -1175,18 +1227,70 @@ function AppTree() {
             // notes it holds, so the bar has a total before the first write.
             progress.total += plan.notes.length - 1
             publishProgress()
+            const linkedAttachments = new Set<string>()
+            const failedPaths = new Set<string>()
             let streamed = 0
+            // One note at a time, and its own files with it: neither every body
+            // nor every image of the vault is ever in memory together.
             for await (const entry of streamVaultNotes(zipBytes, plan)) {
-              await pushNote(entry.title, entry.markdown, entry.folder, entry.kind ?? 'note')
               streamed += 1
+              const kind = entry.kind ?? 'note'
+              const referenced = proxyEnabled
+                ? findReferencedAttachments(entry.markdown, plan.attachments)
+                : []
+              if (referenced.length === 0) {
+                await pushNote(entry.title, entry.markdown, entry.folder, kind)
+                continue
+              }
+              for (const att of referenced) linkedAttachments.add(att.path)
+              // An attachment hangs from a note that already exists, so this one
+              // is written on its own instead of waiting in the queue.
+              const folder = await resolveImportFolder(entry.folder)
+              const { created, failed } = await importNotes(uid, [
+                toNewNoteInput(entry.title, entry.markdown, folder, kind),
+              ])
+              imported += created.length
+              failedNotes += failed
+              if (!first && created.length > 0) first = created[0]
+              const noteId = created[0]
+              if (noteId) {
+                const maxChars = kind === 'canvas' ? MAX_CANVAS_CHARS : 250_000
+                const result = await importNoteAttachments({
+                  noteId,
+                  markdown: entry.markdown,
+                  referenced,
+                  all: plan.attachments,
+                  read: streamVaultAttachments(
+                    zipBytes,
+                    plan,
+                    new Set(referenced.map((att) => att.source))
+                  ),
+                  rewrite: rewriteAttachmentLinks,
+                  save: (markdown) =>
+                    saveNoteContent(noteId, { markdown: markdown.slice(0, maxChars), maxChars }),
+                })
+                for (const path of result.failed) failedPaths.add(path)
+                wall ??= result.wall
+              } else {
+                // The note itself was not created, so its files never got a chance:
+                // they count as failed, not as skipped.
+                for (const att of referenced) failedPaths.add(att.path)
+              }
+              progress.done += 1
+              publishProgress()
             }
+            failedAttachments += failedPaths.size
+            skippedAttachments += plan.attachments.length - linkedAttachments.size
             // Notes the second pass dropped (AppleDouble bodies) are already in
             // the total, so settle them instead of stopping one short.
             progress.done += plan.notes.length - streamed
             publishProgress()
             skippedAttachments += plan.skipped.filter((s) => s.reason === 'attachment').length
             skippedJunk += plan.skipped.filter((s) => s.reason === 'junk').length
-            skippedLarge += plan.skipped.filter((s) => s.reason === 'too-large').length
+            const large = plan.skipped.filter((s) => s.reason === 'too-large')
+            const largeAttachments = large.filter((s) => isAttachmentPath(s.path)).length
+            skippedAttachments += largeAttachments
+            skippedLarge += large.length - largeAttachments
             continue
           }
 
@@ -1221,11 +1325,13 @@ function AppTree() {
         details.push(t('notice.importSkippedLarge', { count: skippedLarge }))
       if (failedNotes > 0)
         details.push(t('notice.importSkippedFailed', { count: failedNotes }))
-      setNotice(
+      if (failedAttachments > 0)
+        details.push(t('notice.importFailedAttachments', { count: failedAttachments }))
+      const summary =
         details.length > 0
           ? t('notice.importDoneSkipped', { count: imported, details: details.join(', ') })
           : t('notice.importDone', { count: imported })
-      )
+      setNotice(wall ? `${summary} ${wall}` : summary)
       if (first) selectNote(first)
     },
     [addFolder, allowImportExport, folders, foldersById, importProgress, rootSort, selectNote, t, uid]

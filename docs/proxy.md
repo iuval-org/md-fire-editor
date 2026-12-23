@@ -42,6 +42,8 @@ Todas las rutas salvo el health check y el webhook piden
 | `POST` | `/v1/billing/portal` | `{ returnUrl? }` | `{ url, id }` (portal de Polar: tarjeta, comprobantes y cancelar el plan) |
 | `POST` | `/v1/billing/subscribe` | `{ successUrl? }` | `{ url, id }` (checkout del plan de $5/mes, D15) |
 | `POST` | `/v1/billing/webhook` | evento del MoR (crudo) | `{ ok, idempotent }` |
+| `POST` | `/v1/metrics/event` | `{ name, props }` (`quota_wall_hit` o `plan_state_rendered`); origen en `X-Firemd-Source` | `{ ok, name, day }`; `429 rate-limited` sobre 10/min por cuenta |
+| `GET` | `/v1/admin/metrics?days=30` | — (solo admins) | MAU, cuentas pagas, conversión, ARPU, churn, ingreso y muros |
 
 Recibo:
 
@@ -176,10 +178,30 @@ llega el webhook `order.paid`, con el mismo `creditTopUp` idempotente por
 | `payments/{provider}_{eventId}` | idempotencia del webhook de `order.paid` |
 | `profiles/{uid}` | `subscription` (D15): lo escribe solo el webhook; el cliente puede cambiar `name` y nunca ese campo (rules) |
 | `subscriptionEvents/{provider}_{eventId}` | idempotencia del webhook de suscripción |
+| `metricsDaily/{YYYY-MM-DD}` | contadores globales del día; solo recibe incrementos, nunca se lee en una transacción |
+| `metricsAccounts/{uid}` | estado del día, `lastActiveDay`, `lastPaidDay`, `subscriberThrough` y eventos ya contados hoy |
+| `metricsEvents/{id}` | evento saneado (sin títulos, cuerpos ni emails) |
 
 Desvío documentado respecto de §3.5: el stock de storage vive en
 `allowance/{uid}`, no repetido por día — un stock por día no significa nada y se
 desincroniza. La cuota sí es por día.
+
+### 4.0 Analítica (ticket #11)
+
+- **Ingreso de suscripción**: $5 por **período pago**. Cada renovación corre
+  `currentPeriodEnd` y suma una vez; `subscription.billedThrough` recuerda el último
+  período contado, así que un reintento, un `updated` o un pago recuperado no duplican.
+- **MAU y cuentas pagas**: `count()` sobre `metricsAccounts` con `lastActiveDay` /
+  `lastPaidDay` dentro de la ventana. El costo no depende de cuántas cuentas haya.
+- **Churn mensual**: bajas / suscriptores de la ventana (`churn.subscribers`), llevado
+  a 30 días. La base cuenta `subscriberThrough` dentro de la ventana: el fin del período
+  mientras el plan sigue vigente, o el día de la baja. Las recargas no entran.
+- **Escritura del usuario**: no toca métricas. La primera operación del día de cada
+  cuenta y los cambios de estado se anotan en otra transacción, después del commit.
+- **Muros**: cuentas frenadas por día, no intentos. `kind` es `agent` si el origen es
+  `cli` o `mcp`. La CLI y el MCP no pasan por el proxy: avisan su tope con
+  `POST /v1/metrics/event` (`FIREMD_PROXY_URL` cambia el destino).
+- **No incluye** el ingreso del plan Equipo ($12/mes).
 
 **TTL.** `firestore.indexes.json` declara las políticas de vencimiento que corren en
 producción: `events/expireAt`, `presence/updatedAt` y `proxyOps/expireAt`. Firestore borra
@@ -242,6 +264,7 @@ Variables:
 |---|---|
 | `GOOGLE_CLOUD_PROJECT` | proyecto de Firestore (o el default de Cloud Run) |
 | `ALLOWED_ORIGINS` | lista separada por comas para CORS. La app llama por `/api` en su mismo origen (rewrite de Hosting), así que sólo hace falta para llamadas directas a la URL de Cloud Run |
+| `STORAGE_BUCKET` | bucket de los adjuntos (`md-sync-app.firebasestorage.app`). Sin él, las rutas de adjuntos responden 503 |
 | `POLAR_ACCESS_TOKEN` | OAT de Polar (`polar_oat_…`), scope `checkouts:write` (E6) |
 | `POLAR_CUSTOM_PRODUCT_ID` | producto "Firemd Credits" con precio libre (`custom`, mínimo $5) |
 | `POLAR_PRODUCT_5/20` | opcional: un producto por pack, si algún día se vuelve a precios fijos |
@@ -253,6 +276,19 @@ Variables:
 La service account necesita `roles/datastore.user` y `roles/firebaseauth.viewer`, y para
 escribir el Custom Claim del plan (`setCustomUserClaims`) también
 `roles/firebaseauth.admin`.
+
+Para los adjuntos necesita además `roles/storage.objectAdmin` sobre el bucket. El bucket es
+privado: sólo entra el proxy, que revisa los permisos de la nota y la cuota.
+
+```bash
+gcloud storage buckets update gs://md-sync-app.firebasestorage.app --public-access-prevention
+gcloud storage buckets add-iam-policy-binding gs://md-sync-app.firebasestorage.app \
+  --member=serviceAccount:<service-account-del-proxy> --role=roles/storage.objectAdmin
+firebase deploy --only storage --project md-sync-app   # storage.rules: niega todo a los clientes
+```
+
+`storage.rules` no frena al proxy (usa el Admin SDK). `npm run deploy` no la incluye: hay
+que desplegarla a mano si cambia.
 
 ### 5.1 Provisionar el MoR (Polar)
 
@@ -338,7 +374,7 @@ gcloud run jobs deploy firemd-trash-purge \
   --source . \
   --command node --args src/purge.mjs \
   --region southamerica-east1 --project md-sync-app \
-  --set-env-vars GOOGLE_CLOUD_PROJECT=md-sync-app \
+  --set-env-vars GOOGLE_CLOUD_PROJECT=md-sync-app,STORAGE_BUCKET=md-sync-app.firebasestorage.app \
   --max-retries 1 --task-timeout 30m
 
 gcloud run jobs execute firemd-trash-purge --region southamerica-east1 --project md-sync-app --wait
@@ -351,7 +387,9 @@ gcloud scheduler jobs create http firemd-trash-purge-daily \
   --http-method POST --oauth-service-account-email "$SA"
 ```
 
-El job usa `roles/datastore.user`, como el servicio, y ninguna otra variable. Cada
+El job usa `roles/datastore.user`, como el servicio, y la misma `STORAGE_BUCKET`:
+los adjuntos de una nota vaciada se borran del bucket con la nota (sin ella, el
+job los deja huérfanos y lo avisa en el log). Cada
 corrida deja `papelera: {"purged":…,"skipped":…,"failed":…,"freedBytes":…}` en el log
 y termina en error si alguna nota falló. Un cambio en el borrado (`core.mjs`) pide
 redesplegar **el servicio y el job**. Desplegá el servicio antes que el cliente: un

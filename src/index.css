@@ -889,6 +889,22 @@ button {
   text-decoration: underline;
 }
 
+/* The same band inside the page, for a file the note could not take. It floats
+   over the text while you scroll, so it needs the whole hairline. */
+.upload-notice {
+  position: sticky;
+  top: 8px;
+  z-index: 2;
+  margin-bottom: 12px;
+  border-radius: var(--radius-control);
+  box-shadow: inset 0 0 0 1px light-dark(var(--color-border), var(--color-border-dark));
+}
+
+.upload-notice p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 /* The tab strip lives here when the workspace has one pane and takes every
    pixel the bar has left: no separate row of chrome. */
 .pane-head-tabs {
@@ -4249,6 +4265,13 @@ body.tree-dragging .root-drop {
      long labels (German) squeezed the sentence into a one-word column. */
   .quota-band-text {
     flex-basis: 220px;
+  }
+
+  /* One button, always beside its sentence, and below the floating menu button
+     (it ends at 52px) once the page scrolls. */
+  .upload-notice {
+    top: 56px;
+    flex-wrap: nowrap;
   }
 
   .quota-band-actions {

@@ -794,7 +794,8 @@ service cloud.firestore {
             'app_open', 'note_created', 'note_shared', 'collab_session',
             'agent_linked', 'export', 'import', 'app_error',
             'landing_viewed', 'pricing_viewed', 'guest_draft_started',
-            'guest_signin_clicked', 'guest_draft_saved'
+            'guest_signin_clicked', 'guest_draft_saved',
+            'quota_wall_hit', 'plan_state_rendered'
           ]
         && request.resource.data.props is map
         && request.resource.data.props.size() <= 5
@@ -805,6 +806,22 @@ service cloud.firestore {
           || isTimestamp(request.resource.data.expireAt));
 
       allow update, delete: if false;
+    }
+
+    // ---------- server-side metrics (admin read-only, proxy writes via Admin SDK) ----------
+    match /metricsDaily/{day} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /metricsAccounts/{accountId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /metricsEvents/{eventId} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
     // ---------- legacy v1 schema (read-only, migration) ----------

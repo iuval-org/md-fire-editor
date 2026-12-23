@@ -4,6 +4,14 @@
 import { randomUUID } from 'node:crypto'
 import { DELETE_FIELD } from './core.mjs'
 
+function addDeltas(target, deltas) {
+  for (const [key, value] of Object.entries(deltas)) {
+    target[key] =
+      typeof value === 'number' ? (target[key] ?? 0) + value : addDeltas({ ...target[key] }, value)
+  }
+  return target
+}
+
 export function createMemoryStore(seed = {}) {
   const docs = new Map()
   for (const [path, data] of Object.entries(seed)) docs.set(path, structuredClone(data))
@@ -13,6 +21,28 @@ export function createMemoryStore(seed = {}) {
     /** Lectura fuera de transacción (UI del saldo, health checks). */
     async readDoc(path) {
       return docs.has(path) ? structuredClone(docs.get(path)) : null
+    },
+    /** Lista los documentos hijos directos de una colección (adjuntos de una nota). */
+    async listCollection(path) {
+      const prefix = `${path}/`
+      const out = []
+      for (const [key, data] of docs.entries()) {
+        if (!key.startsWith(prefix)) continue
+        const rest = key.slice(prefix.length)
+        if (!rest.includes('/')) out.push(structuredClone(data))
+      }
+      return out
+    },
+
+    /** Cuántos documentos directos de la colección tienen `field >= value`. */
+    async countSince(path, field, value) {
+      const prefix = `${path}/`
+      let count = 0
+      for (const [key, data] of docs) {
+        if (!key.startsWith(prefix) || key.slice(prefix.length).includes('/')) continue
+        if (typeof data[field] === typeof value && data[field] >= value) count += 1
+      }
+      return count
     },
     /**
      * Vacía una subcolección entera (el log de un borrado). No transaccional a
@@ -41,11 +71,16 @@ export function createMemoryStore(seed = {}) {
     },
     async runTransaction(fn) {
       const view = new Map([...docs].map(([path, data]) => [path, structuredClone(data)]))
+      // Igual que Firestore: una lectura después de una escritura es un error. Sin
+      // esto el core pasaba los tests con un orden que en producción falla.
+      let wrote = false
       const tx = {
         async get(path) {
+          if (wrote) throw new Error(`transacción: lectura de ${path} después de una escritura`)
           return view.has(path) ? structuredClone(view.get(path)) : null
         },
         set(path, data, opts) {
+          wrote = true
           const entries = Object.entries(data).filter(([, value]) => value !== DELETE_FIELD)
           if (opts?.merge) {
             const next = { ...structuredClone(view.get(path) ?? {}) }
@@ -55,7 +90,14 @@ export function createMemoryStore(seed = {}) {
           }
           view.set(path, Object.fromEntries(entries.map(([key, value]) => [key, structuredClone(value)])))
         },
+        /** Suma sin leer; mismos mapas anidados que `FieldValue.increment`. */
+        increment(path, deltas, fields = {}) {
+          wrote = true
+          const next = { ...structuredClone(view.get(path) ?? {}), ...structuredClone(fields) }
+          view.set(path, addDeltas(next, deltas))
+        },
         delete(path) {
+          wrote = true
           view.delete(path)
         },
         newId() {

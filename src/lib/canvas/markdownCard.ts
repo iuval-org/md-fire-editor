@@ -18,6 +18,7 @@ export type Inline =
   | { kind: 'strike'; children: Inline[] }
   | { kind: 'code'; text: string }
   | { kind: 'link'; href: string; children: Inline[] }
+  | { kind: 'image'; src: string; alt: string }
   | { kind: 'wikilink'; target: string; label: string }
   | { kind: 'tag'; tag: string }
   | { kind: 'break' }
@@ -96,6 +97,27 @@ export function parseInline(source: string): Inline[] {
         out.push({ kind: 'code', text: source.slice(index + ticks.length, close) })
         index = close + ticks.length
         continue
+      }
+    }
+
+    // ![alt](src)
+    if (char === '!' && source[index + 1] === '[') {
+      const close = source.indexOf(']', index + 2)
+      if (close !== -1 && source[close + 1] === '(') {
+        const end = source.indexOf(')', close + 2)
+        if (end !== -1) {
+          const src = source.slice(close + 2, end).trim()
+          if (src) {
+            flush()
+            out.push({
+              kind: 'image',
+              alt: source.slice(index + 2, close),
+              src,
+            })
+            index = end + 1
+            continue
+          }
+        }
       }
     }
 

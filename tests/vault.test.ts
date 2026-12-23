@@ -84,7 +84,8 @@ describe('real-world vault shapes', () => {
     const plan = planVault(zip)
     expect(plan.notes.map((n) => n.path)).toEqual(['Diario/a.md'])
     expect(plan.notes[0].folder).toBe('Diario')
-    expect(plan.skipped.map((s) => s.reason).sort()).toEqual(['attachment', 'junk'])
+    expect(plan.attachments.map((a) => a.path)).toEqual(['foto.png'])
+    expect(plan.skipped.map((s) => s.reason)).toEqual(['junk'])
 
     // Pass 2: the bodies, one at a time.
     const streamed: string[] = []
@@ -115,7 +116,7 @@ describe('real-world vault shapes', () => {
 
     const junk = vault.skipped.filter((s) => s.reason === 'junk').length
     expect(junk).toBeGreaterThanOrEqual(2)
-    expect(vault.skipped.some((s) => s.reason === 'attachment' && s.path.endsWith('foto.png'))).toBe(true)
+    expect(vault.attachments.some((a) => a.path.endsWith('foto.png'))).toBe(true)
   })
 
   it('skips a __MACOSX tree nested inside the vault', async () => {
@@ -152,8 +153,25 @@ describe('reading an Obsidian vault', () => {
     expect(reunion.title).toBe('Reunión') // H1 wins over file name
     expect(reunion.markdown).toContain('[[Ideas]]')
 
-    expect(vault.skipped.map((s) => s.path).sort()).toEqual(['Adjuntos/foto.png'])
-    expect(vault.skipped[0].reason).toBe('attachment')
+    expect(vault.attachments.map((a) => a.path)).toEqual(['Adjuntos/foto.png'])
+    expect(vault.skipped).toEqual([])
+  })
+
+  it('round-trips exported binary attachments through buildVault -> readVault', async () => {
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 42, 43])
+    const exported = buildVault(
+      [note({ title: 'Con imagen', markdown: '# Con imagen\n\n![foto](attachments/foto.png)\n' })],
+      [],
+      new Date('2026-11-21T00:00:00Z'),
+      [{ path: 'attachments/foto.png', name: 'foto.png', contentType: 'image/png', bytes: pngBytes }]
+    )
+    const zipBytes = new Uint8Array(await exported.blob.arrayBuffer())
+    const reimported = await readVault(zipBytes)
+    expect(reimported.entries).toHaveLength(1)
+    expect(reimported.entries[0].markdown).toContain('![foto](attachments/foto.png)')
+    expect(reimported.attachments).toHaveLength(1)
+    expect(reimported.attachments[0].path).toBe('attachments/foto.png')
+    expect(Array.from(reimported.attachments[0].bytes)).toEqual(Array.from(pngBytes))
   })
 
   it('rejects a file that is not a ZIP', async () => {

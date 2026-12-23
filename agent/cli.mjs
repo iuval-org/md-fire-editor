@@ -125,6 +125,7 @@ try {
       if (!(await db.isAdmin())) {
         const used = await db.agentOpsUsed()
         if (used >= AGENT_OPS_PER_DAY) {
+          await db.reportQuotaWall({ source: 'cli', opsUsed: used })
           fail(
             `Cuota gratuita de agentes agotada (${AGENT_OPS_PER_DAY.toLocaleString('es')}/día). ` +
               'Cargá saldo en FireMD para seguir usando la CLI.',
@@ -160,6 +161,14 @@ try {
             const result = await pull(db, { dir, prune: args.prune === true })
             const pruned = result.pruned.length ? `, ${result.pruned.length} borradas` : ''
             process.stdout.write(`ok ${result.written} notas en ${result.dir}${pruned}\n`)
+            const { attachments } = result
+            if (attachments.written) process.stdout.write(`ok ${attachments.written} adjuntos\n`)
+            attachments.conflicts.forEach((file) =>
+              process.stdout.write(
+                `conflicto ${file}: tiene cambios locales sin subir y la nube guarda otra versión; no se tocó\n`
+              )
+            )
+            attachments.errors.forEach((e) => process.stderr.write(`aviso ${e}\n`))
             if (result.pruneSkipped) {
               process.stderr.write(
                 'aviso: hay 200 notas o más, así que `--prune` no borró nada. Repetí con el vault por debajo de ese tope.\n'
@@ -171,7 +180,12 @@ try {
               `ok ${result.updated} actualizadas, ${result.created.length} creadas, ${result.unchanged} sin cambios\n`
             )
             result.conflicts.forEach((c) => process.stdout.write(`conflicto ${c.file} → ${c.conflict}\n`))
-            result.errors.forEach((e) => process.stderr.write(`aviso ${e}\n`))
+            if (result.attachments.uploaded) {
+              process.stdout.write(`ok ${result.attachments.uploaded} adjuntos subidos\n`)
+            }
+            ;[...result.errors, ...result.attachments.errors].forEach((e) =>
+              process.stderr.write(`aviso ${e}\n`)
+            )
           } else {
             fail('uso: firemd vault pull|push [--dir ruta]', 64)
           }

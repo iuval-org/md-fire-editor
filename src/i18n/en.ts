@@ -83,6 +83,9 @@ export const en = {
     dismiss: 'Dismiss',
     bell: 'Notice: {text}',
     splitLimit: 'Pane limit reached ({max})',
+    exportDone: 'Exported {count} notes to {file}, ready to open in Obsidian.',
+    exportDoneMissing:
+      'Exported {count} notes to {file}. Attachments missing from the file: {missing}. Those links still point to the cloud; export again to retry.',
     exportFailed: 'Could not export the vault. Check the connection.',
     orderNeedsManual: 'Set the folder order to “Manual” to move notes.',
     orderNeedsManualFolder: 'Set the list order to “Manual” to move folders.',
@@ -99,7 +102,8 @@ export const en = {
     importDone: 'Imported {count} notes.',
     importDoneSkipped: 'Imported {count} notes. Skipped: {details}.',
     importSkippedSystem: '{count} macOS system files',
-    importSkippedAttachments: '{count} attachments (images are not stored yet)',
+    importSkippedAttachments: '{count} attachments (over 10 MB, unsupported or not linked from a note)',
+    importFailedAttachments: '{count} attachments could not be uploaded or linked',
     importSkippedLarge: '{count} notes over 250 KB',
     importSkippedFailed: '{count} could not be saved',
     migrateStart: 'Migrating {count} bodies…',
@@ -327,6 +331,8 @@ export const en = {
     corruptBlockFromPeer: 'A corrupt change from another device was discarded',
     blockHashMismatch: 'A change that does not match its signature was discarded',
     signInFailed: 'Could not sign in with Google.',
+    attachmentTooLarge: '“{name}” is over the 10 MB attachment limit.',
+    attachmentUploadFailed: 'Could not upload “{name}”. Check the connection and try again.',
     noPermissionEdit: 'You do not have permission to edit this note',
     quotaExhausted:
       'You reached today\'s free limit. It renews at 00:00 UTC, or you can add $1 of credit. Your text stays saved on this device.',
