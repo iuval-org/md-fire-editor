@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Editor } from '@tiptap/core'
 import { FileText, Hash, Plus } from 'lucide-react'
 import { useT } from '../i18n/index.ts'
@@ -93,6 +93,13 @@ export function EditorAutocomplete({
   const [state, setState] = useState<TriggerState | null>(null)
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [dismissedAt, setDismissedAt] = useState<number | null>(null)
+  /**
+   * The trigger the highlight belongs to, by identity — `kind` and `query`, not
+   * the absolute position. A write from another device fires `update` and can
+   * shift the offsets of the `#`/`[[` the caret sits in; that is no reason to
+   * drop the row the arrow keys just picked. Only typing resets the selection.
+   */
+  const triggerRef = useRef<{ kind: string; query: string } | null>(null)
 
   const items = useMemo<AutocompleteItem[]>(() => {
     if (!state) return []
@@ -160,6 +167,7 @@ export function EditorAutocomplete({
       setState(null)
       setSelectedIndex(0)
       setDismissedAt(null)
+      triggerRef.current = null
     },
     [editor, state]
   )
@@ -175,6 +183,7 @@ export function EditorAutocomplete({
       if (!next) {
         setState(null)
         setDismissedAt(null)
+        triggerRef.current = null
         return
       }
       if (dismissedAt !== null && next.from === dismissedAt) {
@@ -184,12 +193,17 @@ export function EditorAutocomplete({
       if (dismissedAt !== null && next.from !== dismissedAt) {
         setDismissedAt(null)
       }
+      const last = triggerRef.current
+      const same =
+        last !== null && last.kind === next.trigger.kind && last.query === next.trigger.query
+      triggerRef.current = { kind: next.trigger.kind, query: next.trigger.query }
       setState(next)
-      setSelectedIndex(initialIndex(next.trigger))
+      if (!same) setSelectedIndex(initialIndex(next.trigger))
     }
 
     const handleBlur = () => {
       setState(null)
+      triggerRef.current = null
     }
 
     editor.on('selectionUpdate', refresh)
@@ -226,6 +240,7 @@ export function EditorAutocomplete({
         event.stopPropagation()
         setDismissedAt(state.from)
         setState(null)
+        triggerRef.current = null
       }
     }
 

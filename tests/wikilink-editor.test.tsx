@@ -359,6 +359,22 @@ describe('EditorAutocomplete popup', () => {
     dismissed.destroy()
   })
 
+  it('keeps the highlighted row when a remote edit lands, the trigger unchanged', () => {
+    const { editor, press, selected, destroy } = mountPopup('#')
+    press('ArrowUp')
+    expect(selected()).toBe(1)
+
+    // Another device's write fires `update` without moving this caret: the
+    // trigger is the same `#`, so the arrow key's choice has to survive. A raw
+    // transaction (not `insertContentAt`, which moves the selection) is the
+    // closest the suite gets to a remote doc change.
+    act(() => {
+      editor.view.dispatch(editor.state.tr.insertText('x', 0))
+    })
+    expect(selected()).toBe(1)
+    destroy()
+  })
+
   it('accepts the first tag on Enter once a letter is typed', () => {
     const { editor, press, destroy } = mountPopup('#w')
     press('Enter')
