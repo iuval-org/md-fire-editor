@@ -35,6 +35,12 @@ const usage: UsageTotals = {
   agentOps: 120,
 }
 
+/**
+ * El estado del plan se lee contra el reloj del panel, así que los casos lo
+ * fijan: sin esto un `currentPeriodEnd` de diciembre vence solo con el calendario.
+ */
+const PLAN_NOW = new Date('2026-12-01T12:00:00.000Z')
+
 function mount(
   overrides: Partial<Parameters<typeof UsagePanel>[0]> = {}
 ) {
@@ -244,6 +250,7 @@ describe('plan mensual en el diálogo de uso', () => {
   it('con plan activo dice hasta cuándo y deja gestionarlo', async () => {
     const onManageSubscription = vi.fn(async () => undefined)
     const { host } = mount({
+      now: PLAN_NOW,
       subscription: { status: 'active', currentPeriodEnd: PERIOD_END },
       onSubscribe: async () => undefined,
       onManageSubscription,
@@ -267,6 +274,7 @@ describe('plan mensual en el diálogo de uso', () => {
 
   it('cancelada conserva el acceso hasta el fin del período', () => {
     const { host } = mount({
+      now: PLAN_NOW,
       subscription: { status: 'cancelled', currentPeriodEnd: PERIOD_END, cancelAtPeriodEnd: true },
     })
     clickTab(host, 'Balance')
@@ -277,6 +285,7 @@ describe('plan mensual en el diálogo de uso', () => {
 
   it('en gracia avisa del pago fallido y mantiene el acceso', () => {
     const { host } = mount({
+      now: PLAN_NOW,
       subscription: { status: 'grace', currentPeriodEnd: PERIOD_END },
     })
     clickTab(host, 'Balance')
@@ -287,6 +296,7 @@ describe('plan mensual en el diálogo de uso', () => {
   it('vencida vuelve a ofrecer el plan y dice qué pasó', () => {
     const onSubscribe = vi.fn(async () => undefined)
     const { host } = mount({
+      now: PLAN_NOW,
       subscription: { status: 'cancelled', currentPeriodEnd: '2026-11-01T00:00:00.000Z' },
       onSubscribe,
       onManageSubscription: async () => undefined,
@@ -317,6 +327,7 @@ describe('el plan no deja ver un cargo que nadie debitó', () => {
 
   it('con plan activo el cargo es cero y la escritura no tiene tope', () => {
     const { host } = mount({
+      now: PLAN_NOW,
       usage: heavy,
       subscription: { status: 'active', currentPeriodEnd: '2026-12-23T10:00:00.000Z' },
     })
