@@ -42,6 +42,7 @@ export const CLI_FILES = [
   'cli.mjs',
   'core.mjs',
   'firestore-rest.mjs',
+  'i18n.mjs',
   'mcp.mjs',
   'proxy.mjs',
   'rate-limit.mjs',

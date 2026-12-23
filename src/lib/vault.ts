@@ -396,7 +396,7 @@ export function buildVault(
     let cursor = byId.get(id)
     let guard = 0
     while (cursor && guard++ < 32) {
-      chain.unshift(safeFileName(cursor.name, 'carpeta'))
+      chain.unshift(safeFileName(cursor.name, t('app.folderFile')))
       cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined
     }
     return chain.join('/')

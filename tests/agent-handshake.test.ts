@@ -12,6 +12,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { t as agentT } from '../agent/i18n.mjs'
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SITE = 'http://127.0.0.1:9'
@@ -77,7 +78,7 @@ describe('login por loopback de la CLI', () => {
 
     const page = await fetch(`http://127.0.0.1:${port}/`)
     expect(page.status).toBe(200)
-    expect(await page.text()).toContain('Volvé a la terminal')
+    expect(await page.text()).toContain(agentT('auth.browserDone'))
 
     const badState = await fetch(`http://127.0.0.1:${port}/handshake`, {
       method: 'POST',
@@ -103,7 +104,7 @@ describe('login por loopback de la CLI', () => {
     expect(await good.json()).toEqual({ ok: true })
 
     // El handshake resolvió: el login siguió al canje de token y falló ahí.
-    expect(await finished).toContain('falta FIREMD_API_KEY')
+    expect(await finished).toContain(agentT('auth.missingApiKey'))
   }, 20_000)
 
   it('corta cuando el handshake no llega', async () => {
@@ -126,6 +127,7 @@ describe('login por loopback de la CLI', () => {
         if (buffer.includes('LOGIN_OK') || buffer.includes('LOGIN_ERR')) resolve(buffer)
       })
     })
-    expect(out).toContain('no llegó la confirmación del navegador')
+    // `timeout: 300` ms → the message rounds the elapsed seconds to 0.
+    expect(out).toContain(agentT('auth.noBrowserConfirmation', { seconds: 0 }))
   }, 20_000)
 })

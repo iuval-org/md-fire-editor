@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, Result};
+use crate::i18n;
 
 /// Dónde vive la app web. Se puede cambiar con `FIREMD_SITE`.
 pub const DEFAULT_SITE: &str = "https://firemd.app";
@@ -119,7 +120,12 @@ pub fn open_browser(url: &str) -> Result<()> {
         .stderr(std::process::Stdio::null())
         .spawn()
         .map(|_| ())
-        .map_err(|error| AppError::Usage(format!("no pude abrir el navegador: {error}")))
+        .map_err(|error| {
+            AppError::Usage(i18n::tf(
+                "link.openBrowserFailed",
+                &[("error", &error.to_string())],
+            ))
+        })
 }
 
 /// Espera el handshake. Acepta conexiones hasta que una trae el `state` correcto
@@ -135,9 +141,7 @@ pub fn wait_for_handshake(listener: &Listener, timeout: Duration) -> Result<Hand
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 if Instant::now() >= deadline {
-                    return Err(AppError::Auth(
-                        "se venció el plazo: no llegó la confirmación del navegador".into(),
-                    ));
+                    return Err(AppError::Auth(i18n::t("link.timeout")));
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -160,7 +164,7 @@ fn serve(mut stream: TcpStream, expected: &str) -> Option<Handshake> {
                 "400 Bad Request",
                 None,
                 "application/json",
-                r#"{"error":"pedido inválido"}"#,
+                r#"{"error":"bad request"}"#,
             );
             return None;
         }
@@ -179,7 +183,7 @@ fn serve(mut stream: TcpStream, expected: &str) -> Option<Handshake> {
             "200 OK",
             allowed,
             "text/html; charset=utf-8",
-            PAGE,
+            &page(),
         );
         return None;
     }
@@ -190,7 +194,7 @@ fn serve(mut stream: TcpStream, expected: &str) -> Option<Handshake> {
             "404 Not Found",
             allowed,
             "application/json",
-            r#"{"error":"ruta desconocida"}"#,
+            r#"{"error":"not found"}"#,
         );
         return None;
     }
@@ -203,7 +207,7 @@ fn serve(mut stream: TcpStream, expected: &str) -> Option<Handshake> {
                 "400 Bad Request",
                 allowed,
                 "application/json",
-                r#"{"error":"cuerpo inválido"}"#,
+                r#"{"error":"bad json"}"#,
             );
             return None;
         }
@@ -215,7 +219,7 @@ fn serve(mut stream: TcpStream, expected: &str) -> Option<Handshake> {
             "400 Bad Request",
             allowed,
             "application/json",
-            r#"{"error":"state inválido"}"#,
+            r#"{"error":"state"}"#,
         );
         return None;
     }
@@ -226,7 +230,7 @@ fn serve(mut stream: TcpStream, expected: &str) -> Option<Handshake> {
             "400 Bad Request",
             allowed,
             "application/json",
-            r#"{"error":"falta el token"}"#,
+            r#"{"error":"missing token"}"#,
         );
         return None;
     }
@@ -281,7 +285,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request> {
     let method = parts.next().unwrap_or_default().to_string();
     let path = parts.next().unwrap_or_default().to_string();
     if method.is_empty() || path.is_empty() {
-        return Err(AppError::Usage("pedido HTTP vacío".into()));
+        return Err(AppError::Usage("empty HTTP request".into()));
     }
 
     let mut headers = Vec::new();
@@ -354,13 +358,19 @@ fn respond_preflight(stream: &mut TcpStream, origin: Option<&str>) -> std::io::R
 }
 
 /// Página que se ve si el usuario entra al puerto a mano.
-const PAGE: &str = r#"<!doctype html><html lang="es"><meta charset="utf-8"><title>FireMD Sync</title>
+fn page() -> String {
+    format!(
+        r#"<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>FireMD Sync</title>
 <body style="font:15px/1.5 system-ui,sans-serif;padding:32px;max-width:34rem">
 <h1 style="font-size:1.1rem">FireMD Sync</h1>
-<p>Este puerto conecta la app de escritorio con tu cuenta. Volvé a la app: si ya
-autorizaste el acceso, está lista.</p>
-<p style="color:#666">Si no autorizaste nada, podés cerrar esta pestaña.</p>
-</body></html>"#;
+<p>{body}</p>
+<p style="color:#666">{hint}</p>
+</body></html>"#,
+        lang = i18n::current_locale(),
+        body = i18n::t("link.page.body"),
+        hint = i18n::t("link.page.hint"),
+    )
+}
 
 #[cfg(test)]
 mod tests {
@@ -493,9 +503,20 @@ mod tests {
     }
 
     #[test]
+    fn la_pagina_del_puerto_sale_del_catalogo() {
+        let (port, server) = serve_in_background();
+        let response = request(port, "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.contains(r#"<html lang="en">"#), "{response}");
+        assert!(response.contains(&i18n::t("link.page.body")), "{response}");
+        assert!(response.contains(&i18n::t("link.page.hint")), "{response}");
+        let _ = server.join();
+    }
+
+    #[test]
     fn el_plazo_vencido_es_un_error() {
         let listener = listen().unwrap();
         let error = wait_for_handshake(&listener, Duration::from_millis(120)).unwrap_err();
-        assert!(error.to_string().contains("se venció el plazo"), "{error}");
+        assert!(error.to_string().contains(&i18n::t("link.timeout")), "{error}");
     }
 }

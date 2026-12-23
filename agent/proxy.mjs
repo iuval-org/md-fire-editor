@@ -6,6 +6,7 @@
 // by clients).
 
 import { randomBytes } from 'node:crypto'
+import { localeTag, t } from './i18n.mjs'
 
 export const DEFAULT_PROXY_URL = 'https://firemd.app/api'
 
@@ -41,16 +42,13 @@ export class ProxyError extends Error {
 function formatQuotaRejection(data) {
   const state = data?.state
   if (state === 'storage-over') {
-    return 'Almacenamiento completo (100 MB). Borrá notas en FireMD para liberar espacio.'
+    return t('proxy.storageOver')
   }
   if (state === 'pay-exhausted') {
-    return 'Saldo agotado en FireMD. Cargá saldo en https://firemd.app para seguir usando la CLI/MCP.'
+    return t('proxy.payExhausted')
   }
   const quota = Number(data?.allowance?.agentQuota ?? 700)
-  return (
-    `Cuota gratuita de agentes agotada (${quota.toLocaleString('es')}/día). ` +
-    'Cargá saldo en FireMD para seguir usando la CLI/MCP (se renueva a las 00:00 UTC).'
-  )
+  return t('proxy.quotaExhausted', { limit: quota.toLocaleString(localeTag()) })
 }
 
 export class ProxyClient {
@@ -92,19 +90,19 @@ export class ProxyClient {
         })
       }
       if (response.status === 409 && data?.error === 'precondition-failed') {
-        throw new ProxyError('la nota cambió mientras editabas (reintentá con un etag nuevo)', {
+        throw new ProxyError(t('core.noteChanged'), {
           status: 409,
           code: 'E_ETAG',
         })
       }
       if (response.status === 403) {
-        throw new ProxyError('el agente no tiene permiso para esto (revisá el rol en la app)', {
+        throw new ProxyError(t('cli.forbidden'), {
           status: 403,
           code: 'PERMISSION_DENIED',
         })
       }
       if (response.status === 404) {
-        throw new ProxyError(data?.error || 'no encontré la nota', {
+        throw new ProxyError(data?.error || t('proxy.noteNotFound'), {
           status: 404,
           code: 'E_NOT_FOUND',
         })

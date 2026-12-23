@@ -1,41 +1,56 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://firemd.app/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://firemd.app/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://firemd.app/" />
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
     <loc>https://firemd.app/info/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://firemd.app/info/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://firemd.app/info/" />
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://firemd.app/downloads/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://firemd.app/downloads/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://firemd.app/downloads/" />
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
     <loc>https://firemd.app/pricing/</loc>
     <lastmod>2026-11-23</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://firemd.app/pricing/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://firemd.app/pricing/" />
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://firemd.app/privacy/</loc>
     <lastmod>2026-11-23</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://firemd.app/privacy/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://firemd.app/privacy/" />
     <changefreq>yearly</changefreq>
     <priority>0.4</priority>
   </url>
   <url>
     <loc>https://firemd.app/terms/</loc>
     <lastmod>2026-11-23</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://firemd.app/terms/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://firemd.app/terms/" />
     <changefreq>yearly</changefreq>
     <priority>0.3</priority>
   </url>
   <url>
     <loc>https://firemd.app/refund/</loc>
     <lastmod>2026-11-23</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://firemd.app/refund/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://firemd.app/refund/" />
     <changefreq>yearly</changefreq>
     <priority>0.3</priority>
   </url>

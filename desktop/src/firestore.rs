@@ -131,7 +131,7 @@ impl Serialize for Value {
 impl<'de> Deserialize<'de> for Value {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         let json = Json::deserialize(deserializer)?;
-        Value::from_json(&json).ok_or_else(|| D::Error::custom("valor de Firestore inválido"))
+        Value::from_json(&json).ok_or_else(|| D::Error::custom(crate::i18n::t("firestore.invalidValue")))
     }
 }
 
@@ -410,7 +410,8 @@ impl RestStore {
                 .get("error")
                 .and_then(|error| error.get("message"))
                 .and_then(Json::as_str)
-                .unwrap_or("error desconocido");
+                .map(str::to_string)
+                .unwrap_or_else(|| crate::i18n::t("firestore.unknownError"));
             let code = parsed
                 .get("error")
                 .and_then(|error| error.get("status"))

@@ -119,34 +119,34 @@ describe('firemd CLI entry points', () => {
     expect(help.code).toBe(0)
     expect(help.stdout).toContain('vault pull')
     expect(help.stdout).toContain('patch <id>')
-    expect(help.stdout).toContain('rename <id> <título>')
-    expect(help.stdout).toContain('mv <id> <carpeta|root>')
-    expect(help.stdout).toContain('mkdir <nombre>')
+    expect(help.stdout).toContain('rename <id> <title>')
+    expect(help.stdout).toContain('mv <id> <folder|root>')
+    expect(help.stdout).toContain('mkdir <name>')
   })
 
   it('runs `vault pull` instead of printing usage', () => {
     const pull = run(['vault', 'pull', '--dir', mkdtempSync(join(tmpdir(), 'firemd-vault-cli-'))])
     // Whatever the offline failure is, it must not be the usage error: that is
     // what a misread action argument produced.
-    expect(pull.stderr).not.toMatch(/uso: firemd vault/)
+    expect(pull.stderr).not.toMatch(/usage: firemd vault/)
     expect(pull.code).not.toBe(64)
   })
 
   it('prints usage when `vault` has no action', () => {
     const bare = run(['vault'])
     expect(bare.code).toBe(64)
-    expect(bare.stderr).toMatch(/uso: firemd vault pull\|push/)
+    expect(bare.stderr).toMatch(/usage: firemd vault pull\|push/)
   })
 
   it('exits 64 when a note id is missing, and 3 without a session', () => {
     const noId = run(['cat'])
     expect(noId.code).toBe(64)
-    expect(noId.stderr).toMatch(/falta el id de la nota/)
+    expect(noId.stderr).toMatch(/missing note id/)
 
     // No credentials file and no external token: the documented "sign in first".
     const anonymous = run(['whoami'], { FIREMD_ID_TOKEN: '' })
     expect(anonymous.code).toBe(3)
-    expect(anonymous.stderr).toMatch(/no estás logueado/)
+    expect(anonymous.stderr).toMatch(/not signed in/)
   })
 
   it('resolves FIREMD_PROXY_URL with production default and explicit override', () => {
@@ -178,7 +178,7 @@ describe('firemd CLI entry points', () => {
       // Exit 5 = paywall (`E_QUOTA`), so an agent never confuses it with 3
       // (`E_NOT_FOUND`) and stops retrying a note that actually exists.
       expect(cliRes.code).toBe(5)
-      expect(cliRes.stderr).toMatch(/Cuota gratuita de agentes agotada/i)
+      expect(cliRes.stderr).toMatch(/Free agent quota exhausted/i)
 
       // MCP server returns a clear text error with isError: true.
       const mcpResponse = await new Promise<Record<string, unknown>>((resolve, reject) => {
@@ -220,7 +220,7 @@ describe('firemd CLI entry points', () => {
         id: 1,
         result: {
           isError: true,
-          content: [{ type: 'text', text: expect.stringMatching(/Cuota gratuita de agentes agotada/i) }],
+          content: [{ type: 'text', text: expect.stringMatching(/Free agent quota exhausted/i) }],
         },
       })
     } finally {
@@ -251,15 +251,15 @@ describe('firemd CLI entry points', () => {
   it('rejects rename/mv/mkdir with a missing argument as usage errors', () => {
     const noId = run(['rename'])
     expect(noId.code).toBe(64)
-    expect(noId.stderr).toMatch(/falta el id de la nota/)
+    expect(noId.stderr).toMatch(/missing note id/)
 
     const noFolder = run(['mv', '3f9a1c2b'])
     expect(noFolder.code).toBe(64)
-    expect(noFolder.stderr).toMatch(/falta la carpeta/)
+    expect(noFolder.stderr).toMatch(/missing folder/)
 
     const noName = run(['mkdir'])
     expect(noName.code).toBe(64)
-    expect(noName.stderr).toMatch(/falta el nombre de la carpeta/)
+    expect(noName.stderr).toMatch(/missing folder name/)
   })
 })
 

@@ -21,6 +21,7 @@ use serde::Serialize;
 
 use crate::backend::{title_from_markdown, Backend};
 use crate::error::{QuotaWall, Result};
+use crate::i18n;
 use crate::model::{etag_of, NoteKind};
 use crate::vault::{
     bytes_sha256_hex, conflict_path, content_hash, deduped_attachment_path, file_mtime_ms,
@@ -173,9 +174,9 @@ pub fn pull(backend: &dyn Backend, dir: &Path, prune: bool) -> Result<PullReport
         };
 
         if !claimed.insert(path.clone()) {
-            report.warnings.push(format!(
-                "{path}: hay otra nota con el mismo nombre; esta quedó sin archivo"
-            ));
+            report
+                .warnings
+                .push(i18n::tf("sync.duplicateTitle", &[("path", &path)]));
             continue;
         }
 
@@ -296,8 +297,9 @@ pub fn pull(backend: &dyn Backend, dir: &Path, prune: bool) -> Result<PullReport
                     if kept_local.insert(rel.clone()) {
                         report.skipped_local += 1;
                         if prev.map(|prev| prev.hash != att.hash).unwrap_or(true) {
-                            report.warnings.push(format!(
-                                "{rel}: tiene cambios locales sin subir y la nube guarda otra versión; no se tocó"
+                            report.warnings.push(i18n::tf(
+                                "sync.attachmentLocalChanges",
+                                &[("path", &rel)],
                             ));
                         }
                     }
@@ -313,7 +315,7 @@ pub fn pull(backend: &dyn Backend, dir: &Path, prune: bool) -> Result<PullReport
                 Ok(None) => {
                     report
                         .errors
-                        .push(format!("{rel}: adjunto no encontrado en la nube"));
+                        .push(i18n::tf("sync.attachmentNotFound", &[("path", &rel)]));
                     if let Some(prev) = prev {
                         next.attachments.insert(rel, prev.clone());
                     }
@@ -403,9 +405,9 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
             None => {
                 let segments: Vec<&str> = path.split('/').collect();
                 if segments.len() < 2 {
-                    report.errors.push(format!(
-                        "{path}: creá la nota desde la app (el agente no puede crear notas sueltas)"
-                    ));
+                    report
+                        .errors
+                        .push(i18n::tf("sync.rootCreateBlocked", &[("path", &path)]));
                     continue;
                 }
                 // El camino relativo completo, no sólo el primer segmento: si no,
@@ -416,9 +418,10 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
                     .find(|folder| folder.path(&folders) == folder_path)
                     .or_else(|| folders.iter().find(|folder| folder.name == folder_path))
                 else {
-                    report
-                        .errors
-                        .push(format!("{path}: no encontré la carpeta «{folder_path}»"));
+                    report.errors.push(i18n::tf(
+                        "sync.folderNotFound",
+                        &[("path", &path), ("folder", &folder_path)],
+                    ));
                     continue;
                 };
                 let stem = name
@@ -464,7 +467,7 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
                     None => {
                         report
                             .errors
-                            .push(format!("{path}: la nota ya no existe en la nube"));
+                            .push(i18n::tf("sync.noteDeleted", &[("path", &path)]));
                         continue;
                     }
                 };
@@ -555,9 +558,9 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
             // segundos y un PDF suelto en la carpeta no es un error.
             if bytes.is_empty() || bytes.len() > MAX_ATTACHMENT_BYTES {
                 report.errors.push(if bytes.is_empty() {
-                    format!("{rel}: el adjunto está vacío; no se subió")
+                    i18n::tf("sync.attachmentEmpty", &[("path", &rel)])
                 } else {
-                    format!("{rel}: supera los 10 MB por adjunto; no se subió")
+                    i18n::tf("sync.attachmentTooLarge", &[("path", &rel)])
                 });
                 continue;
             }
@@ -1057,7 +1060,7 @@ mod tests {
         let report = push(&backend, &dir).unwrap();
         assert!(report.created.is_empty());
         assert_eq!(report.errors.len(), 1);
-        assert!(report.errors[0].contains("creá la nota desde la app"));
+        assert!(report.errors[0].contains("create the note from the app"));
         let _ = fs::remove_dir_all(&dir);
     }
 

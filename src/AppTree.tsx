@@ -1042,11 +1042,14 @@ function AppTree() {
     if (!allowImportExport('export')) return
     if (notes.length === 0) return
     // The list carries no bodies: an export reads them once, at export time.
-    setNotice(`Preparando ${notes.length} notas…`)
+    setNotice(t('notice.exportPreparing', { count: notes.length }))
     try {
       const bodies = await fetchNoteBodies(
         notes.map((note) => note.id),
-        { onProgress: (done) => setNotice(`Preparando… ${done}/${notes.length} notas`) }
+        {
+          onProgress: (done) =>
+            setNotice(t('notice.exportProgress', { done, total: notes.length })),
+        }
       )
       const complete = notes.map((note) => ({
         ...note,
@@ -2839,7 +2842,7 @@ function AppTree() {
                 creating={noteId ? pendingNotes.has(noteId) : false}
                 focused={pane.id === focusedPaneId}
                 uid={viewer.uid}
-                userName={userName || 'Alguien'}
+                userName={userName || t('app.someone')}
                 folders={folders}
                 isMobile={isMobile}
                 canvasFiles={canvasFiles}

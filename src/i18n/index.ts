@@ -100,9 +100,9 @@ export function isLocale(value: unknown): value is Locale {
 }
 
 /**
- * The language to start in: the first tag this browser asks for that has a
- * translation. Anything else gets English, which is also the fallback for a
- * browser that reports nothing.
+ * First tag this browser asks for that has a translation, for a suggestion
+ * prompt. Anything else gets English, which is also the fallback for a browser
+ * that reports nothing.
  */
 export function browserLocale(tags: readonly string[]): Locale {
   for (const tag of tags) {
@@ -161,16 +161,12 @@ export async function chooseLocale(next: Locale): Promise<void> {
 }
 
 /**
- * Applies the remembered choice — or the browser's — before the first paint, so
- * a returning visitor never sees a flash of the other language. Resolves at
- * once when the answer is the language already loaded.
+ * Applies the remembered choice — or English when nothing is stored — before
+ * the first paint, so a returning visitor never sees a flash of the other
+ * language. Resolves at once when the answer is the language already loaded.
  */
 export async function startLocale(): Promise<Locale> {
-  const tags =
-    typeof navigator === 'undefined'
-      ? []
-      : (navigator.languages ?? [navigator.language]).filter(Boolean)
-  const next = storedLocale() ?? browserLocale(tags)
+  const next = storedLocale() ?? 'en'
   await setLocale(next)
   return locale
 }
