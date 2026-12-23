@@ -711,7 +711,8 @@ describe('eventos por HTTP', () => {
     const code = await new Promise((done) => child.on('close', done))
 
     expect(stderr).toContain('Cuota gratuita de agentes agotada')
-    expect(code).toBe(3)
+    // 5 = `E_QUOTA` (muro de pago), distinto de 3 = `E_NOT_FOUND`.
+    expect(code).toBe(5)
     expect(store.docs.has('notes/n1')).toBe(true)
     const { quotaWalls } = await getMetricsSummary(store, { now: NOW })
     expect(quotaWalls).toMatchObject({ human: 0, agent: 1, bySource: { cli: 1 } })
