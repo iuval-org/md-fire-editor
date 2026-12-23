@@ -145,11 +145,16 @@ describe('agent.md', () => {
   })
 
   it('keeps the exit-code contract intact', () => {
-    for (const code of ['E_ETAG', 'E_NOT_FOUND', 'E_AMBIGUOUS', 'E_USAGE', 'E_CANVAS']) {
+    for (const code of ['E_ETAG', 'E_NOT_FOUND', 'E_AMBIGUOUS', 'E_QUOTA', 'E_USAGE', 'E_CANVAS']) {
       expect(agent).toContain(code)
     }
     expect(agent).toMatch(/\| 64 \|/)
     expect(agent).toMatch(/\| 75 \|/)
+    // The quota wall has its own exit code: a missing note and a paywall must
+    // never look the same to an agent that only reads `$?`.
+    expect(agent).toMatch(/\| 5 \| `E_QUOTA`/)
+    expect(cli).toContain('E_QUOTA: 5')
+    expect(cli).toContain('E_NOT_FOUND: 3')
   })
 
   it('names the conflict copy the vault writes, and how it prunes', () => {

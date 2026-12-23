@@ -1,6 +1,6 @@
 // Store real: Firestore con service account (Cloud Run). `firebase-admin` se
 // importa en dinámico para que el core y los tests corran sin SDK ni red.
-import { DELETE_FIELD } from './core.mjs'
+import { DELETE_FIELD, UPDATE_TIME } from './core.mjs'
 
 let cached = null
 
@@ -80,7 +80,15 @@ export async function createFirestoreStore() {
         fn({
           async get(path) {
             const snap = await t.get(db.doc(path))
-            return snap.exists ? snap.data() : null
+            if (!snap.exists) return null
+            const data = snap.data()
+            if (snap.updateTime) {
+              Object.defineProperty(data, UPDATE_TIME, {
+                value: snap.updateTime,
+                enumerable: false,
+              })
+            }
+            return data
           },
           set(path, data, opts) {
             const payload = toFirestore(data, FieldValue)

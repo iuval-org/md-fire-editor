@@ -124,7 +124,11 @@ export class RestStore {
     return value
   }
 
-  /** Operaciones de agente del día en curso, con caché de un minuto. */
+  /**
+   * Operaciones de agente del día en curso medidas por el servidor
+   * (`allowance/{uid}/days/{day}`, no escribible por el cliente). Caché de un
+   * minuto.
+   */
   async agentOpsUsed() {
     const now = Date.now()
     if (this.quotaCache && now - this.quotaCache.at < 60_000) return this.quotaCache.ops
@@ -132,7 +136,7 @@ export class RestStore {
     if (!uid || typeof uid !== 'string') return 0
     const day = new Date().toISOString().slice(0, 10)
     try {
-      const doc = await this.get(`usage/${uid}/days`, day)
+      const doc = await this.get(`allowance/${uid}/days`, day)
       const ops = Number(doc?.data?.agentOps ?? 0)
       this.quotaCache = { at: now, ops }
       return ops
@@ -153,9 +157,9 @@ export class RestStore {
   }
 
   /**
-   * Avisa que el agente cayó en su tope diario. La CLI y el MCP hablan directo
-   * con Firestore y se frenan solos: sin este aviso el servidor nunca se entera
-   * de un muro de agente. Solo viajan el contador y el origen, una vez por día y
+   * Avisa que el agente cayó en su tope diario. Con el proxy activo el muro lo
+   * cuenta el servidor en su propio 402; esto es para el modo sin proxy, donde la
+   * CLI y el MCP hablan directo con Firestore y se frenan solos. Solo viajan el contador y el origen, una vez por día y
    * por proceso, y un fallo no cambia lo que ve el agente.
    */
   async reportQuotaWall({ source, opsUsed }) {

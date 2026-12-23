@@ -20,7 +20,7 @@ Código: `server/` (JS ESM, sin framework). Tests: `tests/proxy-core.test.ts`,
 | **E3** cuota + débito + libro | **hecho** | `allowance/{uid}/days/{d}`, débito del saldo, libro inmutable, idempotencia por `opId`, reserva por operación (nunca negativo) y aviso de saldo bajo en el cliente. |
 | **E6** checkout MoR | **hecho (Polar)** | Checkout con precio ad-hoc por pack, webhook `order.paid` con Standard Webhooks, packs $5/$20 y vencimiento a 24 meses. |
 | **D15** suscripción $5/mes | **hecho** | Producto recurrente, webhook `subscription.*`, entitlement en `profiles/{uid}.subscription` + Custom Claim, y escritura humana sin cuota ni débito (con techo antiabuso). Los agentes siguen en prepago. |
-| E4 agents/MCP por el proxy | pendiente | Hoy los agentes escriben por REST con su propio token. |
+| **E4** agents/MCP por el proxy | **hecho** | `agent/proxy.mjs` enruta `patch`, `append`, `replace` (`vault push`) y `delete` por el proxy (`FIREMD_PROXY_URL`, default `https://firemd.app/api` en producción) con `opId` idempotente, precondición `expectedVersion`/`expectedUpdateTime`, y conteo server-side en `allowance/{uid}/days/{d}.agentOps` (700/día + prepago). |
 | **E5** storage exacto + compactación server-side | **parcial** | El stock se mueve en cada `body` y en cada `DELETE` de nota; la compactación (manifest + borrados) ya la escribe el proxy, cobrando los borrados. Una cuenta con saldo puede pasar los 100 MB; falta el cargo diario/mensual por el excedente. |
 | E7 retirar `usage`/copy | pendiente | `usage` sigue siendo el contador de transparencia del cliente. |
 
@@ -71,8 +71,34 @@ Rechazos de la operación (no escriben nada; el muro de cuota es `402`):
 
 Con el plan activo (D15) la escritura humana no se rechaza por cuota ni por saldo: el recibo
 llega con `subscribed: true` y `state: "subscribed"`, y `allowance.humanOps` no se mueve. El
-sync de escritorio (D4/D16) **no** usa el plan: su push paga cuota/saldo del dueño como
-cualquier `body`, y le aplica el mismo muro de storage que al resto.
+sync de escritorio (D4/D16) **no** usa el plan: su push cuenta en el pool de automatización
+(`agentOps`, 700/día) y después paga saldo del dueño, con el mismo muro de storage que al resto.
+
+**Humano o automatización.** Se decide por operación y se niega por defecto:
+
+| Pedido | Pool | Plan D15 |
+|---|---|---|
+| token con claim `agent: true` o proveedor `anonymous` | `agentOps` | no |
+| `X-FireMD-Actor: agent` o `actor: "agent"` (CLI/MCP) | `agentOps` | no |
+| `X-FireMD-Client: web` + `X-Firebase-AppCheck` válido (la app web) | `humanOps` | sí |
+| `X-FireMD-Client: web` sin token de App Check válido | `agentOps` | no |
+| sin marca (scripts propios, escritorio) | `agentOps` | no |
+
+La primera fila que coincide manda. La marca `X-FireMD-Client: web` solo cuenta como humana
+cuando viene acompañada de un token de Firebase App Check verificado por el servidor
+(`getAppCheck().verifyToken`). Sin token válido (o si el verificador no está configurado), el
+proxy falla cerrado al pool `agentOps` y no aplica el plan D15.
+
+**Orden de despliegue**: primero Hosting compilado con `VITE_APPCHECK_SITE_KEY` (para que la
+web mande `X-FireMD-Client: web` y `X-Firebase-AppCheck`), después el proxy. Una pestaña con
+el bundle anterior o un navegador que bloquee reCAPTCHA Enterprise no manda token válido y
+consume el pool de agente hasta que se recarga o desbloquea.
+
+**Precondición de cuerpo, conservadora.** El `expectedUpdateTime` que manda el agente sale del
+**documento de la nota**, no del cuerpo: renombrar, mover de carpeta o cambiar un tag desde la
+web mueve ese `updateTime` y el siguiente `body` del agente recibe `409 precondition-failed`
+aunque el texto no haya cambiado. Falla cerrado a propósito (nunca pisa un cambio
+concurrente): el agente relee la nota y reintenta con el `updateTime` nuevo.
 
 **Storage sobre 100 MB.** El muro es de la cuenta **sin saldo**: con `balanceUsd > 0` (no
 vencido) la escritura que cruza pasa y el stock sigue subiendo, porque el storage es un
@@ -191,9 +217,10 @@ desincroniza. La cuota sí es por día.
   mientras el plan sigue vigente, o el día de la baja. Las recargas no entran.
 - **Escritura del usuario**: no toca métricas. La primera operación del día de cada
   cuenta y los cambios de estado se anotan en otra transacción, después del commit.
-- **Muros**: cuentas frenadas por día, no intentos. `kind` es `agent` si el origen es
-  `cli` o `mcp`. La CLI y el MCP no pasan por el proxy: avisan su tope con
-  `POST /v1/metrics/event` (`FIREMD_PROXY_URL` cambia el destino).
+- **Muros**: cuentas frenadas por día, no intentos. `kind` es `agent` si la operación
+  se cobró al pool de agente (§2) o el origen es `cli`/`mcp`. La CLI y el MCP escriben por
+  el proxy, así que su muro sale del propio `402` con `X-Firemd-Source`; solo sin proxy
+  (`FIREMD_PROXY_URL` vacía) avisan su tope con `POST /v1/metrics/event`.
 - **No incluye** el ingreso del plan Equipo ($12/mes).
 
 **TTL.** `firestore.indexes.json` declara las políticas de vencimiento que corren en
@@ -420,15 +447,14 @@ El adaptador real (`server/src/firestore.mjs`: transacción, `DELETE_FIELD`,
 npm run test:proxy:store
 ```
 
-## 7. Por qué el corte (E2) sigue apagado
+## 7. Estado del corte (E2)
 
-`config/proxy.enforced` ya no rompería la compactación, ni el body del cliente
-web, ni el push del escritorio (que desde el ticket #18 escribe por el proxy),
-pero **rompería a los agentes CLI/MCP**: `agent/core.mjs:writeNoteBody`
-escribe `notes/{id}/body/main` con un patch directo (y el `vault push`). El
-corte se prende después de E4. Mientras tanto el medidor cobra igual: el
-cliente web y el escritorio escriben por el proxy, y la escritura directa que
-queda (los agentes) es la que E2/E4 va a cerrar.
+Con E4 completado y el push del escritorio (#18) ya enrutado por el proxy, `agent/core.mjs`
+(`patchNote`, `appendNote`, `replaceNote` / `vault push` y `deleteNote`) escribe a través del
+proxy con `actor: 'agent'` y `opId` idempotente, por lo que `config/proxy.enforced == true` ya no
+rompe la compactación, ni el body del cliente web, ni el push del escritorio, ni los agentes
+CLI/MCP (verificado en `test:agent` y `test:vault`). Solo queda revisar el resto de escrituras
+directas antes de prender el corte global en producción.
 
 ## 8. Lo que falta para cerrar E1/E5
 
@@ -491,9 +517,10 @@ Controles activos en el proxy (ticket #20):
 3. **Compilar la web con `VITE_APPCHECK_ENFORCE=true`**: en `src/firebase.ts`, esto saltea
    `onAuthStateChanged` y `scheduleAppCheck` e inicializa App Check en el arranque, antes
    del primer request a Auth/Firestore.
-4. **Verificación opcional en el proxy**: si se requiere proteger el proxy además de
-   Firestore, validar `X-Firebase-AppCheck` con `getAppCheck().verifyToken(token)` para
-   tráfico web, manteniendo autenticación/rate-limit propios para CLI/Desktop.
+4. **Verificación de App Check en el proxy (activa para `actor: 'human'`)**: el proxy valida
+   `X-Firebase-AppCheck` con `getAppCheck().verifyToken(token)` cuando el cliente pide
+   `X-FireMD-Client: web`. Sin token válido el pedido falla cerrado al pool `agentOps` (sin
+   plan D15), manteniendo autenticación/rate-limit propios para CLI/Desktop.
 5. **Confirmar en consola y activar *enforced***: comprobar que el tráfico web sin token en
    modo *monitor* sea ~0% y pasar Firestore (y luego Identity Toolkit si CLI/Desktop ya no
    lo usan directo) a *enforced*.

@@ -3,10 +3,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing'
+import { startEmulatorProxy } from './helpers/emulator-proxy'
 
 const PROJECT_ID = 'demo-firemd'
 const OWNER = 'owner-uid'
 let env: RulesTestEnvironment
+let proxy: Awaited<ReturnType<typeof startEmulatorProxy>>
 let core: typeof import('../agent/core.mjs')
 let vault: typeof import('../agent/vault.mjs')
 let agentUid: string
@@ -48,6 +50,9 @@ beforeAll(async () => {
     },
   })
 
+  proxy = await startEmulatorProxy(env)
+  process.env.FIREMD_PROXY_URL = proxy.url
+
   core = await import('../agent/core.mjs')
   vault = await import('../agent/vault.mjs')
 
@@ -57,6 +62,8 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  delete process.env.FIREMD_PROXY_URL
+  await proxy?.close()
   await env.cleanup()
 })
 
@@ -67,6 +74,8 @@ beforeEach(async () => {
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore()
     const { setDoc, doc } = await import('firebase/firestore')
+    // Stage E2/E4 acceptance criterion: vault push passes with proxy enforced.
+    await setDoc(doc(db, 'config', 'proxy'), { enforced: true })
     await setDoc(doc(db, 'folders', 'folder-work'), {
       ownerId: OWNER,
       name: 'Trabajo',
@@ -202,6 +211,28 @@ describe('vault push', () => {
     const result = await vault.push(db, { dir })
     expect(result.errors.join(' ')).toMatch(/creá la nota desde la app/)
     expect(readdirSync(dir)).toContain('Suelta.md')
+  })
+
+  it('surfaces 402 quota rejection when server-side agentOps is exhausted', async () => {
+    const db = await core.openStore()
+    await vault.pull(db, { dir })
+
+    const day = new Date().toISOString().slice(0, 10)
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const { setDoc, doc } = await import('firebase/firestore')
+      await setDoc(doc(ctx.firestore(), 'allowance', OWNER, 'days', day), {
+        day,
+        humanOps: 0,
+        agentOps: 700,
+      })
+      await setDoc(doc(ctx.firestore(), 'credits', OWNER), { balanceUsd: 0 })
+    })
+
+    writeFileSync(join(dir, 'Trabajo', 'Ideas.md'), '# Ideas\n\n- bloqueado\n')
+    await expect(vault.push(db, { dir })).rejects.toMatchObject({
+      code: 'E_QUOTA',
+      status: 402,
+    })
   })
 })
 

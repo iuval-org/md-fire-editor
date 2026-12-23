@@ -197,7 +197,7 @@ async function callTool(db, name, a) {
   }
 }
 
-const db = await openStore()
+const db = await openStore({ source: 'mcp' })
 // Una tool call es una operación: el límite por minuto frena un agente en bucle
 // antes de que llegue a Firestore. El presupuesto de requests se mide por call.
 const limiter = createRateLimiter({ limit: envLimit('FIREMD_AGENT_RATE_LIMIT', 60) })
@@ -257,7 +257,7 @@ rl.on('line', async (line) => {
       try {
         limiter.charge()
         db.resetBudget()
-        if (!(await db.isAdmin())) {
+        if (!db.proxy && !(await db.isAdmin())) {
           const used = await db.agentOpsUsed()
           if (used >= AGENT_OPS_PER_DAY) {
             // Sin esperar: el agente recibe su error ya, el proceso sigue vivo.

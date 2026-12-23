@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { createMemoryStore } from '../server/src/memory.mjs'
-import { executeNoteOperation, docPath } from '../server/src/core.mjs'
+import { RestStore } from '../agent/firestore-rest.mjs'
+import { deleteNoteOperation, executeNoteOperation, docPath } from '../server/src/core.mjs'
 import { applySubscriptionEvent, creditTopUp } from '../server/src/billing.mjs'
 import { createProxyHandler } from '../server/src/http.mjs'
 import {
@@ -22,6 +23,7 @@ import { EVENTS, planStateForAnalytics } from '../src/lib/analytics'
 vi.mock('../src/firebase', () => ({
   db: null,
   auth: { currentUser: { getIdToken: async () => 'user-tok' } },
+  getAppCheckToken: async () => 'valid-appcheck',
 }))
 
 const DAY = '2026-12-21'
@@ -542,6 +544,25 @@ describe('costo de medir', () => {
     expect((await getMetricsSummary(store, { now: NOW })).mau).toBe(1)
   })
 
+  it('la escritura de agente de un suscriptor no lo anota como cuenta gratuita', async () => {
+    const store = createMemoryStore({ 'notes/n1': noteDoc('u1') })
+    const claims = { subscriptionUntil: NOW.getTime() / 1000 + 86_400 }
+    const agent = await write(store, 'op_agent0001', { actor: 'agent', source: 'cli', claims })
+    // El plan no cubre al agente, pero la cuenta sigue siendo paga.
+    expect(agent).toMatchObject({ subscribed: false, state: 'free' })
+    await write(store, 'op_human0001', { claims })
+    const summary = await getMetricsSummary(store, { now: NOW })
+    expect(summary).toMatchObject({ mau: 1, paidAccounts: 1 })
+    expect(summary.daily[0].accountsByState).toMatchObject({ subscribed: 1, free: 0 })
+  })
+
+  it('un borrado de agente como primera operación del día cuenta la cuenta activa', async () => {
+    const store = createMemoryStore({ 'notes/n1': noteDoc('u1'), 'notes/n2': noteDoc('u1') })
+    await deleteNoteOperation(store, { senderUid: 'u1', noteId: 'n2', actor: 'agent', now: NOW })
+    await write(store, 'op_after0001')
+    expect((await getMetricsSummary(store, { now: NOW })).mau).toBe(1)
+  })
+
   it('reintentar contra el muro cuenta una cuenta frenada, no cada intento', async () => {
     const store = createMemoryStore({ 'notes/n1': noteDoc('u1') })
     for (let i = 0; i < 5; i += 1) {
@@ -606,6 +627,7 @@ describe('eventos por HTTP', () => {
         claims: options.claims,
         token,
       }),
+      verifyAppCheckToken: async (token: string) => (token === 'valid-appcheck' ? { appId: 'web' } : null),
       logger: { error: () => undefined },
       ...options,
     })
@@ -622,18 +644,28 @@ describe('eventos por HTTP', () => {
       body: JSON.stringify(body),
     })
 
+  // Las dos cuotas están agotadas: el muro que se cuenta es el del pool que se cobró.
   it.each([
-    ['cli', { human: 0, agent: 1 }],
-    ['mcp', { human: 0, agent: 1 }],
-    ['desktop', { human: 1, agent: 0 }],
-    [null, { human: 1, agent: 0 }],
-  ])('un 402 con origen %s cuenta el muro de quien corresponde', async (source, expected) => {
-    const store = createMemoryStore({ 'notes/n1': noteDoc('u1') })
+    ['cli', false, { human: 0, agent: 1 }],
+    ['mcp', false, { human: 0, agent: 1 }],
+    // El push de escritorio no manda la marca web: va al pool de agente (D16).
+    ['desktop', false, { human: 0, agent: 1 }],
+    [null, false, { human: 0, agent: 1 }],
+    ['web', true, { human: 1, agent: 0 }],
+    [null, true, { human: 1, agent: 0 }],
+  ])('un 402 con origen %s y marca web %s cuenta el muro de quien corresponde', async (source, web, expected) => {
+    const store = createMemoryStore({
+      'notes/n1': noteDoc('u1'),
+      [`allowance/u1/days/${DAY}`]: { agentOps: 700 },
+    })
     const base = await serve(store, { quota: 0 })
     const response = await post(
       `${base}/v1/notes/n1/blocks`,
       { opId: 'op_route0001', block: block() },
-      source ? { 'X-Firemd-Source': source } : {}
+      {
+        ...(source ? { 'X-Firemd-Source': source } : {}),
+        ...(web ? { 'X-FireMD-Client': 'web', 'X-Firebase-AppCheck': 'valid-appcheck' } : {}),
+      }
     )
     expect(response.status).toBe(402)
     const { quotaWalls } = await getMetricsSummary(store, { now: NOW })
@@ -641,21 +673,34 @@ describe('eventos por HTTP', () => {
     expect(quotaWalls.bySource[source ?? 'web']).toBe(1)
   })
 
-  it('la CLI real, frenada en su tope diario, avisa el muro de agente', async () => {
-    const store = createMemoryStore()
-    // Firestore de mentira: la cuenta ya usó sus 700 operaciones y no es admin.
+  it.each([
+    ['append', ['append', 'n1', '--text', 'chau']],
+    ['rm', ['rm', 'n1']],
+  ])('la CLI real, frenada por el proxy en `%s`, cuenta un muro de agente', async (_name, args) => {
+    const updatedAt = NOW.toISOString()
+    const store = createMemoryStore({
+      'notes/n1': { ...noteDoc('u1'), version: 1, updatedAt },
+      'notes/n1/body/main': { markdown: 'hola' },
+      [`allowance/u1/days/${DAY}`]: { agentOps: 700 },
+    })
+    // Firestore de mentira para las lecturas; la escritura va al proxy real.
     const base = await serve(store, {}, (req, res) => {
-      const usage = req.url?.includes('/usage/')
-      res.writeHead(usage ? 200 : 404, { 'Content-Type': 'application/json' })
-      res.end(usage ? JSON.stringify({ name: 'x/d', fields: { agentOps: { integerValue: '700' } } }) : '{}')
+      const fields = req.url?.includes('/notes/n1/body/main')
+        ? { markdown: { stringValue: 'hola' } }
+        : req.url?.includes('/notes/n1')
+          ? { title: { stringValue: 'T' }, version: { integerValue: '1' } }
+          : null
+      res.writeHead(fields ? 200 : 404, { 'Content-Type': 'application/json' })
+      res.end(fields ? JSON.stringify({ name: 'x/n1', updateTime: updatedAt, fields }) : '{}')
     })
     const payload = Buffer.from(JSON.stringify({ user_id: 'u1' })).toString('base64url')
-    const child = spawn(process.execPath, [resolve('agent/cli.mjs'), 'ls'], {
+    const child = spawn(process.execPath, [resolve('agent/cli.mjs'), ...args], {
       env: {
         ...process.env,
         NODE_OPTIONS: '',
         FIREMD_API_KEY: 'fake-key',
         FIREMD_ID_TOKEN: `h.${payload}.s`,
+        // El Firestore de la CLI cuelga de `/v1/projects/**`; el proxy, de `/v1/notes/**`.
         FIRESTORE_EMULATOR_HOST: base.replace('http://', ''),
         FIREMD_PROXY_URL: base,
         XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), 'firemd-wall-')),
@@ -666,7 +711,19 @@ describe('eventos por HTTP', () => {
     const code = await new Promise((done) => child.on('close', done))
 
     expect(stderr).toContain('Cuota gratuita de agentes agotada')
-    expect(code).toBe(3)
+    // 5 = `E_QUOTA` (muro de pago), distinto de 3 = `E_NOT_FOUND`.
+    expect(code).toBe(5)
+    expect(store.docs.has('notes/n1')).toBe(true)
+    const { quotaWalls } = await getMetricsSummary(store, { now: NOW })
+    expect(quotaWalls).toMatchObject({ human: 0, agent: 1, bySource: { cli: 1 } })
+  })
+
+  it('sin proxy, el aviso del tope diario de la CLI llega al agregado', async () => {
+    const store = createMemoryStore()
+    vi.stubEnv('FIREMD_PROXY_URL', await serve(store))
+    const db = new RestStore({ projectId: 'demo', token: 'user-tok' })
+    await db.reportQuotaWall({ source: 'cli', opsUsed: 700 })
+    await db.reportQuotaWall({ source: 'cli', opsUsed: 701 })
     const { quotaWalls } = await getMetricsSummary(store, { now: NOW })
     expect(quotaWalls).toMatchObject({ human: 0, agent: 1, bySource: { cli: 1 } })
   })

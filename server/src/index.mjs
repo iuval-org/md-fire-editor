@@ -2,7 +2,11 @@
 // tokens y el MoR. Todo lo demás (core, http) es inyectable y testeable.
 import http from 'node:http'
 import { createGcsBlobStore } from './attachments.mjs'
-import { setSubscriptionClaim, verifyFirebaseIdToken } from './auth.mjs'
+import {
+  setSubscriptionClaim,
+  verifyFirebaseAppCheckToken,
+  verifyFirebaseIdToken,
+} from './auth.mjs'
 import { createFirestoreStore } from './firestore.mjs'
 import { CREDIT_PACKS } from './core.mjs'
 import { METRIC_EVENTS_PER_MINUTE, createProxyHandler } from './http.mjs'
@@ -80,6 +84,7 @@ const handler = createProxyHandler({
   store,
   blobStore,
   verifyIdToken: verifyFirebaseIdToken,
+  verifyAppCheckToken: verifyFirebaseAppCheckToken,
   checkout,
   setClaim: setSubscriptionClaim,
   subscriptionLimiter,
