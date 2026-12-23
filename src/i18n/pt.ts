@@ -919,7 +919,7 @@ export const pt: Messages = {
     italic: 'Itálico',
     list: 'Lista',
     quote: 'Citação',
-    openWikilinkHint: 'Cmd/Ctrl+clique para abrir “{target}”',
+    openWikilinkHint: 'Cmd/Ctrl+clique ou Cmd/Ctrl+Enter abre “{target}”',
   },
   drop: {
     left: 'Dividir à esquerda',

@@ -909,7 +909,7 @@ export const en = {
     italic: 'Italic',
     list: 'List',
     quote: 'Quote',
-    openWikilinkHint: 'Cmd/Ctrl+click to open “{target}”',
+    openWikilinkHint: 'Cmd/Ctrl+click or Cmd/Ctrl+Enter opens “{target}”',
   },
   drop: {
     left: 'Split left',

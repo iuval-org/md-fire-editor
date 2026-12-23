@@ -89,6 +89,67 @@ describe('WikilinkHighlight extension', () => {
     editor.destroy()
     ydoc.destroy()
   })
+
+  // The pill is a decoration, so it cannot take focus: the keyboard reaches the
+  // link with the caret and opens it with the same modifier the click takes.
+  it('opens the wikilink under the caret with Cmd/Ctrl+Enter', () => {
+    const ydoc = new Y.Doc()
+    const onOpen = vi.fn()
+    const element = document.createElement('div')
+    document.body.appendChild(element)
+
+    const editor = new Editor({
+      element,
+      extensions: [
+        StarterKit.configure({ undoRedo: false }),
+        Collaboration.configure({ document: ydoc, field: 'content' }),
+        WikilinkHighlight.configure({ onOpen }),
+        Markdown.configure({ html: false }),
+      ],
+    })
+
+    // Doc positions 6..21 are `[[Project Plan]]`: 10 is strictly inside.
+    const caretInLink = () => {
+      editor.commands.setContent('Open [[Project Plan]] here')
+      editor.commands.setTextSelection(10)
+    }
+    const press = (init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      })
+      editor.view.dom.dispatchEvent(event)
+      return event
+    }
+
+    caretInLink()
+    expect(press({ metaKey: true }).defaultPrevented).toBe(true)
+    expect(press({ ctrlKey: true }).defaultPrevented).toBe(true)
+    expect(onOpen.mock.calls).toEqual([['Project Plan'], ['Project Plan']])
+    onOpen.mockClear()
+
+    // A bare Enter is the line break it always was, inside a pill too.
+    caretInLink()
+    press()
+    expect(onOpen).not.toHaveBeenCalled()
+    expect(editor.getJSON().content?.map((block) => block.type)).toEqual(['paragraph', 'paragraph'])
+
+    // The caret just outside the pill, and a note that is only being read,
+    // have no link to open.
+    editor.commands.setTextSelection(1)
+    press({ metaKey: true })
+    expect(onOpen).not.toHaveBeenCalled()
+
+    caretInLink()
+    editor.setEditable(false)
+    press({ metaKey: true })
+    expect(onOpen).not.toHaveBeenCalled()
+
+    editor.destroy()
+    ydoc.destroy()
+  })
 })
 
 describe('EditorAutocomplete popup', () => {

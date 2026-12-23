@@ -939,7 +939,7 @@ export const fr: Messages = {
     italic: 'Italique',
     list: 'Liste',
     quote: 'Citation',
-    openWikilinkHint: 'Cmd/Ctrl+clic pour ouvrir « {target} »',
+    openWikilinkHint: 'Cmd/Ctrl+clic ou Cmd/Ctrl+Entrée ouvre « {target} »',
   },
   drop: {
     left: 'Diviser à gauche',

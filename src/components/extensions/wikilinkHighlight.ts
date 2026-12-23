@@ -40,6 +40,32 @@ function linkTargetOf(event: Event): string | undefined {
     ?.dataset.wikilinkTarget
 }
 
+/**
+ * The `[[wikilink]]` the caret sits inside, if any.
+ *
+ * A decoration is not an element that can take focus, so the keyboard path is
+ * the caret: arrow into a link, then Cmd/Ctrl+Enter. One character per leaf node
+ * keeps the offsets of `textBetween` equal to document positions.
+ */
+function linkTargetAtCaret(state: EditorState): string | undefined {
+  const { selection } = state
+  if (!selection.empty) return undefined
+  const { $from } = selection
+  if (!$from.parent.isTextblock) return undefined
+  if ($from.parent.type.name === 'codeBlock') return undefined
+  if ($from.marks().some((mark) => mark.type.name === 'code')) return undefined
+
+  const text = $from.parent.textBetween(0, $from.parent.content.size, undefined, '\ufffc')
+  const offset = $from.parentOffset
+  for (const match of text.matchAll(WIKILINK_RE)) {
+    const start = match.index ?? 0
+    // Strictly inside: the caret at either end is before `[[` or after `]]`.
+    if (offset <= start || offset >= start + match[0].length) continue
+    return parseWikilinkTarget(match[1]).target || undefined
+  }
+  return undefined
+}
+
 /** What a click cannot say by itself: how the press that led to it began. */
 interface Press {
   touch: boolean
@@ -71,7 +97,8 @@ export interface WikilinkHighlightOptions {
  *
  * Decorations are view-only, so they never enter the Yjs document and preserve
  * exact markdown round-tripping. The decoration set is cached in plugin state
- * and rebuilt only when `tr.docChanged`.
+ * and rebuilt only when `tr.docChanged`. A pointer is not the only way in: with
+ * the caret inside a link, Cmd/Ctrl+Enter opens it.
  */
 export const WikilinkHighlight = Extension.create<WikilinkHighlightOptions>({
   name: 'wikilinkHighlight',
@@ -96,6 +123,19 @@ export const WikilinkHighlight = Extension.create<WikilinkHighlightOptions>({
         props: {
           decorations(state: EditorState) {
             return wikilinkHighlightKey.getState(state) ?? null
+          },
+          handleKeyDown(view, event) {
+            const onOpen = extension.options.onOpen
+            if (!onOpen || event.key !== 'Enter') return false
+            // The click's own modifier: a bare Enter is still the line break.
+            // (ProseMirror only offers this hook to an editable note, and the
+            // read-only body is not reachable by keyboard at all.)
+            if (!(event.metaKey || event.ctrlKey)) return false
+            const target = linkTargetAtCaret(view.state)
+            if (!target) return false
+            event.preventDefault()
+            onOpen(target)
+            return true
           },
           handleDOMEvents: {
             pointerdown(view, event) {

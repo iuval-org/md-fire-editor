@@ -937,7 +937,7 @@ export const de: Messages = {
     italic: 'Kursiv',
     list: 'Liste',
     quote: 'Zitat',
-    openWikilinkHint: 'Cmd/Strg+Klick öffnet „{target}“',
+    openWikilinkHint: 'Cmd/Strg+Klick oder Cmd/Strg+Eingabe öffnet „{target}“',
   },
   drop: {
     left: 'Links teilen',

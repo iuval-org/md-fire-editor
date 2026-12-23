@@ -930,7 +930,7 @@ export const it: Messages = {
     italic: 'Corsivo',
     list: 'Elenco',
     quote: 'Citazione',
-    openWikilinkHint: 'Cmd/Ctrl+clic per aprire “{target}”',
+    openWikilinkHint: 'Cmd/Ctrl+clic o Cmd/Ctrl+Invio apre “{target}”',
   },
   drop: {
     left: 'Dividi a sinistra',

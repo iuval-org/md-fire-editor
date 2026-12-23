@@ -904,7 +904,7 @@ export const es: Messages = {
     italic: 'Itálica',
     list: 'Lista',
     quote: 'Cita',
-    openWikilinkHint: 'Cmd/Ctrl+clic para abrir “{target}”',
+    openWikilinkHint: 'Cmd/Ctrl+clic o Cmd/Ctrl+Intro abre “{target}”',
   },
   drop: {
     left: 'Dividir a la izquierda',
