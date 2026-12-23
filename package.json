@@ -15,7 +15,7 @@
     "preview": "vite preview",
     "test": "npm run test:unit",
     "test:rules": "node scripts/java-env.mjs firebase emulators:exec --only firestore --project demo-firemd \"vitest run tests/firestore.rules.test.ts\"",
-    "test:proxy": "vitest run tests/proxy-core.test.ts tests/proxy-http.test.ts tests/checkout.test.ts tests/subscription.test.ts tests/team.test.ts",
+    "test:proxy": "vitest run tests/proxy-core.test.ts tests/proxy-http.test.ts tests/checkout.test.ts tests/subscription.test.ts tests/metrics.test.ts tests/team.test.ts",
     "test:collab": "node scripts/java-env.mjs firebase emulators:exec --only firestore --project demo-firemd \"vitest run tests/collab.integration.test.ts\"",
     "test:all": "npm run test:unit && npm run test:rules && npm run test:collab && npm run test:agent && npm run test:vault",
     "test:unit": "vitest run --config vitest.unit.config.ts",

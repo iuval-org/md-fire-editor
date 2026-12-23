@@ -4,6 +4,7 @@
 // the file had when it was pulled, so a stale file can never overwrite a newer
 // remote edit — it becomes a `<name>.conflicto-YYYYMMDDhhmm.md` next to it.
 
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -65,6 +66,348 @@ async function listMarkdown(dir, base = dir, out = []) {
   return out
 }
 
+const ATTACHMENT_EXT = /\.(png|jpe?g|gif|webp|avif|svg|bmp|ico|pdf)$/i
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+
+export function isAttachmentFile(file) {
+  return ATTACHMENT_EXT.test(file)
+}
+
+function sha256Hex(buffer) {
+  return createHash('sha256').update(buffer).digest('hex')
+}
+
+async function listAttachments(dir, base = dir, out = []) {
+  const entries = await readdir(dir, { withFileTypes: true })
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) await listAttachments(full, base, out)
+    else if (isAttachmentFile(entry.name)) out.push(relative(base, full))
+  }
+  return out
+}
+
+function mimeForFile(file) {
+  const ext = file.split('.').pop()?.toLowerCase() ?? ''
+  const map = {
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    gif: 'image/gif',
+    webp: 'image/webp',
+    avif: 'image/avif',
+    svg: 'image/svg+xml',
+    bmp: 'image/bmp',
+    ico: 'image/x-icon',
+    pdf: 'application/pdf',
+  }
+  return map[ext] ?? 'application/octet-stream'
+}
+
+export function safeAttachmentName(name, hash) {
+  const fallback = String(hash ?? '').slice(0, 12) || 'attachment'
+  const cleaned = safeName(name, fallback)
+  if (!cleaned || cleaned === '.' || cleaned === '..' || cleaned.startsWith('.')) {
+    return fallback
+  }
+  return cleaned
+}
+
+function dedupedAttachmentPath(baseName, hash, claimedByHash) {
+  const baseRel = join('attachments', baseName)
+  const baseKey = baseRel.toLowerCase()
+  const existingHash = claimedByHash.get(baseKey)
+  if (!existingHash || existingHash === hash) {
+    claimedByHash.set(baseKey, hash)
+    return baseRel
+  }
+  const short = String(hash ?? '').slice(0, 8)
+  const dot = baseName.lastIndexOf('.')
+  const dedupedName =
+    dot > 0
+      ? `${baseName.slice(0, dot)}-${short}${baseName.slice(dot)}`
+      : `${baseName}-${short}`
+  const dedupedRel = join('attachments', dedupedName)
+  claimedByHash.set(dedupedRel.toLowerCase(), hash)
+  return dedupedRel
+}
+
+/**
+ * Sync binary attachments from the proxy to disk (`attachments/<name>`).
+ * Skipped gracefully when the proxy is not configured on `db`.
+ */
+export async function pullAttachments(db, { dir, notes, manifest, nextManifest, fetchFn = fetch }) {
+  const proxyUrl = (db?.proxyUrl ?? process.env.FIREMD_PROXY_URL ?? '').replace(/\/+$/, '')
+  const token = db?.idToken ?? null
+  nextManifest.attachments = nextManifest.attachments ?? {}
+  if (!proxyUrl || !token || !notes.length) {
+    // Nothing was looked at, so nothing is forgotten.
+    nextManifest.attachments = { ...manifest.attachments, ...nextManifest.attachments }
+    return { written: 0, skipped: 0, skippedLocal: 0, conflicts: [], errors: [] }
+  }
+
+  const target = resolve(dir)
+  let written = 0
+  let skipped = 0
+  const errors = []
+  /** Files with local bytes the cloud does not have: left alone for `push`. */
+  const local = new Set()
+  /** The subset where the cloud also has something else under that name. */
+  const conflicts = new Set()
+  const unlisted = new Set()
+  const claimedByHash = new Map()
+  const headers = { Authorization: `Bearer ${token}` }
+
+  for (const noteId of notes) {
+    let res
+    try {
+      res = await fetchFn(`${proxyUrl}/v1/notes/${encodeURIComponent(noteId)}/attachments`, { headers })
+    } catch (err) {
+      errors.push(`${noteId}: ${err?.message ?? 'list attachments failed'}`)
+      unlisted.add(noteId)
+      continue
+    }
+    if (!res?.ok) {
+      errors.push(`${noteId}: ${res?.statusText || 'list attachments failed'}`)
+      unlisted.add(noteId)
+      continue
+    }
+    const data = await res.json().catch(() => ({}))
+    const list = [...(data.attachments ?? [])].sort((a, b) =>
+      String(a.name ?? '').localeCompare(String(b.name ?? '')) || String(a.hash ?? '').localeCompare(String(b.hash ?? ''))
+    )
+    for (const att of list) {
+      const baseName = safeAttachmentName(att.name, att.hash)
+      const relPath = dedupedAttachmentPath(baseName, att.hash, claimedByHash)
+      const full = resolve(target, relPath)
+      if (full === target || !full.startsWith(`${target}${sep}`)) {
+        errors.push(`${relPath}: unsafe attachment path`)
+        continue
+      }
+
+      const already = nextManifest.attachments[relPath]
+      if (already?.hash === att.hash) {
+        const noteIds = new Set(Array.isArray(already.noteIds) ? already.noteIds : already.noteId ? [already.noteId] : [])
+        noteIds.add(noteId)
+        already.noteIds = [...noteIds].sort()
+        skipped++
+        continue
+      }
+
+      const prev = manifest.attachments?.[relPath]
+      const withNote = (entry) => {
+        const ids = Array.isArray(entry.noteIds) ? entry.noteIds : entry.noteId ? [entry.noteId] : []
+        return { ...entry, noteIds: [...new Set([...ids, noteId])].sort() }
+      }
+      let localHash = null
+      try {
+        localHash = sha256Hex(await readFile(full))
+      } catch (err) {
+        if (err?.code !== 'ENOENT') {
+          // It is there and we cannot tell what it holds: do not write over it.
+          errors.push(`${relPath}: ${err?.message ?? 'read failed'}`)
+          if (prev) nextManifest.attachments[relPath] = prev
+          continue
+        }
+      }
+
+      if (localHash === att.hash) {
+        const info = await stat(full)
+        nextManifest.attachments[relPath] = withNote(
+          prev?.hash === att.hash
+            ? prev
+            : { noteId, hash: att.hash, path: relPath, bytes: info.size, mtime: info.mtimeMs }
+        )
+        skipped++
+        continue
+      }
+      if (localHash !== null && localHash !== prev?.hash) {
+        // Unpushed local bytes. The previous entry (if any) stays as it was, so
+        // the next push still sees a change; the cloud copy keeps its own hash.
+        if (prev) nextManifest.attachments[relPath] = prev
+        local.add(relPath)
+        if (prev?.hash !== att.hash) conflicts.add(relPath)
+        continue
+      }
+
+      let dl
+      try {
+        dl = await fetchFn(`${proxyUrl}/v1/notes/${encodeURIComponent(noteId)}/attachments/${att.hash}`, { headers })
+      } catch (err) {
+        errors.push(`${relPath}: ${err?.message ?? 'download failed'}`)
+        if (prev) nextManifest.attachments[relPath] = prev
+        continue
+      }
+      if (!dl?.ok) {
+        errors.push(`${relPath}: ${dl?.statusText || 'download failed'}`)
+        if (prev) nextManifest.attachments[relPath] = prev
+        continue
+      }
+      try {
+        const buf = Buffer.from(await dl.arrayBuffer())
+        await mkdir(dirname(full), { recursive: true })
+        await writeFile(full, buf)
+        const info = await stat(full)
+        nextManifest.attachments[relPath] = {
+          noteId,
+          noteIds: [noteId],
+          hash: att.hash,
+          path: relPath,
+          bytes: buf.length,
+          mtime: info.mtimeMs,
+        }
+        written++
+      } catch (err) {
+        errors.push(`${relPath}: ${err?.message ?? 'write failed'}`)
+      }
+    }
+  }
+
+  // A note we could not list says nothing about its attachments. Forgetting them
+  // would turn every untouched file into a "local edit" on the next pull.
+  for (const [relPath, entry] of Object.entries(manifest.attachments ?? {})) {
+    const ids = entry?.noteIds ?? [entry?.noteId]
+    if (!nextManifest.attachments[relPath] && ids.some((id) => unlisted.has(id))) {
+      nextManifest.attachments[relPath] = entry
+    }
+  }
+  return { written, skipped, skippedLocal: local.size, conflicts: [...conflicts], errors }
+}
+
+function attachmentTargetKeys(raw) {
+  const cleaned = String(raw ?? '').trim().replace(/^\.\//, '').replace(/\\/g, '/')
+  // A URL on the web is not a vault file: its basename must not match one.
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(cleaned)) return []
+  const keys = [cleaned]
+  const base = cleaned.split('/').pop() ?? cleaned
+  if (base !== cleaned) keys.push(base)
+  try {
+    const decoded = decodeURIComponent(cleaned)
+    if (decoded !== cleaned) {
+      keys.push(decoded)
+      const decodedBase = decoded.split('/').pop() ?? decoded
+      if (decodedBase !== decoded) keys.push(decodedBase)
+    }
+  } catch {
+    // invalid percent-encoding
+  }
+  return keys
+}
+
+function collectReferencedKeys(markdown) {
+  const keys = new Set()
+  if (!markdown) return keys
+  const embedRe = /!\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g
+  let m
+  while ((m = embedRe.exec(markdown)) !== null) {
+    for (const k of attachmentTargetKeys(m[1])) keys.add(k)
+  }
+  const linkRe = /!?\[[^\]]*\]\(([^)]+)\)/g
+  while ((m = linkRe.exec(markdown)) !== null) {
+    for (const k of attachmentTargetKeys(m[1])) keys.add(k)
+  }
+  return keys
+}
+
+/**
+ * Push local binary attachments to the proxy, linking each attachment to every
+ * manifest note whose markdown references it (content-addressed per owner, so
+ * storage is charged once).
+ */
+export async function pushAttachments(db, { dir, manifest, fetchFn = fetch }) {
+  const proxyUrl = (db?.proxyUrl ?? process.env.FIREMD_PROXY_URL ?? '').replace(/\/+$/, '')
+  const token = db?.idToken ?? null
+  if (!proxyUrl || !token) return { uploaded: 0, unchanged: 0, errors: [] }
+
+  const files = await listAttachments(dir)
+  if (files.length === 0) return { uploaded: 0, unchanged: 0, errors: [] }
+
+  const manifestEntries = Object.entries(manifest.files ?? {}).filter(([, entry]) => entry?.id)
+  if (manifestEntries.length === 0) return { uploaded: 0, unchanged: 0, errors: [] }
+
+  const noteRefs = []
+  for (const [relNote, entry] of manifestEntries) {
+    const content = await readFile(join(dir, relNote), 'utf8').catch(() => '')
+    const keys = collectReferencedKeys(content)
+    if (keys.size > 0) noteRefs.push({ id: entry.id, keys })
+  }
+
+  manifest.attachments = manifest.attachments ?? {}
+  let uploaded = 0
+  let unchanged = 0
+  const errors = []
+
+  for (const file of files) {
+    const full = join(dir, file)
+    const buf = await readFile(full)
+    if (buf.length === 0 || buf.length > MAX_ATTACHMENT_BYTES) {
+      errors.push(`${file}: invalid attachment size`)
+      continue
+    }
+    const normalizedFile = file.replace(/\\/g, '/')
+    const baseName = normalizedFile.split('/').pop() ?? normalizedFile
+    const targetNoteIds = [...new Set(
+      noteRefs
+        .filter((n) => n.keys.has(normalizedFile) || n.keys.has(baseName))
+        .map((n) => n.id)
+    )].sort()
+    if (targetNoteIds.length === 0) continue
+
+    const hash = sha256Hex(buf)
+    const prev = manifest.attachments[file]
+    const prevNoteIds = Array.isArray(prev?.noteIds)
+      ? [...prev.noteIds].sort()
+      : prev?.noteId
+        ? [prev.noteId]
+        : []
+    const sameLinks =
+      prev?.hash === hash &&
+      prevNoteIds.length === targetNoteIds.length &&
+      prevNoteIds.every((id, i) => id === targetNoteIds[i])
+    if (sameLinks) {
+      unchanged++
+      continue
+    }
+
+    const linkedNoteIds = []
+    for (const noteId of targetNoteIds) {
+      const res = await fetchFn(
+        `${proxyUrl}/v1/notes/${encodeURIComponent(noteId)}/attachments`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': mimeForFile(file),
+            'X-Attachment-Name': encodeURIComponent(baseName),
+          },
+          body: buf,
+        }
+      ).catch((err) => ({ ok: false, statusText: err.message }))
+      if (!res?.ok) {
+        errors.push(`${file} (${noteId}): ${res?.statusText ?? 'upload failed'}`)
+        continue
+      }
+      linkedNoteIds.push(noteId)
+    }
+
+    if (linkedNoteIds.length > 0) {
+      const info = await stat(full)
+      manifest.attachments[file] = {
+        noteId: linkedNoteIds[0],
+        noteIds: linkedNoteIds,
+        hash,
+        path: file,
+        bytes: buf.length,
+        mtime: info.mtimeMs,
+      }
+      uploaded++
+    }
+  }
+
+  return { uploaded, unchanged, errors }
+}
+
 /** Cloud → disk. Returns the number of files written. */
 export async function pull(db, { dir = defaultDir(), prune = false } = {}) {
   const target = resolve(dir)
@@ -75,7 +418,7 @@ export async function pull(db, { dir = defaultDir(), prune = false } = {}) {
   const notes = listing ? listing.split('\n').map((line) => line.split('\t')) : []
 
   const manifest = await readManifest(target)
-  const nextManifest = { version: 1, files: {} }
+  const nextManifest = { version: 1, files: {}, attachments: {} }
   const pruned = []
   let written = 0
 
@@ -120,8 +463,16 @@ export async function pull(db, { dir = defaultDir(), prune = false } = {}) {
     }
   }
 
+  const noteIds = Object.values(nextManifest.files).map((f) => f.id).filter(Boolean)
+  const attachments = await pullAttachments(db, {
+    dir: target,
+    notes: noteIds,
+    manifest,
+    nextManifest,
+  })
+
   await writeManifest(target, nextManifest)
-  return { written, pruned, dir: target, pruneSkipped: prune && !complete }
+  return { written, pruned, attachments, dir: target, pruneSkipped: prune && !complete }
 }
 
 /** Disk → cloud. Only files the agent can already see are pushed. */
@@ -188,10 +539,15 @@ export async function push(db, { dir = defaultDir() } = {}) {
         result.conflicts.push({ file, conflict: conflictFile })
         continue
       }
+      if (error instanceof AgentError && error.code === 'E_QUOTA') {
+        await writeManifest(target, manifest)
+        throw error
+      }
       result.errors.push(`${file}: ${error.message}`)
     }
   }
 
+  const attachments = await pushAttachments(db, { dir: target, manifest })
   await writeManifest(target, manifest)
-  return result
+  return { ...result, attachments }
 }

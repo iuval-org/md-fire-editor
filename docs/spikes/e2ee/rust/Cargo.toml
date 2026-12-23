@@ -1,0 +1,16 @@
+[package]
+name = "e2ee-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# `ring` and `flate2` are pinned to what desktop/Cargo.lock already resolves.
+# `p256` is new: ring has no ECDH with a stored private key.
+[dependencies]
+base64 = "0.22"
+flate2 = "=1.1.11"
+p256 = { version = "0.13", features = ["ecdh"] }
+ring = "=0.17.14"
+serde_json = "1"
+
+[workspace]

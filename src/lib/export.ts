@@ -33,7 +33,7 @@ function dosDateTime(date: Date): { time: number; date: number } {
 
 export interface ZipEntry {
   name: string
-  content: string
+  content: string | Uint8Array
 }
 
 interface ZipChunks {
@@ -59,7 +59,7 @@ function buildZip(entries: ZipEntry[], now: Date): ZipChunks {
 
   for (const entry of entries) {
     const nameBytes = encoder.encode(entry.name)
-    const data = encoder.encode(entry.content)
+    const data = entry.content instanceof Uint8Array ? entry.content : encoder.encode(entry.content)
     const crc = crc32(data)
 
     const local = new Uint8Array(30 + nameBytes.length + data.length)

@@ -79,10 +79,12 @@ real de una carpeta Obsidian.
     nota; el título sale del `# H1`, del frontmatter `title:` o del nombre del archivo.
   - Conflictos: si ya existe una nota con el mismo título en la misma carpeta, sufijar ` (2)`.
   - Límites: máx. 500 archivos / 20 MB por import, con progreso y resumen al final.
-- **Bloqueante conocido**: **adjuntos** (imágenes, PDFs). El modelo actual no tiene blobs
-  (`notes` solo guarda markdown). Un vault con imágenes importa el `.md` pero los links quedan
-  rotoa. Decidir antes: (a) soportar adjuntos en Cloud Storage + `attachments/{uid}` (requiere
-  Blaze, cambia el modelo y el export), o (b) importar solo el texto y avisar explícitamente.
+- **Adjuntos binarios** (implementado): imágenes y PDFs se guardan por dueño en
+  `attachments/{uid}/{hash}` detrás del proxy (`server/src/attachments.mjs`), con ACL espejo
+  de la nota/carpeta, deduplicación por SHA-256 y conteo en `allowance/{uid}.storageBytes`.
+  El editor soporta pegar/arrastrar imágenes, Canvas renderiza `![alt](src)`, el ZIP de vault
+  exporta/importa adjuntos y reescribe links, y CLI/Desktop los sincronizan cuando el proxy
+  está configurado.
 
 **Riesgos**: ZIPs de Obsidian usan deflate (por eso `deflate-raw`), nombres no ASCII,
 archivos de más de 250 KB (límite actual por nota), wikilinks que apuntan a notas renombradas.

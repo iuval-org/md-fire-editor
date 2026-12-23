@@ -94,11 +94,14 @@ try {
     default: {
       const db = await openStore()
 
-      // Cuota gratuita de agentes: se frena antes de tocar Firestore si el día
-      // ya llegó al tope. Los admins no tienen tope. El mensaje dice cómo seguir.
-      if (!(await db.isAdmin())) {
+      // Con el proxy activo, la cuota de agentes y el saldo se verifican y
+      // descuentan server-side en `allowance/{payer}/days/{day}` (no escribible
+      // por el cliente). Sin proxy (p. ej. emulador local), se consulta ese
+      // mismo documento del servidor como freno preventivo.
+      if (!db.proxy && !(await db.isAdmin())) {
         const used = await db.agentOpsUsed()
         if (used >= AGENT_OPS_PER_DAY) {
+          await db.reportQuotaWall({ source: 'cli', opsUsed: used })
           fail(
             t('cli.quota.exhausted', { limit: AGENT_OPS_PER_DAY.toLocaleString(localeTag()) }),
             3
@@ -133,6 +136,12 @@ try {
             const result = await pull(db, { dir, prune: args.prune === true })
             const pruned = result.pruned.length ? t('cli.vault.prunedSuffix', { count: result.pruned.length }) : ''
             process.stdout.write(`${t('cli.vault.pulled', { written: result.written, dir: result.dir, pruned })}\n`)
+            const { attachments } = result
+            if (attachments.written) process.stdout.write(`${t('cli.vault.attachmentsPulled', { count: attachments.written })}\n`)
+            attachments.conflicts.forEach((file) =>
+              process.stdout.write(`${t('cli.vault.attachmentConflict', { file })}\n`)
+            )
+            attachments.errors.forEach((e) => process.stderr.write(`${t('cli.vault.error', { error: e })}\n`))
             if (result.pruneSkipped) {
               process.stderr.write(`${t('cli.vault.pruneSkipped')}\n`)
             }
@@ -142,7 +151,12 @@ try {
               `${t('cli.vault.pushed', { updated: result.updated, created: result.created.length, unchanged: result.unchanged })}\n`
             )
             result.conflicts.forEach((c) => process.stdout.write(`${t('cli.vault.conflict', { file: c.file, conflict: c.conflict })}\n`))
-            result.errors.forEach((e) => process.stderr.write(`${t('cli.vault.error', { error: e })}\n`))
+            if (result.attachments.uploaded) {
+              process.stdout.write(`${t('cli.vault.attachmentsUploaded', { count: result.attachments.uploaded })}\n`)
+            }
+            ;[...result.errors, ...result.attachments.errors].forEach((e) =>
+              process.stderr.write(`${t('cli.vault.error', { error: e })}\n`)
+            )
           } else {
             fail(t('cli.vault.usage'), 64)
           }
@@ -232,7 +246,17 @@ try {
   }
 } catch (error) {
   if (error instanceof AgentError) {
-    const code = { E_NOT_FOUND: 3, E_ETAG: 2, E_AMBIGUOUS: 4, E_USAGE: 64 }[error.code] ?? 1
+    // La cuota agotada tiene su propio código (5): un agente distingue el muro de
+    // pago de una nota que no existe (3) sin parsear el mensaje. Un 403 del proxy
+    // conserva el 3 que ya tenía cuando llegaba como ProxyError suelto.
+    const code = {
+      E_NOT_FOUND: 3,
+      E_ETAG: 2,
+      E_AMBIGUOUS: 4,
+      E_QUOTA: 5,
+      E_USAGE: 64,
+      PERMISSION_DENIED: 3,
+    }[error.code] ?? 1
     fail(error.message, code)
   }
   if (error instanceof RateLimitError) fail(error.message, 75)

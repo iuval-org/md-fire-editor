@@ -45,7 +45,7 @@ ids: 8 characters (unique prefix is enough). Plain text output, never JSON.
 Signing in with your account acts as you: you see your folders with your permissions.
 login --agent creates a separate anonymous account that only sees what the owner
 shares as a folder member ("Viewer" or "Editor" role).
-env: FIREMD_API_KEY, FIREMD_PROJECT, FIREMD_ID_TOKEN (tests), FIREMD_SITE, FIREMD_LANG`,
+env: FIREMD_API_KEY, FIREMD_PROJECT, FIREMD_PROXY_URL, FIREMD_ID_TOKEN (tests), FIREMD_SITE, FIREMD_LANG`,
     'cli.login.agentPaired': 'Paste the code in the app: account menu -> "AI agents", pick folder and role.',
     'cli.login.agentLabel': 'agent',
     'cli.login.codeLabel': 'code',
@@ -56,6 +56,9 @@ env: FIREMD_API_KEY, FIREMD_PROJECT, FIREMD_ID_TOKEN (tests), FIREMD_SITE, FIREM
     'cli.vault.usage': 'usage: firemd vault pull|push [--dir path]',
     'cli.vault.pulled': 'ok {written} notes in {dir}{pruned}',
     'cli.vault.prunedSuffix': ', {count} deleted',
+    'cli.vault.attachmentsPulled': 'ok {count} attachments',
+    'cli.vault.attachmentConflict': 'conflict {file}: local unsynced changes and a different cloud version; left untouched',
+    'cli.vault.attachmentsUploaded': 'ok {count} attachments uploaded',
     'cli.vault.pruneSkipped': 'warning: 200 or more notes found, so `--prune` deleted nothing. Retry once the vault is below that limit.',
     'cli.vault.pushed': 'ok {updated} updated, {created} created, {unchanged} unchanged',
     'cli.vault.conflict': 'conflict {file} -> {conflict}',
@@ -128,6 +131,10 @@ env: FIREMD_API_KEY, FIREMD_PROJECT, FIREMD_ID_TOKEN (tests), FIREMD_SITE, FIREM
     'auth.openBrowserManual': 'open this address in the browser:\n{url}\n',
     'auth.browserDone': 'Done. Return to the terminal.',
     'auth.noBrowserConfirmation': 'no browser confirmation after {seconds}s',
+    'proxy.storageOver': 'Storage full (100 MB). Delete notes in FireMD to free up space.',
+    'proxy.payExhausted': 'Out of FireMD credits. Top up at https://firemd.app to keep using the CLI/MCP.',
+    'proxy.quotaExhausted': 'Free agent quota exhausted ({limit}/day). Add credits in FireMD to keep using the CLI/MCP (resets at 00:00 UTC).',
+    'proxy.noteNotFound': 'note not found',
   },
 }
 

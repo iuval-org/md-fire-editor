@@ -101,8 +101,7 @@ Un ciclo = `pull` + `push`:
 
 Límites conocidos:
 
-- Solo `.md` y `.canvas`. **No sincroniza adjuntos** (imágenes, PDFs): el modelo de datos
-  todavía no los tiene.
+- Sincroniza `.md`, `.canvas` y **adjuntos binarios** (imágenes y PDFs) cuando el proxy está configurado.
 - Borrar en un lado no borra en el otro: el pull no borra archivos locales y el push no borra
   notas remotas. Es a propósito, para no perder nada por accidente.
 - Los tags denormalizados se recalculan al subir, igual que en el CLI (en minúsculas).
@@ -115,8 +114,9 @@ del proxy prepago ([`docs/proxy.md`](../docs/proxy.md) §2) con el ID token de l
 un `opId` derivado del contenido. Consecuencias:
 
 - Funciona con `config/proxy.enforced` prendido, que deniega el `body` update directo.
-- La operación **se mide**: cuota diaria o saldo del dueño de la nota (D16: el sync de
-  escritorio no lo cubre el plan).
+- La operación **se mide** como automatización: cuota diaria de agente (700 ops, compartida
+  con CLI/MCP) y después saldo del dueño de la nota (D16: el sync de escritorio no lo cubre
+  el plan).
 - La precondición `expectedVersion` evita pisar una edición remota que llegó entre la
   lectura y el envío. Si el proxy responde `409`, se guarda `<nota>.conflicto-…` y el
   original vuelve a la versión de la nube, igual que con un etag viejo.

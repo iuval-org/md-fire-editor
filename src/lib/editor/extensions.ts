@@ -10,6 +10,7 @@ import { TagHighlight } from '../../components/extensions/tagHighlight'
 import type { CollabUser } from '../collab/awareness'
 import { t } from '../../i18n/index.ts'
 import { EditorKeys } from './keys'
+import { AttachmentImage } from './attachmentImage'
 import {
   LinkableCode,
   MarkdownSafeText,
@@ -91,6 +92,7 @@ export function buildEditorExtensions(options: {
       placeholder: ({ editor }) => (editor.isEmpty ? (options.placeholder ?? t('app.editorPlaceholder')) : ''),
     }),
     TagHighlight,
+    AttachmentImage,
     EditorKeys,
     LineLayout,
     Markdown.configure({ html: false, transformPastedText: true }),

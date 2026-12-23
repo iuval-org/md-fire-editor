@@ -372,14 +372,16 @@ failures come back as normal text content with `isError: true`, not as JSON-RPC 
 | 0 | Fine |
 | 1 | Unexpected error, or `E_CANVAS`: the note is not Markdown |
 | 2 | `E_ETAG`: the etag is stale |
-| 3 | `E_NOT_FOUND`, no session, or the free agent quota for the day is used up |
+| 3 | `E_NOT_FOUND`, `PERMISSION_DENIED`, or no session |
 | 4 | `E_AMBIGUOUS`: the prefix or the text matches several |
+| 5 | `E_QUOTA`: the free agent quota for the day is used up and there is no balance |
 | 64 | `E_USAGE`: bad arguments |
 | 75 | Rate limit or request budget exhausted: wait and retry |
 
 The free tier allows **700 agent operations per day** per account, reset at 00:00 UTC. One
-CLI command or one MCP tool call is one operation. Past the cap, commands stop with exit 3
-and a message telling the user to add balance; admin accounts have no cap. The MCP server
+CLI command or one MCP tool call is one operation. Past the cap, commands stop with exit 5
+(`E_QUOTA`, a paywall: do not retry it in a loop) and a message telling the user to add
+balance; admin accounts have no cap. The MCP server
 also allows 60 calls per minute (`FIREMD_AGENT_RATE_LIMIT`), and the CLI has a per-run
 request budget (`FIREMD_REQUEST_BUDGET`, default 2000).
 

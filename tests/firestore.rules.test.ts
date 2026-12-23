@@ -1392,6 +1392,15 @@ describe('admins', () => {
   })
 })
 
+describe('server metrics', () => {
+  it('los agregados del proxy no los escribe ni los lee un usuario', async () => {
+    for (const path of ['metricsDaily/2026-12-21', `metricsAccounts/${OWNER}`, 'metricsEvents/e1']) {
+      await assertFails(setDoc(doc(db(OWNER), path), { activeAccounts: 1 }))
+      await assertFails(getDoc(doc(db(OWNER), path)))
+    }
+  })
+})
+
 describe('analytics events', () => {
   const event = (overrides: Record<string, unknown> = {}) => ({
     name: 'app_open',
