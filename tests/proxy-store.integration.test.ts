@@ -7,6 +7,7 @@
 //
 // No es un test de rules: el Admin SDK las saltea a propósito. Eso es
 // exactamente lo que hay que probar: el proxy escribe lo que el cliente no puede.
+import { execFile } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -212,6 +213,42 @@ suite('store real de Firestore', () => {
       await db.doc(`notes/${id}`).delete()
     }
   })
+
+  // El script tal como lo corre Cloud Run: el arranque (orden de init, bucket) no
+  // lo ve ningún test que llame a `purgeExpiredTrash` directo.
+  // Asíncrono: `spawnSync` congela la conexión de este proceso con el emulador.
+  const runJob = (extra: Record<string, string>) => {
+    const { STORAGE_BUCKET: _s, FIREBASE_STORAGE_BUCKET: _f, ...env } = process.env
+    return new Promise<{ failed: boolean; output: string }>((done) => {
+      execFile(
+        process.execPath,
+        [resolve(__dirname, '..', 'server', 'src', 'purge.mjs')],
+        {
+          // El emulador no pide credenciales: sin `none` espera 15 s al servidor de metadatos.
+          env: { ...env, GOOGLE_CLOUD_PROJECT: PROJECT, METADATA_SERVER_DETECTION: 'none', ...extra },
+          timeout: 30_000,
+        },
+        (error, stdout, stderr) => done({ failed: error !== null, output: stdout + stderr })
+      )
+    })
+  }
+
+  it('el job arranca con el bucket de adjuntos y termina bien', async () => {
+    const { failed, output } = await runJob({ STORAGE_BUCKET: 'demo-firemd.appspot.com' })
+    expect(output).toContain('papelera: {"purged":0')
+    expect(output).not.toMatch(/adjuntos|default Firebase app/)
+    expect(failed).toBe(false)
+  }, 40_000)
+
+  it('sin bucket el job falla y no borra: los adjuntos quedarían huérfanos', async () => {
+    const ref = db.doc(`notes/${noteId}-nobucket`)
+    await ref.set({ ownerId: uid, title: 'x', deletedAt: new Date(Date.now() - 31 * 86_400_000) })
+    const { failed, output } = await runJob({})
+    expect(failed).toBe(true)
+    expect(output).toContain('STORAGE_BUCKET')
+    expect((await ref.get()).exists).toBe(true)
+    await ref.delete()
+  }, 40_000)
 
   // El agregado es un documento global: muchas cuentas a la vez no pueden
   // abortarse entre sí ni perder incrementos.

@@ -416,7 +416,7 @@ gcloud scheduler jobs create http firemd-trash-purge-daily \
 
 El job usa `roles/datastore.user`, como el servicio, y la misma `STORAGE_BUCKET`:
 los adjuntos de una nota vaciada se borran del bucket con la nota (sin ella, el
-job los deja huérfanos y lo avisa en el log). Cada
+job falla sin borrar nada, para no dejarlos huérfanos). Cada
 corrida deja `papelera: {"purged":…,"skipped":…,"failed":…,"freedBytes":…}` en el log
 y termina en error si alguna nota falló. Un cambio en el borrado (`core.mjs`) pide
 redesplegar **el servicio y el job**. Desplegá el servicio antes que el cliente: un
