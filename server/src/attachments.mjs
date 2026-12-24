@@ -14,6 +14,7 @@ import {
   creditsExpired,
   docPath,
   effectiveAcl,
+  inTrash,
   payerOf,
   roundUsd,
   spendableUsd,
@@ -207,6 +208,7 @@ export async function uploadAttachmentOperation(store, blobStore, input) {
         : null
     const acl = effectiveAcl(note, folder)
     if (!canWriteAcl(acl, senderUid)) return failure(403, 'forbidden')
+    if (inTrash(note)) return failure(404, 'note-trashed')
 
     const payerUid = payerOf(note)
     if (!payerUid) return failure(409, 'note-without-owner')

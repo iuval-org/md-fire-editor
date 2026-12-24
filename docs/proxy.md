@@ -113,7 +113,7 @@ sigue explicando de dónde vino) y una recarga nueva **no revive** lo vencido: a
 pack nuevo con su propia vigencia.
 
 `403 forbidden` = el ACL de la nota (o de su carpeta) no le da escritura al
-remitente; `404 note-not-found`; `400` = payload inválido (no se cobra).
+remitente; `404 note-not-found`, o `404 note-trashed` si está en la papelera (de solo lectura hasta restaurarla); `400` = payload inválido (no se cobra).
 
 `409 version-conflict` = el `body` traía `expectedVersion` y la nota ya no está
 en esa versión; responde `{ error, version }` con la versión actual. Es la

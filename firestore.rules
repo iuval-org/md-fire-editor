@@ -281,6 +281,24 @@ service cloud.firestore {
         .hasOnly(['title', 'markdown', 'markdownBytes', 'tags', 'order', 'updatedAt', 'version']);
     }
 
+    // In Trash a note is read-only until it is restored: anything written there
+    // would be deleted with it 30 days later, unseen.
+    function inTrash(note) {
+      return note.keys().hasAny(['deletedAt']) && note.deletedAt != null;
+    }
+
+    function noteInTrash(noteId) {
+      return inTrash(get(/databases/$(database)/documents/notes/$(noteId)).data);
+    }
+
+    // Moving, sharing, trashing and restoring stay open; so does a commit that
+    // restores the note and edits it at once.
+    function contentUntouchedInTrash(current, next) {
+      return !inTrash(current) || !inTrash(next)
+        || !next.diff(current).affectedKeys()
+          .hasAny(['title', 'markdown', 'markdownBytes', 'tags', 'version']);
+    }
+
     function ownershipUnchanged(current, next) {
       return next.ownerId == current.ownerId && next.createdAt == current.createdAt;
     }
@@ -322,6 +340,7 @@ service cloud.firestore {
       allow update: if resource != null
         && validNote(request.resource.data)
         && ownershipUnchanged(resource.data, request.resource.data)
+        && contentUntouchedInTrash(resource.data, request.resource.data)
         // An inheriting note copies its folder's list, and the cap was already
         // applied there: a note may still move into a grandfathered folder.
         && (memberCapHolds(resource.data, request.resource.data)
@@ -386,6 +405,12 @@ service cloud.firestore {
       return aclOf(getAfter(/databases/$(database)/documents/notes/$(noteId)).data);
     }
 
+    // Same view of the commit as `noteAclAfter`: restoring a note and writing its
+    // body can land together.
+    function noteInTrashAfter(noteId) {
+      return inTrash(getAfter(/databases/$(database)/documents/notes/$(noteId)).data);
+    }
+
     // The note body: one document, same ACL as the note it belongs to.
     match /notes/{noteId}/body/{docId} {
       allow read: if canRead(noteAcl(noteId));
@@ -393,11 +418,13 @@ service cloud.firestore {
       // `create` sigue permitido porque una nota nueva escribe cuerpo y nota en
       // la misma transacción; con el proxy activo, el `update` pasa por él.
       allow create: if canWrite(noteAclAfter(noteId))
+        && !noteInTrashAfter(noteId)
         && docId == 'main'
         && validBody(request.resource.data);
 
       allow update: if !proxyEnforced()
         && canWrite(noteAclAfter(noteId))
+        && !noteInTrashAfter(noteId)
         && docId == 'main'
         && validBody(request.resource.data);
 
@@ -412,6 +439,7 @@ service cloud.firestore {
 
       allow create: if !proxyEnforced()
         && canWrite(noteAcl(noteId))
+        && !noteInTrash(noteId)
         && request.resource.data.keys().hasOnly([
             'v', 'jid', 'hash', 'bytes', 'data', 'clientId', 'createdAt'
           ])
@@ -440,6 +468,7 @@ service cloud.firestore {
       allow read: if canRead(noteAcl(noteId));
 
       allow write: if canWrite(noteAcl(noteId))
+        && !noteInTrash(noteId)
         && request.resource.data.keys().hasOnly([
             'epoch', 'snapshot', 'stateVector', 'jid', 'bytes', 'clientId', 'updatedAt'
           ])
@@ -461,6 +490,7 @@ service cloud.firestore {
       allow read: if canRead(noteAcl(noteId));
 
       allow create, update: if canWrite(noteAcl(noteId))
+        && !noteInTrash(noteId)
         && request.resource.data.keys().hasOnly(['state', 'clientId', 'updatedAt'])
         && isString(request.resource.data.state)
         && request.resource.data.state.size() <= 700000

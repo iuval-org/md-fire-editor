@@ -170,17 +170,46 @@ function uniquePrefixMatch(docs, ref, label) {
   )
 }
 
+/** In the app's Trash: gone for the CLI and MCP until its owner restores it. */
+function inTrash(doc) {
+  return doc?.data?.deletedAt != null
+}
+
+/** Past this many documents a listing stops looking for notes among the trashed. */
+const MAX_SCAN = 3200
+
+/**
+ * The caller's notes without the ones in Trash, at most `limit`.
+ *
+ * Firestore cannot filter on a missing field, so Trash is dropped here. The cap
+ * applies to what is left: with it on the query, 200 notes just moved to Trash
+ * would hide every other one. `complete` is false when there may be more notes,
+ * which is what stops `vault pull --prune` from deleting files.
+ */
+async function queryNotes(db, { fields, orderBy, limit }) {
+  for (let scan = limit; ; scan *= 2) {
+    const docs = await db.query('notes', {
+      where: memberFilter(db),
+      ...(orderBy ? { orderBy } : {}),
+      select: { fields: [...fields, 'memberIds', 'deletedAt'].map((fieldPath) => ({ fieldPath })) },
+      limit: scan,
+    })
+    const live = docs.filter((doc) => !inTrash(doc))
+    const exhausted = docs.length < scan
+    if (exhausted || live.length >= limit || scan >= MAX_SCAN) {
+      return { docs: live.slice(0, limit), complete: exhausted && live.length <= limit }
+    }
+  }
+}
+
 export async function resolveNote(db, ref) {
   if (!ref) throw new AgentError(t('core.missingNoteId'), 'E_USAGE')
   // A 403 here means "not found, or not yours": either way fall through to the
   // prefix search, which never leaks whether somebody else's note exists.
   const direct = await db.get('notes', ref).catch(() => null)
+  if (inTrash(direct)) throw new AgentError(t('core.noteInTrash', { ref }), 'E_NOT_FOUND')
   if (direct) return direct
-  const docs = await db.query('notes', {
-    where: memberFilter(db),
-    select: { fields: [{ fieldPath: 'title' }, { fieldPath: 'memberIds' }] },
-    limit: 300,
-  })
+  const { docs } = await queryNotes(db, { fields: ['title'], limit: 300 })
   // The list is projected (cheap); fetch the full document once we know the id.
   const match = uniquePrefixMatch(docs, ref, 'note')
   return db.get('notes', match.id)
@@ -215,21 +244,17 @@ export async function resolveFolder(db, ref) {
  * is a member of, and they can only prove it from an `array-contains` query.
  * Folder filtering happens in memory to avoid an extra composite index.
  */
-export async function listNotes(db, { folder, limit = 50 } = {}) {
+export async function listNotes(db, options) {
+  return (await listNotesPage(db, options)).listing
+}
+
+/** `listNotes` plus whether it covers every note (`complete`). */
+export async function listNotesPage(db, { folder, limit = 50 } = {}) {
   if (!db.uid) throw new AgentError(t('agents.noIdentity'), 'E_USAGE')
 
-  const docs = await db.query('notes', {
-    where: memberFilter(db),
+  const { docs, complete } = await queryNotes(db, {
+    fields: ['title', 'updatedAt', 'folderId', 'tags'],
     orderBy: [{ field: { fieldPath: 'updatedAt' }, direction: 'DESCENDING' }],
-    select: {
-      fields: [
-        { fieldPath: 'title' },
-        { fieldPath: 'updatedAt' },
-        { fieldPath: 'folderId' },
-        { fieldPath: 'tags' },
-        { fieldPath: 'memberIds' },
-      ],
-    },
     limit: 200,
   })
 
@@ -240,14 +265,16 @@ export async function listNotes(db, { folder, limit = 50 } = {}) {
       : docs.filter((doc) => (wanted === null ? !doc.data.folderId : doc.data.folderId === wanted))
 
   const limited = filtered.slice(0, Math.min(Number(limit) || 50, 200))
-  if (limited.length === 0) return ''
+  const whole = complete && limited.length === filtered.length
+  if (limited.length === 0) return { listing: '', complete: whole }
   const folders = await folderNames(db)
-  return limited
+  const listing = limited
     .map((doc) => {
       const folderName = doc.data.folderId ? (folders.get(doc.data.folderId) ?? shortId(doc.data.folderId)) : '-'
       return `${shortId(doc.id)}\t${String(doc.data.title || t('core.untitled')).replace(/\s+/g, ' ')}\t${stamp(doc.data.updatedAt)}\t${folderName}`
     })
     .join('\n')
+  return { listing, complete: whole }
 }
 
 function fieldFilter(fieldPath, op, value) {
@@ -725,11 +752,7 @@ export async function createFolder(db, { name, parent } = {}) {
 
 /** Tag inventory with counts, from the notes this identity can see. */
 export async function listTags(db) {
-  const docs = await db.query('notes', {
-    where: memberFilter(db),
-    select: { fields: [{ fieldPath: 'tags' }, { fieldPath: 'memberIds' }] },
-    limit: 300,
-  })
+  const { docs } = await queryNotes(db, { fields: ['tags'], limit: 300 })
 
   const counts = new Map()
   for (const doc of docs) {
@@ -748,18 +771,11 @@ export async function searchNotes(db, query, { limit = 20, context = 0, notes = 
   const needle = String(query ?? '').toLowerCase()
   const wantedTag = tag ? String(tag).replace(/^#/, '').toLowerCase() : null
 
-  const docs = await db.query('notes', {
-    where: memberFilter(db),
+  // Bodies are separate documents now: this pass is metadata-only and the text
+  // is read for the candidates that survive the tag filter.
+  const { docs } = await queryNotes(db, {
+    fields: ['title', 'tags'],
     orderBy: [{ field: { fieldPath: 'updatedAt' }, direction: 'DESCENDING' }],
-    // Bodies are separate documents now: this pass is metadata-only and the text
-    // is read for the candidates that survive the tag filter.
-    select: {
-      fields: [
-        { fieldPath: 'title' },
-        { fieldPath: 'tags' },
-        { fieldPath: 'memberIds' },
-      ],
-    },
     limit: Math.min(Number(notes) || 200, 300),
   })
 

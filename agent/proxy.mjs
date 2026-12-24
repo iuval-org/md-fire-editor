@@ -102,7 +102,11 @@ export class ProxyClient {
         })
       }
       if (response.status === 404) {
-        throw new ProxyError(data?.error || t('proxy.noteNotFound'), {
+        const message =
+          data?.error === 'note-trashed'
+            ? t('core.noteInTrash', { ref: path.split('/')[3]?.slice(0, 8) })
+            : data?.error || t('proxy.noteNotFound')
+        throw new ProxyError(message, {
           status: 404,
           code: 'E_NOT_FOUND',
         })

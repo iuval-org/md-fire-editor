@@ -8,14 +8,14 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
-import { AgentError, listNotes, readNote, replaceNote, resolveFolder, resolveNote } from './core.mjs'
+import { AgentError, listNotesPage, readNote, replaceNote, resolveFolder, resolveNote } from './core.mjs'
 import { t } from './i18n.mjs'
 
 const MANIFEST = '.firemd/manifest.json'
 // A conflict copy is local work kept out of the way. Pushing it back would
 // upload a duplicate note on the next run, so it is never treated as a note.
 const CONFLICT_FILE = /\.conflicto-\d{12}\.(md|canvas)$/i
-// `listNotes` returns at most 200 notes. Pulling a page that size cannot prove
+// A listing returns at most 200 notes. A pull that did not see them all cannot prove
 // which notes are missing, so `--prune` has to stay off for it.
 const LISTING_CAP = 200
 // The app used to be called mdfire. A vault synced before the rename has its
@@ -413,8 +413,8 @@ export async function pull(db, { dir = defaultDir(), prune = false } = {}) {
   const target = resolve(dir)
   await mkdir(target, { recursive: true })
 
-  // Folder names are needed for the path, and listNotes already resolves them.
-  const listing = await listNotes(db, { limit: LISTING_CAP })
+  // Folder names are needed for the path, and listNotesPage already resolves them.
+  const { listing, complete } = await listNotesPage(db, { limit: LISTING_CAP })
   const notes = listing ? listing.split('\n').map((line) => line.split('\t')) : []
 
   const manifest = await readManifest(target)
@@ -441,7 +441,6 @@ export async function pull(db, { dir = defaultDir(), prune = false } = {}) {
   // Keep entries for notes that were not listed (shared with the agent later),
   // unless `--prune` says the note is gone from the cloud. A truncated listing
   // never prunes: those files may belong to notes past the cap.
-  const complete = notes.length < LISTING_CAP
   for (const [file, entry] of Object.entries(manifest.files ?? {})) {
     if (nextManifest.files[file]) continue
     if (!prune || !complete) {

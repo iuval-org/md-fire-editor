@@ -1,7 +1,9 @@
 // The scheduled purge (ticket #23): every account's expired trash goes, whether or
 // not its owner opens the app, and nothing else does.
 import { describe, expect, it, vi } from 'vitest'
-import { purgeExpiredTrash, TRASH_RETENTION_MS } from '../server/src/core.mjs'
+import { listNotesPage, resolveNote } from '../agent/core.mjs'
+import { uploadAttachmentOperation } from '../server/src/attachments.mjs'
+import { executeNoteOperation, purgeExpiredTrash, TRASH_RETENTION_MS } from '../server/src/core.mjs'
 import { createMemoryStore } from '../server/src/memory.mjs'
 import { TRASH_RETENTION_MS as CLIENT_RETENTION_MS } from '../src/lib/notes'
 
@@ -99,5 +101,100 @@ describe('scheduled trash purge', () => {
     })
     expect(logger.error).toHaveBeenCalledTimes(1)
     expect([...store.docs.keys()].filter((path) => path.startsWith('notes/'))).toEqual(['notes/a'])
+  })
+})
+
+// Trash is read-only: a client that does not know about it (an installed CLI or
+// desktop app) must not write text the purge would later delete.
+describe('writes to a note in Trash', () => {
+  const docs = (deletedAt?: Date) => ({
+    'notes/a': { ...note('ana', deletedAt), roles: { ana: 'owner' }, memberIds: ['ana'], version: 1 },
+    'notes/a/body/main': { markdown: 'hola' },
+  })
+  const block = { v: 1, jid: 1, hash: 'abcdefabcdef', bytes: 3, data: 'AAAA', clientId: 1 }
+  const manifest = { epoch: 1, snapshot: 'AAAA', stateVector: 'AAAA', jid: 1, bytes: 3, clientId: 1 }
+  const run = (store: ReturnType<typeof createMemoryStore>, kind: string, payload: unknown) =>
+    executeNoteOperation(store, {
+      senderUid: 'ana',
+      noteId: 'a',
+      kind,
+      opId: 'op-00000001',
+      payload,
+      now,
+      emailVerified: true,
+    } as never)
+
+  it.each([
+    ['body', { markdown: 'perdido', version: 2 }],
+    ['block', block],
+    ['compact', { blockIds: ['b1'], manifest }],
+  ])('refuses %s without charging or writing', async (kind, payload) => {
+    const store = createMemoryStore(docs(daysAgo(1)))
+    const before = structuredClone([...store.docs])
+    expect(await run(store, kind, payload)).toMatchObject({
+      ok: false,
+      status: 404,
+      error: 'note-trashed',
+    })
+    expect([...store.docs]).toEqual(before)
+  })
+
+  it('accepts them again once restored', async () => {
+    const store = createMemoryStore(docs())
+    expect(await run(store, 'body', { markdown: 'vuelve', version: 2 })).toMatchObject({ ok: true })
+  })
+
+  it('still acknowledges a write applied before the note was trashed', async () => {
+    const store = createMemoryStore(docs())
+    await run(store, 'block', block)
+    store.docs.set('notes/a', { ...store.docs.get('notes/a'), deletedAt: now })
+    expect(await run(store, 'block', block)).toMatchObject({ ok: true, idempotent: true })
+  })
+
+  it('refuses an attachment', async () => {
+    const store = createMemoryStore(docs(daysAgo(1)))
+    const put = vi.fn()
+    const result = await uploadAttachmentOperation(store, { put, exists: async () => false } as never, {
+      senderUid: 'ana',
+      noteId: 'a',
+      name: 'x.png',
+      contentType: 'image/png',
+      bytes: Buffer.from('png'),
+      now,
+    } as never)
+    expect(result).toMatchObject({ ok: false, status: 404, error: 'note-trashed' })
+    expect(put).not.toHaveBeenCalled()
+  })
+})
+
+// The CLI/MCP listing, against a stub that answers like Firestore's runQuery.
+describe('agent listings leave Trash out', () => {
+  const stub = (trashed: number, live: number) => {
+    const all = Array.from({ length: trashed + live }, (_, i) => ({
+      id: `n${String(i).padStart(6, '0')}`,
+      data: { title: i < trashed ? 'trashed' : 'live', ...(i < trashed ? { deletedAt: 'x' } : {}) },
+    }))
+    return {
+      uid: 'ana',
+      query: async (collection: string, q: { limit: number }) =>
+        collection === 'notes' ? all.slice(0, q.limit) : [],
+      get: async (_: string, id: string) => all.find((doc) => doc.id === id) ?? null,
+    } as never
+  }
+
+  it('finds live notes behind a full page of trashed ones', async () => {
+    const page = await listNotesPage(stub(250, 3), { limit: 200 })
+    expect(page.listing.split('\n')).toHaveLength(3)
+    expect(page.listing).not.toContain('trashed')
+    expect(page.complete).toBe(true)
+  })
+
+  it('never calls a cut listing complete, or --prune would delete live files', async () => {
+    expect((await listNotesPage(stub(10, 260), { limit: 200 })).complete).toBe(false)
+  })
+
+  it('does not open a trashed note by id', async () => {
+    await expect(resolveNote(stub(1, 1), 'n000000')).rejects.toMatchObject({ code: 'E_NOT_FOUND' })
+    await expect(resolveNote(stub(1, 1), 'n000001')).resolves.toMatchObject({ id: 'n000001' })
   })
 })

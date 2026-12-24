@@ -206,6 +206,14 @@ export function payerOf(note) {
   return typeof note?.ownerId === 'string' ? note.ownerId : null
 }
 
+/**
+ * ¿Está en la papelera? Una nota ahí es de solo lectura: lo que se escribiera se
+ * iría con ella a los 30 días sin que nadie lo viera. Restaurarla la libera.
+ */
+export function inTrash(note) {
+  return note?.deletedAt != null
+}
+
 // ---------- cuota y saldo ----------
 
 /**
@@ -667,6 +675,11 @@ export async function executeNoteOperation(store, input) {
         allowance: allowanceOf(day, { humanOps, agentOps, quota, agentQuota, now }),
       }
     }
+
+    // Después de la idempotencia: el reintento de algo ya aplicado devuelve su
+    // recibo. `404` y no `409`: para el CLI y el escritorio ya instalados un 409
+    // es una edición concurrente, y esta nota simplemente ya no está.
+    if (inTrash(note)) return failure(404, 'note-trashed')
 
     // Compare-and-swap para escrituras de body (CLI/MCP y vault push) y
     // precondición del push del escritorio (docs/proxy.md §2): si la nota
