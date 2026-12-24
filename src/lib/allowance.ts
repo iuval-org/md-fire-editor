@@ -15,6 +15,8 @@ export interface ServerAllowance {
   humanOps: number
   /** Alias histórico: el proxy solo cuenta escritura humana. */
   opsUsed: number
+  /** Operaciones de agente (CLI/MCP) contadas por el proxy (E4). */
+  agentOps?: number
   /** Escrituras y borrados del día, para valorizar el cargo igual que el proxy. */
   writes: number
   deletes: number
@@ -64,6 +66,7 @@ export function subscribeAllowance(
             day,
             humanOps: 0,
             opsUsed: 0,
+            agentOps: 0,
             writes: 0,
             deletes: 0,
             quota: FREE_TIER.humanOpsPerDay,
@@ -74,10 +77,12 @@ export function subscribeAllowance(
         // `opsUsed` es el nombre viejo del mismo contador: el proxy escribe los
         // dos para que un bundle cacheado siga mostrando el día en curso.
         const humanOps = Number(data.humanOps ?? data.opsUsed ?? 0)
+        const agentOps = Number(data.agentOps ?? 0)
         onChange({
           day: typeof data.day === 'string' ? data.day : day,
           humanOps,
           opsUsed: humanOps,
+          agentOps,
           writes: Number(data.writes ?? humanOps),
           deletes: Number(data.deletes ?? 0),
           quota: Number(data.quota ?? FREE_TIER.humanOpsPerDay),

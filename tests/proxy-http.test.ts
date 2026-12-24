@@ -67,8 +67,22 @@ async function start(seed: Record<string, unknown> = {}, options: Record<string,
           claims: { subscription: true, subscriptionUntil: Math.floor(now.getTime() / 1000) + 30 * 86_400 },
         }
       }
+      if (token === 'agent-claim') {
+        return {
+          uid: 'owner',
+          email: 'o@x',
+          emailVerified: true,
+          claims: {
+            agent: true,
+            firebase: { sign_in_provider: 'google.com' },
+            subscription: true,
+            subscriptionUntil: Math.floor(now.getTime() / 1000) + 30 * 86_400,
+          },
+        }
+      }
       return null
     },
+    verifyAppCheckToken: async (token: string) => (token === 'valid-appcheck' ? { appId: 'web' } : null),
     checkout,
     now: () => now,
     allowedOrigins: ['https://app.test'],
@@ -88,11 +102,16 @@ afterEach(async () => {
   expect(address).not.toBeNull()
 })
 
+// `post` y `del` hablan como la app web (marca + token de App Check verificado);
+// `unmarked` es un cliente a mano o el escritorio, que no mandan la marca.
+const WEB = { 'X-FireMD-Client': 'web', 'X-Firebase-AppCheck': 'valid-appcheck' }
+
 const post = (path: string, body: unknown, token = 'good', headers: Record<string, string> = {}) =>
   fetch(`${base}${path}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      ...WEB,
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...headers,
     },
@@ -102,7 +121,20 @@ const post = (path: string, body: unknown, token = 'good', headers: Record<strin
 const del = (path: string, token = 'good') =>
   fetch(`${base}${path}`, {
     method: 'DELETE',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers: { ...WEB, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  })
+
+const unmarked = (
+  method: 'POST' | 'DELETE',
+  path: string,
+  body?: unknown,
+  token = 'good',
+  headers: Record<string, string> = {}
+) =>
+  fetch(`${base}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...headers },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
 
 describe('proxy HTTP', () => {
@@ -175,7 +207,7 @@ describe('proxy HTTP', () => {
   it('el body con expectedVersion viejo responde 409 sin escribir', async () => {
     // El escritorio manda la versión que leyó: si el remoto ya cambió, no pisa.
     await start({ 'notes/n1': noteDoc({ version: 4 }) })
-    const response = await post('/v1/notes/n1/body', {
+    const response = await unmarked('POST', '/v1/notes/n1/body', {
       opId: 'op_bodyconflict',
       body: { markdown: 'editado', version: 5, expectedVersion: 2 },
     })
@@ -503,6 +535,231 @@ describe('suscripción individual por HTTP (D15)', () => {
       state: 'subscribed',
       subscription: { status: 'grace', active: true, currentPeriodEnd: periodEnd, priceUsd: 5 },
     })
+  })
+
+  it('enruta escrituras de agente por actor/header y responde 409 y 402', async () => {
+    await start({ 'notes/n1': noteDoc({ version: 2 }) })
+
+    const conflict = await post(
+      '/v1/notes/n1/body',
+      {
+        opId: 'op_http_cas_001',
+        actor: 'agent',
+        body: { markdown: 'x', version: 2, expectedVersion: 1 },
+      },
+      'good',
+      { 'X-FireMD-Actor': 'agent' }
+    )
+    expect(conflict.status).toBe(409)
+    expect(await conflict.json()).toMatchObject({ error: 'precondition-failed', currentVersion: 2 })
+
+    const ok = await post(
+      '/v1/notes/n1/body',
+      {
+        opId: 'op_http_cas_002',
+        actor: 'agent',
+        body: { markdown: '# desde agente', version: 3, expectedVersion: 2 },
+      },
+      'good',
+      { 'X-FireMD-Actor': 'agent' }
+    )
+    expect(ok.status).toBe(200)
+    expect(await ok.json()).toMatchObject({
+      ok: true,
+      allowance: { humanOps: 0, agentOps: 1 },
+    })
+
+    // Agotar la cuota de agente corta con 402 aunque el usuario tenga plan humano.
+    await start({
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: 700 },
+      'credits/owner': { balanceUsd: 0 },
+    })
+    const blocked = await post(
+      '/v1/notes/n1/body',
+      {
+        opId: 'op_http_402_001',
+        actor: 'agent',
+        body: { markdown: 'bloqueado' },
+      },
+      'sub',
+      { 'X-FireMD-Actor': 'agent' }
+    )
+    expect(blocked.status).toBe(402)
+    expect(await blocked.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+  })
+
+  it('DELETE con X-FireMD-Actor: agent respeta agentQuota y devuelve 402 al tope (B1)', async () => {
+    await start({
+      'notes/n1/body/main': { markdown: 'hola' },
+      'allowance/owner': { storageBytes: 4 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: 700 },
+      'credits/owner': { balanceUsd: 0 },
+    })
+
+    const blocked = await fetch(`${base}/v1/notes/n1`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: 'Bearer good',
+        'X-FireMD-Actor': 'agent',
+      },
+    })
+    expect(blocked.status).toBe(402)
+    expect(await blocked.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+    expect(store.docs.has('notes/n1')).toBe(true)
+
+    // Bajo el tope sí borra e incrementa agentOps sin tocar humanOps.
+    await start({
+      'notes/n1/body/main': { markdown: 'hola' },
+      'allowance/owner': { storageBytes: 4 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: 0 },
+    })
+    const ok = await fetch(`${base}/v1/notes/n1`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: 'Bearer good',
+        'X-FireMD-Actor': 'agent',
+      },
+    })
+    expect(ok.status).toBe(200)
+    expect(await ok.json()).toMatchObject({
+      ok: true,
+      deleted: true,
+      allowance: { humanOps: 0, agentOps: 1, deletes: 1 },
+    })
+    expect(store.docs.has('notes/n1')).toBe(false)
+  })
+
+  it('token no-anónimo con claim agent: true y sin header recibe 402 al tope (B2)', async () => {
+    await start({
+      'notes/n1/body/main': { markdown: 'hola' },
+      'allowance/owner': { storageBytes: 4 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: 700 },
+      'credits/owner': { balanceUsd: 0 },
+    })
+
+    const writeBlocked = await post(
+      '/v1/notes/n1/body',
+      { opId: 'op_http_claim_01', body: { markdown: 'sin header' } },
+      'agent-claim'
+    )
+    expect(writeBlocked.status).toBe(402)
+    expect(await writeBlocked.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+
+    const deleteBlocked = await fetch(`${base}/v1/notes/n1`, {
+      method: 'DELETE',
+      // Ni siquiera la marca web le gana al claim verificado.
+      headers: { ...WEB, Authorization: 'Bearer agent-claim' },
+    })
+    expect(deleteBlocked.status).toBe(402)
+    expect(await deleteBlocked.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+    expect(store.docs.has('notes/n1')).toBe(true)
+  })
+
+  it('sin marca web cuenta como agente aunque el token sea de una persona con plan', async () => {
+    await start({ 'credits/owner': { balanceUsd: 0 } })
+    const write = await unmarked('POST', '/v1/notes/n1/blocks', { opId: 'op_unmarked_01', block }, 'sub')
+    expect(write.status).toBe(200)
+    expect(await write.json()).toMatchObject({
+      subscribed: false,
+      state: 'free',
+      allowance: { humanOps: 0, agentOps: 1 },
+    })
+
+    // Un valor desconocido no es la marca, y declararse agente le gana a la marca.
+    const other = await unmarked(
+      'POST', '/v1/notes/n1/blocks', { opId: 'op_unmarked_02', block }, 'sub', { 'X-FireMD-Client': 'cli' }
+    )
+    expect(await other.json()).toMatchObject({ allowance: { humanOps: 0, agentOps: 2 } })
+    const both = await post('/v1/notes/n1/blocks', { opId: 'op_unmarked_03', actor: 'agent', block }, 'sub')
+    expect(await both.json()).toMatchObject({ allowance: { humanOps: 0, agentOps: 3 } })
+
+    const removed = await unmarked('DELETE', '/v1/notes/n1', undefined, 'sub')
+    expect(await removed.json()).toMatchObject({ deleted: true, allowance: { humanOps: 0, agentOps: 4 } })
+  })
+
+  it('sin marca web el tope es el de agente (700), no el humano ni el plan', async () => {
+    await start({
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: 700 },
+      'credits/owner': { balanceUsd: 0 },
+    })
+    const write = await unmarked('POST', '/v1/notes/n1/blocks', { opId: 'op_unmarked_04', block }, 'sub')
+    expect(write.status).toBe(402)
+    expect(await write.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+    expect((await unmarked('DELETE', '/v1/notes/n1', undefined, 'sub')).status).toBe(402)
+    expect(store.docs.has('notes/n1')).toBe(true)
+
+    // La app web de la misma cuenta sigue escribiendo: los pools no se tocan.
+    const web = await post('/v1/notes/n1/blocks', { opId: 'op_unmarked_05', block }, 'sub')
+    expect(await web.json()).toMatchObject({ ok: true, subscribed: true })
+  })
+
+  it('X-FireMD-Client: web sin App Check válido cae al pool de agente y devuelve 402 al tope', async () => {
+    await start({
+      'notes/n1/body/main': { markdown: 'hola' },
+      'allowance/owner': { storageBytes: 4 },
+      [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: 700 },
+      'credits/owner': { balanceUsd: 0 },
+    })
+
+    // Sin token de App Check: falsificar el header no abre el pool humano ni el plan D15.
+    const noAppCheck = await unmarked(
+      'POST',
+      '/v1/notes/n1/body',
+      { opId: 'op_spoof_web_001', body: { markdown: 'spoof' } },
+      'sub',
+      { 'Content-Type': 'application/json', 'X-FireMD-Client': 'web' }
+    )
+    expect(noAppCheck.status).toBe(402)
+    expect(await noAppCheck.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+
+    // Token de App Check inválido: mismo rechazo.
+    const badAppCheck = await unmarked(
+      'POST',
+      '/v1/notes/n1/body',
+      { opId: 'op_spoof_web_002', body: { markdown: 'spoof' } },
+      'sub',
+      { 'Content-Type': 'application/json', 'X-FireMD-Client': 'web', 'X-Firebase-AppCheck': 'forged' }
+    )
+    expect(badAppCheck.status).toBe(402)
+    expect(await badAppCheck.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+
+    // DELETE falsificado sin App Check tampoco evade la cuota ni borra la nota.
+    const delSpoof = await unmarked(
+      'DELETE',
+      '/v1/notes/n1',
+      undefined,
+      'sub',
+      { 'X-FireMD-Client': 'web' }
+    )
+    expect(delSpoof.status).toBe(402)
+    expect(await delSpoof.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+    expect(store.docs.has('notes/n1')).toBe(true)
+
+    // El mismo usuario desde la web real (con App Check válido) sigue pasando.
+    const realWeb = await post('/v1/notes/n1/body', { opId: 'op_real_web_001', body: { markdown: 'ok' } }, 'sub')
+    expect(realWeb.status).toBe(200)
+    expect(await realWeb.json()).toMatchObject({ ok: true, subscribed: true })
+  })
+
+  it('sin verificador de App Check configurado falla cerrado hacia agente', async () => {
+    await start(
+      {
+        [`allowance/owner/days/${DAY}`]: { day: DAY, humanOps: 0, agentOps: 700 },
+        'credits/owner': { balanceUsd: 0 },
+      },
+      { verifyAppCheckToken: null }
+    )
+    const response = await post('/v1/notes/n1/blocks', { opId: 'op_no_verifier1', block }, 'sub')
+    expect(response.status).toBe(402)
+    expect(await response.json()).toMatchObject({ error: 'no-funds', state: 'free-exhausted' })
+  })
+
+  it('el preflight de CORS admite la marca web y App Check', async () => {
+    await start()
+    const response = await fetch(`${base}/v1/notes/n1`, { method: 'OPTIONS' })
+    const allowed = response.headers.get('access-control-allow-headers') ?? ''
+    expect(allowed).toContain('X-FireMD-Client')
+    expect(allowed).toContain('X-Firebase-AppCheck')
   })
 
   it('expone mode: free para cuentas gratis y mode: live para pagas y admin (D1)', async () => {

@@ -1459,7 +1459,7 @@ export function CanvasSurface({ ycanvas, editable, isMobile, files, onOpenNote }
       <div className="canvas-actions">
         <button className="canvas-action" title={t('canvas.newCard')} disabled={!canEdit} onClick={() => addTextCard()}>
           <Type size={14} />
-          Tarjeta
+          {t('canvas.menu.newCard')}
         </button>
         <button
           className="canvas-action"
@@ -1472,11 +1472,11 @@ export function CanvasSurface({ ycanvas, editable, isMobile, files, onOpenNote }
           }}
         >
           <FileText size={14} />
-          Nota
+          {t('canvas.menu.addNote')}
         </button>
         <button className="canvas-action" title={t('canvas.newGroup')} disabled={!canEdit} onClick={addGroup}>
           <Group size={14} />
-          Grupo
+          {t('canvas.menu.newGroup')}
         </button>
       </div>
 

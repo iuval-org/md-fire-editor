@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { apiKey, siteUrl } from '../agent/auth.mjs'
+import { t as agentT } from '../agent/i18n.mjs'
 
 const original = process.env.FIREMD_SITE
 const originalKey = process.env.FIREMD_API_KEY
@@ -58,6 +59,6 @@ describe('apiKey', () => {
   it('trata la variable vacía como ausente, sin caer al archivo', () => {
     // El test del handshake usa FIREMD_API_KEY='' para cortar antes de la red.
     process.env.FIREMD_API_KEY = ''
-    expect(() => apiKey()).toThrow(/falta FIREMD_API_KEY/)
+    expect(() => apiKey()).toThrow(agentT('auth.missingApiKey'))
   })
 })

@@ -13,25 +13,42 @@
 import { createHash } from 'node:crypto'
 import { currentUid, idToken, readCredentials } from './auth.mjs'
 import { RestStore } from './firestore-rest.mjs'
+import { ProxyClient, ProxyError, newOpId, resolveProxyUrl } from './proxy.mjs'
+
+import { t } from './i18n.mjs'
 
 export class AgentError extends Error {
-  constructor(message, code) {
+  constructor(message, code, extra = {}) {
     super(message)
     this.code = code
+    if (extra.status !== undefined) this.status = extra.status
+    if (extra.state !== undefined) this.state = extra.state
+    if (extra.renewsAt !== undefined) this.renewsAt = extra.renewsAt
   }
 }
 
 let cache = null
 
-/** Opens (and memoizes) a rules-bound store for the current agent identity. */
-export async function openStore() {
+/**
+ * Opens (and memoizes) a rules-bound store for the current agent identity.
+ * `source` (`cli` | `mcp`) only labels the proxy's analytics.
+ */
+export async function openStore({ source = 'cli' } = {}) {
   const token = await idToken()
   const creds = await readCredentials()
   const projectId = process.env.FIREMD_PROJECT || creds?.projectId || 'md-sync-app'
-  if (!cache || cache.token !== token || cache.projectId !== projectId) {
+  const proxyUrl = resolveProxyUrl()
+  if (
+    !cache ||
+    cache.token !== token ||
+    cache.projectId !== projectId ||
+    cache.proxyUrl !== proxyUrl
+  ) {
     cache = new RestStore({ projectId, token })
     cache.token = token
     cache.projectId = projectId
+    cache.proxyUrl = proxyUrl
+    cache.proxy = proxyUrl ? new ProxyClient({ url: proxyUrl, token, source }) : null
     cache.uid = await currentUid()
   }
   return cache
@@ -146,12 +163,15 @@ function uniquePrefixMatch(docs, ref, label) {
   const prefix = ref.slice(0, 8)
   const matches = docs.filter((doc) => doc.id.startsWith(prefix))
   if (matches.length === 1) return matches[0]
-  if (matches.length === 0) throw new AgentError(`no encontré la ${label} ${ref}`, 'E_NOT_FOUND')
-  throw new AgentError(`${label} ambigua ${ref}: ${matches.map((m) => shortId(m.id)).join(', ')}`, 'E_AMBIGUOUS')
+  if (matches.length === 0) throw new AgentError(t('core.notFound', { label, ref }), 'E_NOT_FOUND')
+  throw new AgentError(
+    t('core.ambiguous', { label, ref, matches: matches.map((m) => shortId(m.id)).join(', ') }),
+    'E_AMBIGUOUS'
+  )
 }
 
 export async function resolveNote(db, ref) {
-  if (!ref) throw new AgentError('falta el id de la nota', 'E_USAGE')
+  if (!ref) throw new AgentError(t('core.missingNoteId'), 'E_USAGE')
   // A 403 here means "not found, or not yours": either way fall through to the
   // prefix search, which never leaks whether somebody else's note exists.
   const direct = await db.get('notes', ref).catch(() => null)
@@ -162,12 +182,12 @@ export async function resolveNote(db, ref) {
     limit: 300,
   })
   // The list is projected (cheap); fetch the full document once we know the id.
-  const match = uniquePrefixMatch(docs, ref, 'nota')
+  const match = uniquePrefixMatch(docs, ref, 'note')
   return db.get('notes', match.id)
 }
 
 export async function resolveFolder(db, ref) {
-  if (!ref) throw new AgentError('falta la carpeta', 'E_USAGE')
+  if (!ref) throw new AgentError(t('core.missingFolder'), 'E_USAGE')
   const direct = await db.get('folders', ref).catch(() => null)
   if (direct) return direct
   const docs = await db.query('folders', {
@@ -184,8 +204,8 @@ export async function resolveFolder(db, ref) {
       String(names.get(doc.id) ?? '').toLowerCase() === wanted
   )
   if (matches.length === 1) return db.get('folders', matches[0].id)
-  if (matches.length === 0) throw new AgentError(`no encontré la carpeta ${ref}`, 'E_NOT_FOUND')
-  throw new AgentError(`carpeta ambigua ${ref}`, 'E_AMBIGUOUS')
+  if (matches.length === 0) throw new AgentError(t('core.folderNotFound', { ref }), 'E_NOT_FOUND')
+  throw new AgentError(t('core.ambiguousFolder', { ref }), 'E_AMBIGUOUS')
 }
 
 /**
@@ -196,7 +216,7 @@ export async function resolveFolder(db, ref) {
  * Folder filtering happens in memory to avoid an extra composite index.
  */
 export async function listNotes(db, { folder, limit = 50 } = {}) {
-  if (!db.uid) throw new AgentError('no se pudo determinar la identidad del agente', 'E_USAGE')
+  if (!db.uid) throw new AgentError(t('agents.noIdentity'), 'E_USAGE')
 
   const docs = await db.query('notes', {
     where: memberFilter(db),
@@ -225,7 +245,7 @@ export async function listNotes(db, { folder, limit = 50 } = {}) {
   return limited
     .map((doc) => {
       const folderName = doc.data.folderId ? (folders.get(doc.data.folderId) ?? shortId(doc.data.folderId)) : '-'
-      return `${shortId(doc.id)}\t${String(doc.data.title || 'Sin título').replace(/\s+/g, ' ')}\t${stamp(doc.data.updatedAt)}\t${folderName}`
+      return `${shortId(doc.id)}\t${String(doc.data.title || t('core.untitled')).replace(/\s+/g, ' ')}\t${stamp(doc.data.updatedAt)}\t${folderName}`
     })
     .join('\n')
 }
@@ -256,7 +276,7 @@ export async function folderNames(db) {
     let cursor = byId.get(id)
     let guard = 0
     while (cursor && guard++ < 32) {
-      chain.unshift(cursor.name || 'Carpeta')
+      chain.unshift(cursor.name || t('core.defaultFolderName'))
       cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined
     }
     const path = chain.join('/')
@@ -277,7 +297,7 @@ export async function listFolders(db) {
     limit: 200,
   })
   if (docs.length === 0) return ''
-  return docs.map((doc) => `${shortId(doc.id)}\t${doc.data.name || 'Carpeta'}`).join('\n')
+  return docs.map((doc) => `${shortId(doc.id)}\t${doc.data.name || t('core.defaultFolderName')}`).join('\n')
 }
 
 /**
@@ -306,25 +326,66 @@ function assertCanvasJson(text) {
   try {
     parsed = JSON.parse(text)
   } catch {
-    throw new AgentError('un canvas tiene que ser JSON válido', 'E_CANVAS')
+    throw new AgentError(t('core.canvasNotJson'), 'E_CANVAS')
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new AgentError('un canvas tiene que ser un objeto JSON Canvas', 'E_CANVAS')
+    throw new AgentError(t('core.canvasNotJsonCanvas'), 'E_CANVAS')
   }
   if (parsed.nodes !== undefined && !Array.isArray(parsed.nodes)) {
-    throw new AgentError('"nodes" tiene que ser una lista', 'E_CANVAS')
+    throw new AgentError(t('core.canvasNodesNotList'), 'E_CANVAS')
   }
   if (parsed.edges !== undefined && !Array.isArray(parsed.edges)) {
-    throw new AgentError('"edges" tiene que ser una lista', 'E_CANVAS')
+    throw new AgentError(t('core.canvasEdgesNotList'), 'E_CANVAS')
   }
   return parsed
 }
 
-/** Writes the body and the note metadata in one atomic commit. */
-async function writeNoteBody(db, note, markdown) {
+function mapProxyError(error) {
+  if (!(error instanceof ProxyError)) return error
+  if (['E_QUOTA', 'E_ETAG', 'E_NOT_FOUND'].includes(error.code)) {
+    return new AgentError(error.message, error.code, {
+      status: error.status,
+      state: error.state,
+      renewsAt: error.renewsAt,
+    })
+  }
+  // El resto (403 PERMISSION_DENIED, 400 de validación, 5xx) también es un
+  // rechazo del proxy: sale como AgentError con su mensaje y su estado, no con
+  // el stack crudo de un ProxyError en la terminal del agente.
+  return new AgentError(error.message, error.code ?? 'E_PROXY', { status: error.status })
+}
+
+/** Writes the body and the note metadata in one atomic commit (or via proxy). */
+async function writeNoteBody(db, note, markdown, { opId } = {}) {
   const next = String(markdown ?? '')
   const version = (note.data.version ?? 0) + 1
   const canvas = isCanvasDoc(note)
+  const tags = canvas ? [] : extractTags(next)
+
+  if (db.proxy) {
+    try {
+      const receipt = await db.proxy.postBody(
+        note.id,
+        {
+          markdown: next,
+          tags,
+          version,
+          maxChars: canvas ? 600000 : 250000,
+          expectedVersion: note.data.version ?? 0,
+          ...(note.updateTime ? { expectedUpdateTime: note.updateTime } : {}),
+        },
+        { opId: opId ?? newOpId() }
+      )
+      if (db.metering && db.usage) {
+        db.usage.writes += 3
+        db.usage.bytesWritten += Buffer.byteLength(next, 'utf8')
+      }
+      return { markdown: next, version, receipt }
+    } catch (error) {
+      throw mapProxyError(error)
+    }
+  }
+
   await db.patchMany([
     {
       collection: `notes/${note.id}/body`,
@@ -338,7 +399,7 @@ async function writeNoteBody(db, note, markdown) {
       collection: 'notes',
       id: note.id,
       // A canvas has no frontmatter: its tags would come from raw JSON.
-      fields: { markdownBytes: next.length, tags: canvas ? [] : extractTags(next) },
+      fields: { markdownBytes: next.length, tags },
       transforms: [{ fieldPath: 'version', increment: 1 }, { fieldPath: 'updatedAt' }],
       updateTime: note.updateTime,
     },
@@ -370,13 +431,13 @@ export async function readNote(db, ref, { maxBytes = 0 } = {}) {
 }
 
 /** Exact-substring edits; returns byte deltas instead of the new document. */
-export async function patchNote(db, ref, edits, { etag, replaceAll = false } = {}) {
-  if (!Array.isArray(edits) || edits.length === 0) throw new AgentError('no hay ediciones', 'E_USAGE')
+export async function patchNote(db, ref, edits, { etag, replaceAll = false, opId } = {}) {
+  if (!Array.isArray(edits) || edits.length === 0) throw new AgentError(t('core.noEdits'), 'E_USAGE')
 
   const doc = await resolveNote(db, ref)
   if (isCanvasDoc(doc)) {
     throw new AgentError(
-      'esa nota es un canvas: editala en la app, o bajala con `vault pull`, cambiala y subila con `vault push`',
+      t('core.editOnCanvas'),
       'E_CANVAS'
     )
   }
@@ -384,7 +445,7 @@ export async function patchNote(db, ref, edits, { etag, replaceAll = false } = {
   const currentEtag = etagOf({ markdown: current, version: doc.data.version ?? 0 })
 
   if (etag && etag !== currentEtag) {
-    throw new AgentError(`etag desactualizado (actual ${currentEtag})`, 'E_ETAG')
+    throw new AgentError(t('core.staleEtag', { etag: currentEtag }), 'E_ETAG')
   }
 
   let next = current
@@ -392,10 +453,10 @@ export async function patchNote(db, ref, edits, { etag, replaceAll = false } = {
   for (const edit of edits) {
     const find = String(edit.find ?? '')
     const replace = String(edit.replace ?? '')
-    if (!find) throw new AgentError('edición sin "find"', 'E_USAGE')
+    if (!find) throw new AgentError(t('core.editWithoutFind'), 'E_USAGE')
 
     const first = next.indexOf(find)
-    if (first === -1) throw new AgentError(`no encontré: ${JSON.stringify(find.slice(0, 60))}`, 'E_NOT_FOUND')
+    if (first === -1) throw new AgentError(t('core.textNotFound', { text: JSON.stringify(find.slice(0, 60)) }), 'E_NOT_FOUND')
 
     if (replaceAll) {
       next = next.split(find).join(replace)
@@ -403,7 +464,7 @@ export async function patchNote(db, ref, edits, { etag, replaceAll = false } = {
       const second = next.indexOf(find, first + find.length)
       if (second !== -1) {
         throw new AgentError(
-          `"find" aparece más de una vez: ${JSON.stringify(find.slice(0, 60))} (agregá contexto)`,
+          t('core.ambiguousFind', { sample: JSON.stringify(find.slice(0, 60)) }),
           'E_AMBIGUOUS'
         )
       }
@@ -415,10 +476,13 @@ export async function patchNote(db, ref, edits, { etag, replaceAll = false } = {
   try {
     // Compare-and-swap on the read revision: a concurrent edit fails here
     // instead of silently overwriting. Body and note commit together.
-    await writeNoteBody(db, doc, next)
+    await writeNoteBody(db, doc, next, { opId })
   } catch (error) {
+    // Errores del proxy (400 de validación, 403, 5xx) no son un etag vencido:
+    // solo el 409 de precondición se traduce a E_ETAG (en mapProxyError).
+    if (error instanceof AgentError || error instanceof ProxyError) throw error
     if (error.status === 400 || error.code === 'FAILED_PRECONDITION') {
-      throw new AgentError('la nota cambió mientras editabas (reintentá con un etag nuevo)', 'E_ETAG')
+      throw new AgentError(t('core.noteChanged'), 'E_ETAG')
     }
     throw error
   }
@@ -435,29 +499,39 @@ export async function patchNote(db, ref, edits, { etag, replaceAll = false } = {
  * Replaces the whole body (disk → cloud). Used by `vault push`: the etag makes
  * a stale local copy fail instead of overwriting somebody else's edit.
  */
-export async function replaceNote(db, ref, markdown, { etag, canvas = false } = {}) {
+export async function replaceNote(db, ref, markdown, { etag, canvas = false, opId } = {}) {
   const doc = await resolveNote(db, ref)
   const current = await readNoteBody(db, doc)
   const currentEtag = etagOf({ markdown: current, version: doc.data.version ?? 0 })
   if (etag && etag !== currentEtag) {
-    throw new AgentError(`etag desactualizado (actual ${currentEtag})`, 'E_ETAG')
+    throw new AgentError(t('core.staleEtag', { etag: currentEtag }), 'E_ETAG')
   }
   const next = String(markdown ?? '')
   const canvasNote = isCanvasDoc(doc)
   if (canvasNote && !canvas) {
     throw new AgentError(
-      'esa nota es un canvas: pasá el .canvas completo (vault push lo hace solo)',
+      t('core.pushWholeCanvas'),
       'E_CANVAS'
     )
   }
   if (canvas || canvasNote) {
     assertCanvasJson(next)
-    if (next.length > 600000) throw new AgentError('el canvas supera 600 KB', 'E_USAGE')
+    if (next.length > 600000) throw new AgentError(t('core.canvasTooBig'), 'E_USAGE')
   } else if (next.length > 250000) {
-    throw new AgentError('la nota supera 250 KB', 'E_USAGE')
+    throw new AgentError(t('core.noteTooBig'), 'E_USAGE')
   }
 
-  await writeNoteBody(db, doc, next)
+  try {
+    await writeNoteBody(db, doc, next, { opId })
+  } catch (error) {
+    // Errores del proxy (400 de validación, 403, 5xx) no son un etag vencido:
+    // solo el 409 de precondición se traduce a E_ETAG (en mapProxyError).
+    if (error instanceof AgentError || error instanceof ProxyError) throw error
+    if (error.status === 400 || error.code === 'FAILED_PRECONDITION') {
+      throw new AgentError(t('core.noteChanged'), 'E_ETAG')
+    }
+    throw error
+  }
 
   return {
     id: doc.id,
@@ -466,16 +540,26 @@ export async function replaceNote(db, ref, markdown, { etag, canvas = false } = 
   }
 }
 
-export async function appendNote(db, ref, text) {
-  if (!text) throw new AgentError('falta el texto', 'E_USAGE')
+export async function appendNote(db, ref, text, { opId } = {}) {
+  if (!text) throw new AgentError(t('core.missingText'), 'E_USAGE')
   const doc = await resolveNote(db, ref)
   if (isCanvasDoc(doc)) {
-    throw new AgentError('no se puede agregar texto a un canvas', 'E_CANVAS')
+    throw new AgentError(t('core.canvasNoAppend'), 'E_CANVAS')
   }
   const current = await readNoteBody(db, doc)
   const next = current.endsWith('\n') ? `${current}${text}` : `${current}\n${text}`
 
-  await writeNoteBody(db, doc, next)
+  try {
+    await writeNoteBody(db, doc, next, { opId })
+  } catch (error) {
+    // Errores del proxy (400 de validación, 403, 5xx) no son un etag vencido:
+    // solo el 409 de precondición se traduce a E_ETAG (en mapProxyError).
+    if (error instanceof AgentError || error instanceof ProxyError) throw error
+    if (error.status === 400 || error.code === 'FAILED_PRECONDITION') {
+      throw new AgentError(t('core.noteChanged'), 'E_ETAG')
+    }
+    throw error
+  }
 
   return {
     id: doc.id,
@@ -488,8 +572,8 @@ export async function appendNote(db, ref, text) {
  * Creates a note as the agent. The rules require the agent to mirror the
  * folder's ACL, which is exactly what a note created in a folder does.
  */
-export async function createNote(db, { title = 'Sin título', folder, body = '', kind = 'note' } = {}) {
-  if (!folder) throw new AgentError('falta --folder: el agente solo crea dentro de carpetas', 'E_USAGE')
+export async function createNote(db, { title = t('core.untitled'), folder, body = '', kind = 'note' } = {}) {
+  if (!folder) throw new AgentError(t('core.missingFolderFlag'), 'E_USAGE')
   if (kind === 'canvas') assertCanvasJson(String(body))
   const target = await resolveFolder(db, folder)
   const acl = {
@@ -532,6 +616,15 @@ export async function createNote(db, { title = 'Sin título', folder, body = '',
 
 export async function deleteNote(db, ref) {
   const doc = await resolveNote(db, ref)
+  if (db.proxy) {
+    try {
+      await db.proxy.deleteNote(doc.id)
+      if (db.metering && db.usage) db.usage.deletes += 1
+      return { id: doc.id }
+    } catch (error) {
+      throw mapProxyError(error)
+    }
+  }
   // The note goes first: it is what grants access to the body. An orphan body
   // (if the second call fails) is unreachable; a note with no body would look
   // like an empty note.
@@ -546,11 +639,11 @@ export async function deleteNote(db, ref) {
  * The etag does not move because the body does not change.
  */
 export async function renameNote(db, ref, title) {
-  if (!ref) throw new AgentError('falta el id de la nota', 'E_USAGE')
+  if (!ref) throw new AgentError(t('core.missingNoteId'), 'E_USAGE')
   const next = String(title ?? '').trim()
-  if (!next) throw new AgentError('falta el título nuevo', 'E_USAGE')
+  if (!next) throw new AgentError(t('core.missingTitle'), 'E_USAGE')
   if (next.length > MAX_TITLE) {
-    throw new AgentError(`el título no puede pasar de ${MAX_TITLE} caracteres`, 'E_USAGE')
+    throw new AgentError(t('core.titleTooLong', { max: MAX_TITLE }), 'E_USAGE')
   }
 
   const doc = await resolveNote(db, ref)
@@ -567,9 +660,9 @@ export async function renameNote(db, ref, title) {
  * Only the note's owner may do it: the rules read a folder move as an ACL change.
  */
 export async function moveNote(db, ref, folder) {
-  if (!ref) throw new AgentError('falta el id de la nota', 'E_USAGE')
+  if (!ref) throw new AgentError(t('core.missingNoteId'), 'E_USAGE')
   const wanted = String(folder ?? '').trim()
-  if (!wanted) throw new AgentError('falta la carpeta (o "root")', 'E_USAGE')
+  if (!wanted) throw new AgentError(t('core.missingFolderOrRoot'), 'E_USAGE')
 
   const doc = await resolveNote(db, ref)
   const target = wanted.toLowerCase() === 'root' ? null : await resolveFolder(db, wanted)
@@ -602,11 +695,11 @@ export async function createFolder(db, { name, parent } = {}) {
   const clean = String(name ?? '')
     .replace(/\s+/g, ' ')
     .trim()
-  if (!clean) throw new AgentError('falta el nombre de la carpeta', 'E_USAGE')
+  if (!clean) throw new AgentError(t('core.missingFolderName'), 'E_USAGE')
   if (clean.length > MAX_FOLDER_NAME) {
-    throw new AgentError(`el nombre no puede pasar de ${MAX_FOLDER_NAME} caracteres`, 'E_USAGE')
+    throw new AgentError(t('core.folderNameTooLong', { max: MAX_FOLDER_NAME }), 'E_USAGE')
   }
-  if (!db.uid) throw new AgentError('no se pudo determinar la identidad del agente', 'E_USAGE')
+  if (!db.uid) throw new AgentError(t('agents.noIdentity'), 'E_USAGE')
 
   const parentDoc = parent ? await resolveFolder(db, parent) : null
   const id = db.newId()
@@ -651,7 +744,7 @@ export async function listTags(db) {
 
 /** Searches bodies; returns `id:line: text` with no surrounding context by default. */
 export async function searchNotes(db, query, { limit = 20, context = 0, notes = 200, tag } = {}) {
-  if (!query && !tag) throw new AgentError('falta la búsqueda', 'E_USAGE')
+  if (!query && !tag) throw new AgentError(t('core.missingQuery'), 'E_USAGE')
   const needle = String(query ?? '').toLowerCase()
   const wantedTag = tag ? String(tag).replace(/^#/, '').toLowerCase() : null
 

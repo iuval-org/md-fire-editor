@@ -12,6 +12,7 @@
 
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
+import { t } from './i18n.mjs'
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
@@ -90,11 +91,11 @@ export function apiKey() {
   if ('FIREMD_API_KEY' in process.env) {
     const key = process.env.FIREMD_API_KEY
     if (key) return key
-    throw new Error('falta FIREMD_API_KEY (o usá el .env del repo)')
+    throw new Error(t('auth.missingApiKey'))
   }
   const fallback = dotEnvKey()
   if (fallback) return fallback
-  throw new Error('falta FIREMD_API_KEY (o usá el .env del repo)')
+  throw new Error(t('auth.missingApiKey'))
 }
 
 function authBase() {
@@ -141,7 +142,7 @@ export function openBrowser(url) {
     // ENOENT llega como evento, no como excepción: sin este listener el proceso
     // se cae con un 'error' no manejado. Mejor imprimir la dirección.
     child.on('error', () => {
-      process.stderr.write(`no pude abrir el navegador; abrí esta dirección:\n${url}\n`)
+      process.stderr.write(t('auth.openBrowserFailed', { url }))
     })
     child.unref()
     return true
@@ -160,7 +161,7 @@ function waitForHandshake(server, nonce, timeout) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       finish()
-      reject(new Error(`auth: no llegó la confirmación del navegador en ${Math.round(timeout / 1000)}s`))
+      reject(new Error(t('auth.noBrowserConfirmation', { seconds: Math.round(timeout / 1000) })))
     }, timeout)
     timer.unref?.()
 
@@ -191,7 +192,7 @@ function waitForHandshake(server, nonce, timeout) {
         response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...cors })
         response.end(
           '<!doctype html><meta charset="utf-8"><title>FireMD</title>' +
-            '<p style="font:16px system-ui;padding:2rem">Listo. Volvé a la terminal.</p>'
+            `<p style="font:16px system-ui;padding:2rem">${t('auth.browserDone')}</p>`
         )
         return
       }
@@ -257,7 +258,7 @@ export async function loginWithBrowser({ site = siteUrl(), timeout = LOGIN_TIMEO
   const port = server.address().port
   const url = `${site}/?desktop=${port}&state=${nonce}&client=cli`
   const opened = openBrowser(url)
-  if (!opened) process.stderr.write(`abrí esta dirección en el navegador:\n${url}\n`)
+  if (!opened) process.stderr.write(t('auth.openBrowserManual', { url }))
 
   const handshake = await waitForHandshake(server, nonce, timeout)
 
@@ -339,7 +340,7 @@ export async function idToken({ force = false } = {}) {
 
   const creds = await readCredentials()
   if (!creds?.refreshToken) {
-    throw new Error('no estás logueado: corré `firemd login`')
+    throw new Error(t('cli.whoami.notLoggedIn'))
   }
 
   if (!force && creds.idToken && creds.expiresAt - 60_000 > Date.now()) return creds.idToken
@@ -361,7 +362,7 @@ export async function idToken({ force = false } = {}) {
 
 export async function whoami() {
   const creds = await readCredentials()
-  if (process.env.FIREMD_ID_TOKEN) return { uid: '(token externo)', config: null }
+  if (process.env.FIREMD_ID_TOKEN) return { uid: t('auth.externalToken'), config: null }
   if (!creds?.uid) return null
   return {
     uid: creds.uid,
@@ -375,7 +376,7 @@ export async function whoami() {
 /** Guarda id y nombre de esta sesión en las credenciales (`firemd name`). */
 export async function saveAgentSession({ id, name } = {}) {
   const creds = await readCredentials()
-  if (!creds) throw new Error('auth: no estás logueado')
+  if (!creds) throw new Error(t('auth.noCredentials'))
   const next = {
     ...creds,
     agentId: id ?? creds.agentId ?? null,

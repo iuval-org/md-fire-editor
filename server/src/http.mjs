@@ -50,7 +50,7 @@ function encodeFileName(name) {
 const CORS_HEADERS = {
   'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers':
-    'Authorization, Content-Type, X-Op-Id, X-Attachment-Name, X-Firemd-Source',
+    'Authorization, Content-Type, X-Op-Id, X-Attachment-Name, X-FireMD-Actor, X-FireMD-Client, X-Firebase-AppCheck, X-Firemd-Source',
   'Access-Control-Max-Age': '600',
 }
 
@@ -78,6 +78,33 @@ export function safeReturnUrl(value, allowedOrigins = []) {
   const local = url.protocol === 'http:' && /^(localhost|127\.0\.0\.1)$/.test(url.hostname)
   const known = APP_ORIGINS.includes(url.origin) || allowedOrigins.includes(url.origin)
   return local || known ? url.href : undefined
+}
+
+/**
+ * Quién es el cliente. Se niega por defecto: solo cuenta como humano el pedido
+ * que trae la marca web (`X-FireMD-Client: web`) **y** un token de App Check
+ * verificado (`X-Firebase-AppCheck`). Un header suelto o con token inválido cae
+ * a `'undeclared'`, que el core cobra como automatización (`agentOps`, sin plan
+ * D15), igual que un agente declarado. Un claim de agente en el token le gana a
+ * todo (`isAgentIdentity`).
+ */
+async function resolveActor(req, payload = null, verifyAppCheckToken = null) {
+  if (payload?.actor === 'agent' || req.headers['x-firemd-actor'] === 'agent') return 'agent'
+  if (req.headers['x-firemd-client'] !== 'web') return 'undeclared'
+  const appCheckToken = req.headers['x-firebase-appcheck']
+  if (
+    typeof appCheckToken !== 'string' ||
+    !appCheckToken ||
+    typeof verifyAppCheckToken !== 'function'
+  ) {
+    return 'undeclared'
+  }
+  try {
+    const verified = await verifyAppCheckToken(appCheckToken)
+    return verified ? 'human' : 'undeclared'
+  } catch {
+    return 'undeclared'
+  }
 }
 
 class HttpError extends Error {
@@ -144,6 +171,8 @@ export function createProxyHandler({
   store,
   blobStore = null,
   verifyIdToken,
+  /** Verifica `X-Firebase-AppCheck` para distinguir tráfico web de scripts. */
+  verifyAppCheckToken = null,
   checkout = null,
   now = () => new Date(),
   allowedOrigins = [],
@@ -378,6 +407,7 @@ export function createProxyHandler({
         const opId = payload.opId ?? req.headers['x-op-id']
         const opPayload =
           kind === 'block' ? payload.block : kind === 'body' ? payload.body : payload.compact
+        const actor = await resolveActor(req, payload, verifyAppCheckToken)
         const result = await executeNoteOperation(store, {
           senderUid: identity.uid,
           noteId,
@@ -386,6 +416,7 @@ export function createProxyHandler({
           payload: opPayload,
           now: now(),
           quota,
+          actor,
           // El claim de la suscripción viaja en el token verificado: el proxy
           // no gasta una lectura por operación para saber si el plan está activo.
           claims: identity.claims ?? null,
@@ -494,13 +525,17 @@ export function createProxyHandler({
         if (req.method !== 'DELETE') throw new HttpError(405, 'method-not-allowed')
         if (!enforceRateLimit(res, 'notes', identity, req, cors)) return
         const noteId = decodeURIComponent(deleteRoute[1])
+        const actor = await resolveActor(req, null, verifyAppCheckToken)
         const result = await deleteNoteOperation(store, {
           senderUid: identity.uid,
           noteId,
           // La purga de una sesión abierta: el servidor decide si ya venció.
           onlyExpired: url.searchParams.get('onlyExpired') === '1',
-          now: now(),
           blobStore,
+          actor,
+          claims: identity.claims ?? null,
+          now: now(),
+          source: req.headers['x-firemd-source'] ?? 'web',
         })
         sendOperation(res, result, cors)
         return

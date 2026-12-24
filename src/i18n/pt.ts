@@ -39,6 +39,7 @@ export const pt: Messages = {
     untitled: 'Sem título',
     untitledFile: 'sem-titulo',
     folderFile: 'pasta',
+    someone: 'Alguém',
     anonymous: 'Anônimo',
     unnamedPerson: 'Sem nome',
     editorPlaceholder: 'Comece a escrever…',
@@ -111,6 +112,8 @@ export const pt: Messages = {
     exportDoneMissing:
       'Notas exportadas: {count} em {file}. Anexos que faltam no arquivo: {missing}. Esses links ainda apontam para a nuvem; exporte de novo para tentar outra vez.',
     exportFailed: 'Não foi possível exportar o cofre. Verifique a conexão.',
+    exportPreparing: 'Preparando {count} notas…',
+    exportProgress: 'Preparando… {done}/{total}',
     orderNeedsManual: 'Mude a ordem da pasta para “Manual” para mover notas.',
     orderNeedsManualFolder: 'Mude a ordem da lista para “Manual” para mover pastas.',
     orderSaveFailed: 'Não foi possível salvar a ordem. Verifique a conexão.',
@@ -616,6 +619,8 @@ export const pt: Messages = {
     emptyTitle: 'Canvas vazio',
     emptyHint: 'Clique duas vezes para criar um cartão ou arraste uma nota do painel.',
     emptyCard: 'Cartão vazio',
+    tooLarge:
+      'O canvas passou do limite de {max} caracteres: as últimas alterações não estão sendo salvas. Exclua cartões ou encurte o texto deles e exporte o arquivo para não perder nada.',
     dragToConnect: 'Arraste para conectar',
     edit: 'Editar',
     centre: 'Centralizar',

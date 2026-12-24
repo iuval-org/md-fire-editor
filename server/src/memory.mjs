@@ -2,7 +2,7 @@
 // Existe para probar el core sin emulador y sin red: mismas garantías (la
 // transacción ve un snapshot y solo se publica si la operación no fue rechazada).
 import { randomUUID } from 'node:crypto'
-import { DELETE_FIELD } from './core.mjs'
+import { DELETE_FIELD, UPDATE_TIME } from './core.mjs'
 
 function addDeltas(target, deltas) {
   for (const [key, value] of Object.entries(deltas)) {
@@ -77,7 +77,15 @@ export function createMemoryStore(seed = {}) {
       const tx = {
         async get(path) {
           if (wrote) throw new Error(`transacción: lectura de ${path} después de una escritura`)
-          return view.has(path) ? structuredClone(view.get(path)) : null
+          if (!view.has(path)) return null
+          const data = structuredClone(view.get(path))
+          if (data && typeof data === 'object' && data.updatedAt !== undefined) {
+            Object.defineProperty(data, UPDATE_TIME, {
+              value: data.updatedAt,
+              enumerable: false,
+            })
+          }
+          return data
         },
         set(path, data, opts) {
           wrote = true

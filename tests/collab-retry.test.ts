@@ -17,6 +17,7 @@ vi.hoisted(() => {
 vi.mock('../src/firebase', () => ({
   auth: { currentUser: { getIdToken: async () => 'token' } },
   db: null,
+  getAppCheckToken: async () => 'appcheck-token',
 }))
 
 // El provider se suscribe a Firestore en `connect()`. Acá el transporte bajo

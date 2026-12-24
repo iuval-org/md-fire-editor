@@ -7,12 +7,15 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing'
+import { t as agentT } from '../agent/i18n.mjs'
+import { startEmulatorProxy } from './helpers/emulator-proxy'
 
 const PROJECT_ID = 'demo-firemd'
 const OWNER = 'owner-uid'
 const AUTH_EMULATOR = 'http://127.0.0.1:9099'
 
 let env: RulesTestEnvironment
+let proxy: Awaited<ReturnType<typeof startEmulatorProxy>>
 let core: typeof import('../agent/core.mjs')
 let auth: typeof import('../agent/auth.mjs')
 let editorToken: string
@@ -73,6 +76,9 @@ beforeAll(async () => {
     },
   })
 
+  proxy = await startEmulatorProxy(env)
+  process.env.FIREMD_PROXY_URL = proxy.url
+
   core = await import('../agent/core.mjs')
   auth = await import('../agent/auth.mjs')
 
@@ -84,6 +90,8 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  delete process.env.FIREMD_PROXY_URL
+  await proxy?.close()
   await env.cleanup()
 })
 
@@ -93,6 +101,9 @@ beforeEach(async () => {
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore()
     const { setDoc, doc } = await import('firebase/firestore')
+    // Stage E2/E4 acceptance criterion: every agent write must pass with
+    // `config/proxy.enforced == true` blocking direct Firestore body updates.
+    await setDoc(doc(db, 'config', 'proxy'), { enforced: true })
     await setDoc(doc(db, 'folders', 'folder-work'), {
       ownerId: OWNER,
       name: 'Trabajo',
@@ -398,7 +409,7 @@ describe('agent renames, moves and creates folders', () => {
   it('refuses an empty title without touching Firestore', async () => {
     asAgent(editorToken)
     const db = await core.openStore()
-    await expect(core.renameNote(db, 'noteideas', '   ')).rejects.toThrow(/falta el título/)
+    await expect(core.renameNote(db, 'noteideas', '   ')).rejects.toThrow(agentT('core.missingTitle'))
   })
 
   it('moves its own note to the root and detaches it from the folder ACL', async () => {
@@ -460,7 +471,7 @@ describe('agent renames, moves and creates folders', () => {
     asAgent(editorToken)
     const db = await core.openStore()
     await expect(core.moveNote(db, 'noteideas', 'folder-private')).rejects.toThrow(
-      /no encontré la carpeta/
+      agentT('core.folderNotFound', { ref: 'folder-private' })
     )
   })
 
@@ -487,7 +498,9 @@ describe('agent renames, moves and creates folders', () => {
   it('refuses a folder with no name', async () => {
     asAgent(editorToken)
     const db = await core.openStore()
-    await expect(core.createFolder(db, { name: '  ' })).rejects.toThrow(/falta el nombre de la carpeta/)
+    await expect(core.createFolder(db, { name: '  ' })).rejects.toThrow(
+      agentT('core.missingFolderName')
+    )
   })
 
   it('an anonymous session cannot create a folder: the rules refuse new documents', async () => {
@@ -553,6 +566,49 @@ describe('agent usage metering', () => {
     expect(bucket.data.agentOps).toBe(2)
     // La cuota humana es otro contador: un agente en bucle nunca la consume.
     expect(bucket.data.humanOps).toBeUndefined()
+  })
+
+  it('tracks agentOps server-side in allowance and resists client usage tampering', async () => {
+    asAgent(editorToken)
+    const db = await core.openStore()
+
+    // Direct Firestore REST body update is blocked because config/proxy.enforced == true.
+    await expect(
+      db.patch('notes/noteideas01/body', 'main', { markdown: 'direct bypass', bytes: 13, version: 4 })
+    ).rejects.toMatchObject({ status: 403, code: 'PERMISSION_DENIED' })
+
+    // Idempotent opId: replaying the same patch only counts once in allowance.
+    const opId = 'op_agent_idemp_01'
+    await core.patchNote(db, 'noteideas', [{ find: 'uno', replace: '1' }], { opId })
+    await core.patchNote(db, 'noteideas', [{ find: '1', replace: 'should-be-replayed' }], { opId })
+
+    let serverAllowance: Record<string, unknown> | undefined
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const { getDoc, doc } = await import('firebase/firestore')
+      serverAllowance = (await getDoc(doc(ctx.firestore(), 'allowance', OWNER, 'days', day()))).data()
+    })
+    expect(serverAllowance).toMatchObject({ humanOps: 0, agentOps: 1 })
+
+    // Exhaust server-side agentOps and reset client-writable usage to 0:
+    // tampering with `usage` cannot bypass the proxy's 402 rejection.
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const { setDoc, doc } = await import('firebase/firestore')
+      await setDoc(doc(ctx.firestore(), 'allowance', OWNER, 'days', day()), {
+        day: day(),
+        humanOps: 0,
+        agentOps: 700,
+      })
+      await setDoc(doc(ctx.firestore(), 'credits', OWNER), { balanceUsd: 0 })
+    })
+    await db.patch(`usage/${editorUid}/days`, day(), {
+      day: day(),
+      agentOps: 0,
+      updatedAt: new Date(),
+    })
+
+    await expect(
+      core.patchNote(db, 'noteideas', [{ find: 'dos', replace: '2' }])
+    ).rejects.toMatchObject({ code: 'E_QUOTA', status: 402, state: 'free-exhausted' })
   })
 })
 

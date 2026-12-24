@@ -16,6 +16,7 @@ const onSnapshotMock = vi.fn((_ref: unknown, _next: unknown, _err?: unknown) => 
 vi.mock('../src/firebase', () => ({
   auth: { currentUser: { getIdToken: async () => 'token' } },
   db: null,
+  getAppCheckToken: async () => null,
 }))
 
 vi.mock('firebase/firestore', () => ({

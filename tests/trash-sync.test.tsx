@@ -12,6 +12,7 @@ vi.hoisted(() => {
 vi.mock('../src/firebase', () => ({
   auth: { currentUser: { getIdToken: async () => 'token' } },
   db: {},
+  getAppCheckToken: async () => null,
   isFirebaseReady: () => true,
   signInWithGoogle: vi.fn(),
   signOutUser: vi.fn(),

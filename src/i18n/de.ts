@@ -43,6 +43,7 @@ export const de: Messages = {
     untitled: 'Ohne Titel',
     untitledFile: 'ohne-titel',
     folderFile: 'ordner',
+    someone: 'Jemand',
     anonymous: 'Anonym',
     unnamedPerson: 'Ohne Namen',
     editorPlaceholder: 'Schreib los…',
@@ -115,6 +116,8 @@ export const de: Messages = {
     exportDoneMissing:
       'Exportierte Notizen: {count} in {file}. In der Datei fehlende Anhänge: {missing}. Diese Links verweisen weiterhin auf die Cloud; exportiere erneut, um es noch einmal zu versuchen.',
     exportFailed: 'Der Vault konnte nicht exportiert werden. Prüfe die Verbindung.',
+    exportPreparing: 'Notizen werden vorbereitet: {count}…',
+    exportProgress: 'Wird vorbereitet… {done}/{total}',
     orderNeedsManual: 'Stelle die Sortierung des Ordners auf „Manuell“, um Notizen zu verschieben.',
     orderNeedsManualFolder: 'Stelle die Sortierung der Liste auf „Manuell“, um Ordner zu verschieben.',
     orderSaveFailed: 'Die Sortierung konnte nicht gespeichert werden. Prüfe die Verbindung.',
@@ -625,6 +628,8 @@ export const de: Messages = {
     emptyTitle: 'Leeres Canvas',
     emptyHint: 'Doppelklicke für eine Karte oder ziehe eine Notiz aus der Seitenleiste hierher.',
     emptyCard: 'Leere Karte',
+    tooLarge:
+      'Das Canvas hat das Limit von {max} Zeichen überschritten: Die letzten Änderungen werden nicht gespeichert. Lösche Karten oder kürze ihren Text und exportiere die Datei, damit nichts verloren geht.',
     dragToConnect: 'Zum Verbinden ziehen',
     edit: 'Bearbeiten',
     centre: 'Zentrieren',

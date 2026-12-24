@@ -1,4 +1,4 @@
-import { auth } from '../firebase'
+import { auth, getAppCheckToken } from '../firebase'
 import { t } from '../i18n/index.ts'
 import type { PlanRenderState } from './analytics'
 import { ProxyError, ProxyRejection, isQuotaState, type QuotaState } from './quotaWall'
@@ -102,10 +102,15 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const user = auth?.currentUser
   if (!user) throw new Error(t('error.firebaseNotConfigured'))
   const token = await user.getIdToken()
+  const appCheckToken = await getAppCheckToken()
   const response = await fetch(`${base}${path}`, {
     ...init,
     headers: {
       Authorization: `Bearer ${token}`,
+      // Sin esta marca + token de App Check válido el proxy cobra la escritura
+      // como automatización: pool de agente y sin el plan (docs/proxy.md §2).
+      'X-FireMD-Client': 'web',
+      ...(appCheckToken ? { 'X-Firebase-AppCheck': appCheckToken } : {}),
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
       ...(init.headers as Record<string, string> | undefined),
     },

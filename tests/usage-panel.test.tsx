@@ -16,9 +16,17 @@ import { rejectionMessage } from '../src/lib/proxy'
 
 // The panel imports the credit list, which imports `db`; the proxy imports
 // `auth`. Neither is used here: the wall text is what this file asserts.
-vi.mock('../src/firebase', () => ({ auth: null, db: null }))
+vi.mock('../src/firebase', () => ({ auth: null, db: null, getAppCheckToken: async () => null }))
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+/**
+ * Fin de período siempre en el futuro. Estaba fijado a mano
+ * (`2026-12-23T10:00:00.000Z`) y el 23/12/2026, al pasar ese instante, el panel
+ * mostró «Ended» y cuatro tests se cayeron en todas las ramas —incluida `main`. Un
+ * fixture derivado del reloj no vence y no afloja ninguna aserción.
+ */
+const PERIOD_END = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -219,7 +227,6 @@ describe('diálogo de uso', () => {
 })
 
 describe('plan mensual en el diálogo de uso', () => {
-  const PERIOD_END = '2026-12-23T10:00:00.000Z'
   const dateLabel = new Date(PERIOD_END).toLocaleDateString('en-US', {
     day: 'numeric',
     month: 'short',
@@ -329,7 +336,7 @@ describe('el plan no deja ver un cargo que nadie debitó', () => {
     const { host } = mount({
       now: PLAN_NOW,
       usage: heavy,
-      subscription: { status: 'active', currentPeriodEnd: '2026-12-23T10:00:00.000Z' },
+      subscription: { status: 'active', currentPeriodEnd: PERIOD_END },
     })
     expect(host.querySelector('.usage-hero-value')?.textContent).toBe('$0.00')
     const meters = [...host.querySelectorAll<HTMLElement>('.quota-card')]

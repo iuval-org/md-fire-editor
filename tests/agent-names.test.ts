@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { MAX_NAME, cleanName, defaultAgentName, formatAgents } from '../agent/agents.mjs'
+import { t as agentT } from '../agent/i18n.mjs'
 
 describe('nombre por defecto', () => {
   it('usa el host y marca el tipo', () => {
@@ -21,12 +22,14 @@ describe('cleanName', () => {
   })
 
   it('rechaza vacío', () => {
-    expect(() => cleanName('   ')).toThrow(/vacío/)
-    expect(() => cleanName(null)).toThrow(/vacío/)
+    expect(() => cleanName('   ')).toThrow(agentT('agents.emptyName'))
+    expect(() => cleanName(null)).toThrow(agentT('agents.emptyName'))
   })
 
   it('rechaza más de 80 caracteres', () => {
-    expect(() => cleanName('x'.repeat(MAX_NAME + 1))).toThrow(/80/)
+    expect(() => cleanName('x'.repeat(MAX_NAME + 1))).toThrow(
+      agentT('agents.nameTooLong', { max: MAX_NAME })
+    )
   })
 })
 

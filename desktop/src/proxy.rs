@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::{json, Value as Json};
 
 use crate::error::{AppError, QuotaWall, Result};
+use crate::i18n;
 use crate::model::{etag_of, NoteBody, NoteKind, NoteMeta, NoteWrite};
 
 /// URL por defecto: el mismo origen del sitio, que tiene la rewrite de
@@ -160,16 +161,17 @@ impl ProxyClient {
             409 => Err(AppError::Conflict {
                 version: rejection.version,
             }),
-            401 => Err(AppError::Auth(
-                "el proxy rechazó la sesión: volvé a entrar con tu cuenta".into(),
-            )),
+            401 => Err(AppError::Auth(i18n::t("proxy.sessionRejected"))),
             403 => Err(AppError::Forbidden),
-            404 => Err(AppError::NotFound(format!("la nota {note_id}"))),
+            404 => Err(AppError::NotFound(i18n::tf(
+                "backend.noteNotFound",
+                &[("id", note_id)],
+            ))),
             _ => Err(AppError::Proxy(format!(
                 "{} (HTTP {status})",
                 rejection
                     .error
-                    .unwrap_or_else(|| "respuesta inesperada".into())
+                    .unwrap_or_else(|| i18n::t("proxy.unexpectedResponse"))
             ))),
         }
     }

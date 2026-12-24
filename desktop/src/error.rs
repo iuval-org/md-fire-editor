@@ -1,7 +1,8 @@
 //! Un solo tipo de error para todo el motor: los mensajes se muestran tal cual
-//! en la UI, así que están en español y son accionables.
+//! en la UI, así que salen del catálogo (`i18n.rs`) y son accionables.
 
 use serde::{Deserialize, Serialize};
+use crate::i18n;
 
 /// La nube dejó de aceptar escrituras: cuota diaria agotada, saldo en cero o el
 /// stock de 100 MB cruzado (`docs/proxy.md` §2). La escritura no ocurrió, así que
@@ -22,16 +23,12 @@ impl QuotaWall {
     }
 
     /// Texto corto y accionable para la bandeja y la ventana.
-    pub fn message(&self) -> &'static str {
+    pub fn message(&self) -> String {
         match self.state.as_str() {
-            "storage-over" => "la cuenta llegó al tope de 100 MB: liberá espacio para seguir subiendo",
-            "free-exhausted" => {
-                "se terminó la cuota gratis del día: los cambios quedan en tu carpeta y se suben al renovarse"
-            }
-            "pay-exhausted" => {
-                "no hay saldo: los cambios quedan en tu carpeta y se suben cuando recargues"
-            }
-            _ => "la nube no acepta más escrituras: los cambios quedan en tu carpeta",
+            "storage-over" => i18n::t("error.quota.storageOver"),
+            "free-exhausted" => i18n::t("error.quota.freeExhausted"),
+            "pay-exhausted" => i18n::t("error.quota.payExhausted"),
+            _ => i18n::t("error.quota.default"),
         }
     }
 }
@@ -43,17 +40,17 @@ pub enum AppError {
     #[error("firestore: {0}")]
     Firestore(String),
     /// El etag local no coincide con el remoto: nunca se pisa la nube a ciegas.
-    #[error("etag desactualizado (actual {0})")]
+    #[error("{}", i18n::tf("error.etag", &[("etag", .0)]))]
     Etag(String),
     /// El proxy rechazó la escritura porque la nota cambió entre la lectura y
     /// el envío (409). Se resuelve igual que un etag viejo: copia de conflicto.
-    #[error("la nota cambió en la nube; se resuelve con una copia de conflicto")]
+    #[error("{}", i18n::t("error.conflict"))]
     Conflict { version: Option<i64> },
-    #[error("no encontré {0}")]
+    #[error("{}", i18n::tf("error.notFound", &[("target", .0)]))]
     NotFound(String),
-    #[error("no estás logueado: entrá con tu cuenta o generá un código de agente")]
+    #[error("{}", i18n::t("error.notLoggedIn"))]
     NotLoggedIn,
-    #[error("no tenés permiso para escribir esa nota")]
+    #[error("{}", i18n::t("error.forbidden"))]
     Forbidden,
     #[error("{0}")]
     Usage(String),

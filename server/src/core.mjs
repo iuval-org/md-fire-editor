@@ -31,12 +31,12 @@ import {
 } from './metrics.mjs'
 
 /**
- * Cuota gratuita diaria de escritura humana (D6). El proxy solo ve escritura
- * humana: los agentes CLI/MCP hablan con Firestore por su cuenta y se frenan en
- * `FREE_AGENT_OPS`, que no toca esta cuota.
+ * Cuota gratuita diaria de escritura humana (D6): la app web. La automatización
+ * (CLI/MCP, escritorio y clientes sin marca) se frena en `FREE_AGENT_OPS`, que
+ * no toca esta cuota.
  */
 export const FREE_HUMAN_OPS = 6000
-/** Tope diario de operaciones de agente (CLI/MCP). Espejo de `FREE_TIER.agentOpsPerDay`. */
+/** Tope diario de operaciones de automatización. Espejo de `FREE_TIER.agentOpsPerDay`. */
 export const FREE_AGENT_OPS = 700
 /** Vence a las 00:00 UTC. */
 export const QUOTA_PERIOD = 'UTC-day'
@@ -86,11 +86,13 @@ const MAX_BLOCK_CHARS = 620_000
 const BLOCK_HASH = /^[0-9a-f]{12}$/
 const DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/
 
-/** Sentinela para borrar un campo en un `set` con merge. */
 /** Días que una nota pasa en la papelera; el cliente muestra el mismo plazo. */
 export const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 
+/** Sentinela para borrar un campo en un `set` con merge. */
 export const DELETE_FIELD = Symbol.for('firemd.delete-field')
+/** Metadato no enumerable con el `updateTime` real del documento en Firestore. */
+export const UPDATE_TIME = Symbol.for('firemd.update-time')
 
 /** Firestore auto-ids (20 chars) and anything the clients mint: one plain segment. */
 const NOTE_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -224,6 +226,24 @@ export function chargeFor({ humanOps = 0, writes = 0, deletes = 0, quota = FREE_
 }
 
 /**
+ * Parte del costo que cae fuera de la cuota gratuita de agente (700/día).
+ * Cada operación de agente consume 1 unidad del pool `agentOps` sin tocar
+ * `humanOps`; una vez agotada la cuota, se cobran las escrituras/borrados
+ * reales del saldo prepago.
+ */
+export function chargeForAgent({ agentOps = 0, writes = 0, deletes = 0, agentQuota = FREE_AGENT_OPS } = {}) {
+  if (Math.max(0, agentOps) < Math.max(0, agentQuota)) {
+    return { chargeableWrites: 0, chargeableDeletes: 0, costUsd: 0 }
+  }
+  const chargeableWrites = Math.max(0, writes)
+  const chargeableDeletes = Math.max(0, deletes)
+  const costUsd = roundUsd(
+    chargeableWrites * PRICES.write + chargeableDeletes * PRICES.delete
+  )
+  return { chargeableWrites, chargeableDeletes, costUsd }
+}
+
+/**
  * Estado de la cuenta después de una operación. `paid` no está en la tabla del
  * documento de diseño (§4) porque ahí solo aparecen los estados que la UI
  * muestra con un aviso; se agrega para no mentir con `free` cuando ya se cobró.
@@ -231,6 +251,9 @@ export function chargeFor({ humanOps = 0, writes = 0, deletes = 0, quota = FREE_
 export function accountState({
   humanOps = 0,
   quota = FREE_HUMAN_OPS,
+  agentOps = 0,
+  agentQuota = FREE_AGENT_OPS,
+  actor = 'human',
   balanceUsd = 0,
   totalToppedUpUsd = 0,
   admin = false,
@@ -238,6 +261,12 @@ export function accountState({
   emailVerified = true,
 } = {}) {
   if (admin) return 'admin'
+  if (actor === 'agent') {
+    if (agentOps <= agentQuota) return 'free'
+    if (balanceUsd <= 0) return totalToppedUpUsd > 0 ? 'pay-exhausted' : 'free-exhausted'
+    if (balanceUsd < LOW_BALANCE_USD) return 'low'
+    return 'paid'
+  }
   if (subscribed) return 'subscribed'
   if (!emailVerified && balanceUsd <= 0) return 'email-unverified'
   if (humanOps <= quota) return 'free'
@@ -263,9 +292,21 @@ function humanOpsOf(allowanceDay) {
   return Math.max(0, Number(allowanceDay?.humanOps ?? allowanceDay?.opsUsed ?? 0))
 }
 
+function agentOpsOf(allowanceDay) {
+  return Math.max(0, Number(allowanceDay?.agentOps ?? 0))
+}
+
 export function allowanceOf(
   day,
-  { humanOps = 0, writes = 0, deletes = 0, quota = FREE_HUMAN_OPS, now = new Date() } = {}
+  {
+    humanOps = 0,
+    agentOps = 0,
+    writes = 0,
+    deletes = 0,
+    quota = FREE_HUMAN_OPS,
+    agentQuota = FREE_AGENT_OPS,
+    now = new Date(),
+  } = {}
 ) {
   return {
     day,
@@ -273,10 +314,13 @@ export function allowanceOf(
     // Alias histórico: el proxy solo cuenta escritura humana, así que `opsUsed`
     // y `humanOps` son el mismo número. Se mantiene para clientes cacheados.
     opsUsed: humanOps,
+    agentOps,
     writes,
     deletes,
     quota,
     remaining: Math.max(0, quota - humanOps),
+    agentQuota,
+    agentRemaining: Math.max(0, agentQuota - agentOps),
     renewsAt: renewalAt(now).toISOString(),
   }
 }
@@ -347,15 +391,57 @@ export function validBody(body) {
     }
   }
   if (body.version !== undefined && !Number.isInteger(body.version)) return 'invalid-version'
-  // Precondición del push del escritorio (docs/proxy.md §2): la versión que el
-  // cliente leyó antes de escribir. Opcional, así el cliente web no cambia.
+  // Precondición del push del escritorio (docs/proxy.md §2) y CAS de agentes:
+  // la versión que el cliente leyó antes de escribir. Opcional, así el cliente web no cambia.
   if (
     body.expectedVersion !== undefined &&
     (!Number.isInteger(body.expectedVersion) || body.expectedVersion < 0)
   ) {
     return 'invalid-expected-version'
   }
+  if (
+    body.expectedUpdateTime !== undefined &&
+    (typeof body.expectedUpdateTime !== 'string' ||
+      !body.expectedUpdateTime ||
+      body.expectedUpdateTime.length > 64)
+  ) {
+    return 'invalid-expected-update-time'
+  }
   return null
+}
+
+function parseTimestamp(value) {
+  if (!value) return null
+  if (typeof value === 'object' && typeof value.seconds === 'number' && typeof value.nanoseconds === 'number') {
+    return { seconds: value.seconds, nanoseconds: value.nanoseconds, exactNanos: true }
+  }
+  if (value instanceof Date) {
+    const ms = value.getTime()
+    if (Number.isNaN(ms)) return null
+    return { seconds: Math.floor(ms / 1000), nanoseconds: (ms % 1000) * 1_000_000, exactNanos: false }
+  }
+  if (typeof value === 'string') {
+    const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/.exec(value)
+    if (!match) return null
+    const baseMs = Date.parse(`${match[1]}${match[3]}`)
+    if (Number.isNaN(baseMs)) return null
+    const frac = (match[2] ?? '').slice(0, 9).padEnd(9, '0')
+    return {
+      seconds: Math.floor(baseMs / 1000),
+      nanoseconds: Number(frac),
+      exactNanos: (match[2]?.length ?? 0) > 3,
+    }
+  }
+  return null
+}
+
+function sameTimestamp(expected, actual) {
+  const a = parseTimestamp(expected)
+  const b = parseTimestamp(actual)
+  if (!a || !b) return false
+  if (a.seconds !== b.seconds) return false
+  if (a.exactNanos && b.exactNanos) return a.nanoseconds === b.nanoseconds
+  return Math.floor(a.nanoseconds / 1_000_000) === Math.floor(b.nanoseconds / 1_000_000)
 }
 
 const DOC_ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -429,7 +515,47 @@ async function subscriptionCovers(tx, { senderUid, payerUid, claims, now, limite
   return true
 }
 
+/**
+ * Estado de la **cuenta** para la analítica. Una operación de agente se cobra
+ * sin mirar el plan (D15), pero el dueño sigue siendo suscriptor: sin esto, su
+ * CLI lo anotaría como cuenta gratuita del día. No consume techo antiabuso.
+ */
+async function metricState(tx, { isAgent, state, senderUid, payerUid, claims, now }) {
+  if (!isAgent) return state
+  const covered = await subscriptionCovers(tx, { senderUid, payerUid, claims, now, limiter: null })
+  return covered ? 'subscribed' : state
+}
+
+/**
+ * Un 402 revierte la transacción principal: registramos el muro aparte para no
+ * perder el evento de analítica. Un fallo acá nunca cambia la respuesta de una
+ * operación ya decidida, pero queda en el log.
+ */
+async function recordOutcome(store, { wallEvent, activity, now }) {
+  const metric = wallEvent
+    ? recordQuotaWallHit(store, { ...wallEvent, now })
+    : activity
+      ? recordAccountActivity(store, { ...activity, now })
+      : null
+  await metric?.catch((error) => console.warn(`metrics: ${error?.message ?? error}`))
+}
+
 // ---------- la operación ----------
+
+/**
+ * Identidad de agente verificada por el servidor. Los claims del ID token
+ * (`claims.agent === true` o proveedor `anonymous`) mandan sobre cualquier
+ * header o campo del payload. Fuera de eso, solo `actor: 'human'` (la marca de
+ * la app web) es humano: `'agent'` y `'undeclared'` (cliente sin marca, incluido
+ * el push de escritorio, D16) van al pool de agente y no usan el plan.
+ */
+export function isAgentIdentity({ actor = 'human', claims = null } = {}) {
+  return (
+    actor !== 'human' ||
+    claims?.agent === true ||
+    claims?.firebase?.sign_in_provider === 'anonymous'
+  )
+}
 
 /**
  * Ejecuta (y cobra) una operación sobre una nota, dentro de una única
@@ -444,6 +570,9 @@ export async function executeNoteOperation(store, input) {
     payload = {},
     now = new Date(),
     quota = FREE_HUMAN_OPS,
+    agentQuota = FREE_AGENT_OPS,
+    /** `'human'` (app web), `'agent'` (CLI/MCP) o `'undeclared'`; ver `isAgentIdentity`. */
+    actor = 'human',
     /** Claims del ID token ya verificado (trae el entitlement de la suscripción). */
     claims = null,
     /** Techo antiabuso de las operaciones cubiertas por el plan (D15). */
@@ -469,8 +598,12 @@ export async function executeNoteOperation(store, input) {
 
   const day = dayKey(now)
   if (!DAY.test(day)) return failure(500, 'invalid-day')
+  const isAgent = isAgentIdentity({ actor, claims })
+  const effectiveActor = isAgent ? 'agent' : 'human'
   const metricSource = normalizeSource(source)
-  const wallKind = kindForSource(metricSource)
+  // El muro es del pool que se cobró: una escritura sin marca (escritorio,
+  // scripts) choca con el tope de agente aunque su origen no sea `cli`/`mcp`.
+  const wallKind = isAgent ? 'agent' : kindForSource(metricSource)
   let wallEvent = null
   let activity = null
 
@@ -504,8 +637,10 @@ export async function executeNoteOperation(store, input) {
       // Un reintento del mismo opId no gasta cupo del techo antiabuso.
       const subscribed =
         !admin &&
+        !isAgent &&
         (await subscriptionCovers(tx, { senderUid, payerUid, claims, now, limiter: null }))
       const humanOps = humanOpsOf(allowanceDay)
+      const agentOps = agentOpsOf(allowanceDay)
       const expired = creditsExpired(credits, now)
       const balanceUsd = roundUsd(spendableUsd(credits, now))
       return {
@@ -521,31 +656,49 @@ export async function executeNoteOperation(store, input) {
         state: accountState({
           humanOps,
           quota,
+          agentOps,
+          agentQuota,
+          actor: effectiveActor,
           balanceUsd,
           totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
           admin,
           subscribed,
         }),
-        allowance: allowanceOf(day, { humanOps, quota, now }),
+        allowance: allowanceOf(day, { humanOps, agentOps, quota, agentQuota, now }),
       }
     }
 
-    // Precondición del push del escritorio: si la nota cambió entre la lectura
-    // del cliente y este mensaje, gana el remoto (409) en vez de pisarlo. Va
-    // después de la idempotencia a propósito: un reintento del mismo `opId`
+    // Compare-and-swap para escrituras de body (CLI/MCP y vault push) y
+    // precondición del push del escritorio (docs/proxy.md §2): si la nota
+    // cambió entre la lectura y este mensaje, se rechaza con 409 sin cobrar.
+    // Va después de la idempotencia a propósito: un reintento del mismo `opId`
     // tiene que devolver su recibo, no un conflicto porque ya subió la versión.
-    if (kind === 'body' && payload.expectedVersion !== undefined) {
+    if (kind === 'body') {
       const currentVersion = Number(note.version ?? 0)
-      if (currentVersion !== payload.expectedVersion) {
+      if (payload.expectedVersion !== undefined && currentVersion !== payload.expectedVersion) {
+        // El nombre del error es contrato con cada cliente, no clasificación: el
+        // CLI/MCP se declara agente; el escritorio no, y lee `version`.
+        if (actor === 'agent') {
+          return failure(409, 'precondition-failed', { currentVersion })
+        }
         return failure(409, 'version-conflict', { version: currentVersion })
+      }
+      // Fail closed: si el cliente pidió updateTime y el store no lo expone, no
+      // se puede comprobar, así que se rechaza sin cobrar en vez de escribir.
+      if (payload.expectedUpdateTime !== undefined) {
+        if (note[UPDATE_TIME] === undefined || !sameTimestamp(payload.expectedUpdateTime, note[UPDATE_TIME])) {
+          return failure(409, 'precondition-failed', { currentVersion })
+        }
       }
     }
 
     const admin =
       (await isAdminUid(tx, senderUid)) || (await isAdminUid(tx, payerUid))
-    // D15: el plan cubre la escritura humana (sin cuota ni saldo).
+    // D15: el plan cubre solo la escritura humana (sin cuota ni saldo). Los
+    // agentes siguen en su pool `agentOps` + prepago aun cuando el dueño tiene plan.
     const subscribed =
       !admin &&
+      !isAgent &&
       (await subscriptionCovers(tx, { senderUid, payerUid, claims, now, limiter: subscriptionLimiter }))
 
     // 4-5. Cuota y saldo. El saldo se lee antes del muro de storage porque el
@@ -593,9 +746,12 @@ export async function executeNoteOperation(store, input) {
     const deletes = kind === 'compact' ? payload.blockIds.length : 0
     const allowanceDay = await tx.get(docPath.allowanceDay(payerUid, day))
     const humanOpsBefore = humanOpsOf(allowanceDay)
+    const agentOpsBefore = agentOpsOf(allowanceDay)
     const charge = admin || subscribed
       ? { chargeableWrites: 0, chargeableDeletes: 0, costUsd: 0 }
-      : chargeFor({ humanOps: humanOpsBefore, writes, deletes, quota: effectiveQuota })
+      : isAgent
+        ? chargeForAgent({ agentOps: agentOpsBefore, writes, deletes, agentQuota })
+        : chargeFor({ humanOps: humanOpsBefore, writes, deletes, quota: effectiveQuota })
 
     if (charge.costUsd > 0 && balanceBefore < charge.costUsd) {
       if (unverifiedSelf) {
@@ -613,30 +769,41 @@ export async function executeNoteOperation(store, input) {
       wallEvent = {
         uid: payerUid,
         kind: wallKind,
-        opsUsed: humanOpsBefore,
+        opsUsed: isAgent ? agentOpsBefore : humanOpsBefore,
         source: metricSource,
         reason: 'no-funds',
-        state,
+        state: await metricState(tx, { isAgent, state, senderUid, payerUid, claims, now }),
       }
       return failure(402, 'no-funds', {
         state,
         balanceUsd: roundUsd(balanceBefore),
         neededUsd: charge.costUsd,
         expired,
-        allowance: allowanceOf(day, { humanOps: humanOpsBefore, quota: effectiveQuota, now }),
+        allowance: allowanceOf(day, {
+          humanOps: humanOpsBefore,
+          agentOps: agentOpsBefore,
+          quota: effectiveQuota,
+          agentQuota,
+          now,
+        }),
       })
     }
 
-    // Con plan, la operación no consume cuota (D15): el día en que vence, la
-    // cuenta arranca con la cuota gratuita entera, no con el muro ya encima.
+    // Con plan, la operación humana no consume cuota (D15): el día en que vence,
+    // la cuenta arranca con la cuota gratuita entera, no con el muro ya encima.
+    // Las operaciones de agente incrementan solo `agentOps` sin tocar `humanOps`.
     // `writes`/`deletes` sí se siguen sumando: son el uso real para mostrar.
-    const humanOps = subscribed ? humanOpsBefore : humanOpsBefore + writes + deletes
+    const humanOps = isAgent || subscribed ? humanOpsBefore : humanOpsBefore + writes + deletes
+    const agentOps = isAgent ? agentOpsBefore + 1 : agentOpsBefore
     const writesTotal = Math.max(0, Number(allowanceDay?.writes ?? humanOpsBefore)) + writes
     const deletesTotal = Math.max(0, Number(allowanceDay?.deletes ?? 0)) + deletes
     const balanceUsd = admin ? roundUsd(balanceBefore) : roundUsd(balanceBefore - charge.costUsd)
     const nextState = accountState({
       humanOps,
       quota: effectiveQuota,
+      agentOps,
+      agentQuota,
+      actor: effectiveActor,
       balanceUsd,
       totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
       admin,
@@ -650,6 +817,9 @@ export async function executeNoteOperation(store, input) {
     const stateBefore = accountState({
       humanOps: humanOpsBefore,
       quota: effectiveQuota,
+      agentOps: agentOpsBefore,
+      agentQuota,
+      actor: effectiveActor,
       balanceUsd: balanceBefore,
       totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
       admin,
@@ -657,7 +827,10 @@ export async function executeNoteOperation(store, input) {
       emailVerified: !unverifiedSelf,
     })
     if (!admin && (!allowanceDay || stateBefore !== nextState)) {
-      activity = { uid: payerUid, state: nextState }
+      activity = {
+        uid: payerUid,
+        state: await metricState(tx, { isAgent, state: nextState, senderUid, payerUid, claims, now }),
+      }
     }
 
     // La escritura y el cobro van en el mismo commit: no hay camino donde uno
@@ -713,9 +886,11 @@ export async function executeNoteOperation(store, input) {
         humanOps,
         // Alias histórico del mismo contador, para bundles cacheados.
         opsUsed: humanOps,
+        agentOps,
         writes: writesTotal,
         deletes: deletesTotal,
         quota,
+        agentQuota,
         renewsAt: renewalAt(now).toISOString(),
         updatedAt: now.toISOString(),
       },
@@ -739,6 +914,7 @@ export async function executeNoteOperation(store, input) {
           deletes,
           ops: writes + deletes,
           day,
+          ...(isAgent ? { actor: 'agent' } : {}),
           ...(teamId ? { teamId } : {}),
           at: now.toISOString(),
         })
@@ -756,6 +932,7 @@ export async function executeNoteOperation(store, input) {
         deletes,
         ops: writes + deletes,
         chargeUsd: charge.costUsd,
+        ...(isAgent ? { actor: 'agent' } : {}),
         ...(teamId ? { teamId } : {}),
         at: now.toISOString(),
         // TTL de Firestore: el recibo no se guarda para siempre.
@@ -777,23 +954,17 @@ export async function executeNoteOperation(store, input) {
       state: nextState,
       allowance: allowanceOf(day, {
         humanOps,
+        agentOps,
         writes: writesTotal,
         deletes: deletesTotal,
         quota: effectiveQuota,
+        agentQuota,
         now,
       }),
     }
   })
 
-  // Un 402 revierte la transacción principal: registramos el muro aparte para
-  // no perder el evento de analítica. Un fallo acá nunca cambia la respuesta de
-  // una escritura ya decidida, pero queda en el log.
-  const metric = wallEvent
-    ? recordQuotaWallHit(store, { ...wallEvent, now })
-    : activity
-      ? recordAccountActivity(store, { ...activity, now })
-      : null
-  await metric?.catch((error) => console.warn(`metrics: ${error?.message ?? error}`))
+  await recordOutcome(store, { wallEvent, activity, now })
 
   return txResult
 }
@@ -830,12 +1001,34 @@ export function aggregateStorage(entries) {
  * que llega justo antes pierden la nota.
  */
 export async function deleteNoteOperation(store, input) {
-  const { senderUid, noteId, onlyExpired = false, now = new Date(), blobStore = null } = input ?? {}
+  const {
+    senderUid,
+    noteId,
+    onlyExpired = false,
+    blobStore = null,
+    now = new Date(),
+    agentQuota = FREE_AGENT_OPS,
+    actor = 'human',
+    claims = null,
+    /** Origen del evento para analítica (`web | cli | mcp | desktop`). */
+    source = 'web',
+  } = input ?? {}
   if (!senderUid) return failure(401, 'unauthenticated')
   if (typeof noteId !== 'string' || !noteId) return failure(400, 'missing-note')
   if (!NOTE_ID.test(noteId)) return failure(400, 'invalid-note')
 
+  const isAgent = isAgentIdentity({ actor, claims })
+  const day = dayKey(now)
+  if (!DAY.test(day)) return failure(500, 'invalid-day')
+
+  let wallEvent = null
+  let activity = null
+
   const result = await store.runTransaction(async (tx) => {
+    // Firestore reintenta el callback: lo que anotó un intento abortado no vale.
+    wallEvent = null
+    activity = null
+
     const note = await tx.get(docPath.note(noteId))
     // DELETE es idempotente: el reintento de un cliente que perdió la respuesta
     // encuentra la nota ya borrada y no es un error ni una segunda devolución.
@@ -844,6 +1037,74 @@ export async function deleteNoteOperation(store, input) {
     }
     if (note.ownerId !== senderUid) return failure(403, 'forbidden')
     if (onlyExpired && !trashExpired(note, now)) return failure(409, 'not-expired')
+
+    let charge = { chargeableWrites: 0, chargeableDeletes: 0, costUsd: 0 }
+    let balanceUsd = 0
+    let expired = false
+    let credits = {}
+    let admin = false
+    let teamId = null
+    let allowanceDay = null
+    let agentOpsBefore = 0
+    let nextState = null
+    const metricInput = { isAgent, senderUid, payerUid: senderUid, claims, now }
+
+    if (isAgent) {
+      admin = await isAdminUid(tx, senderUid)
+      credits = (await tx.get(docPath.credits(senderUid))) ?? {}
+      teamId = attributedTeamId({ payerUid: senderUid, credits })
+      expired = creditsExpired(credits, now)
+      const balanceBefore = roundUsd(spendableUsd(credits, now))
+      allowanceDay = await tx.get(docPath.allowanceDay(senderUid, day))
+      agentOpsBefore = agentOpsOf(allowanceDay)
+      charge = admin
+        ? { chargeableWrites: 0, chargeableDeletes: 0, costUsd: 0 }
+        : chargeForAgent({ agentOps: agentOpsBefore, writes: 0, deletes: 1, agentQuota })
+
+      if (charge.costUsd > 0 && balanceBefore < charge.costUsd) {
+        const state = balanceBefore <= 0
+          ? (Number(credits.totalToppedUpUsd ?? 0) > 0 ? 'pay-exhausted' : 'free-exhausted')
+          : 'pay-exhausted'
+        wallEvent = {
+          uid: senderUid,
+          kind: 'agent',
+          opsUsed: agentOpsBefore,
+          source: normalizeSource(source),
+          reason: 'no-funds',
+          state: await metricState(tx, { ...metricInput, state }),
+        }
+        return failure(402, 'no-funds', {
+          state,
+          balanceUsd: roundUsd(balanceBefore),
+          neededUsd: charge.costUsd,
+          expired,
+          allowance: allowanceOf(day, {
+            humanOps: humanOpsOf(allowanceDay),
+            agentOps: agentOpsBefore,
+            quota: Math.max(0, Number(allowanceDay?.quota ?? FREE_HUMAN_OPS)),
+            agentQuota,
+            now,
+          }),
+        })
+      }
+      balanceUsd = admin ? roundUsd(balanceBefore) : roundUsd(balanceBefore - charge.costUsd)
+
+      const stateOf = (agentOps, balance) =>
+        accountState({
+          agentOps,
+          agentQuota,
+          actor: 'agent',
+          balanceUsd: balance,
+          totalToppedUpUsd: credits.totalToppedUpUsd ?? 0,
+          admin,
+        })
+      nextState = stateOf(agentOpsBefore + 1, balanceUsd)
+      // Este borrado crea el documento del día: si no anota la cuenta acá, la
+      // próxima escritura ya no es la primera y el día queda sin contarla.
+      if (!admin && (!allowanceDay || stateOf(agentOpsBefore, balanceBefore) !== nextState)) {
+        activity = { uid: senderUid, state: await metricState(tx, { ...metricInput, state: nextState }) }
+      }
+    }
 
     // Una nota escrita antes de que existiera `body/main` lleva el markdown en el
     // propio documento; el stock lo contó igual, así que el borrado lo devuelve.
@@ -866,8 +1127,73 @@ export async function deleteNoteOperation(store, input) {
     tx.delete(docPath.note(noteId))
     tx.set(docPath.allowance(senderUid), { storageBytes }, { merge: true })
 
+    if (isAgent) {
+      const humanOps = humanOpsOf(allowanceDay)
+      const agentOps = agentOpsBefore + 1
+      const writesTotal = Math.max(0, Number(allowanceDay?.writes ?? humanOps))
+      const deletesTotal = Math.max(0, Number(allowanceDay?.deletes ?? 0)) + 1
+      const quota = Math.max(0, Number(allowanceDay?.quota ?? FREE_HUMAN_OPS))
+      tx.set(
+        docPath.allowanceDay(senderUid, day),
+        {
+          day,
+          humanOps,
+          opsUsed: humanOps,
+          agentOps,
+          writes: writesTotal,
+          deletes: deletesTotal,
+          quota,
+          agentQuota,
+          renewsAt: renewalAt(now).toISOString(),
+          updatedAt: now.toISOString(),
+        },
+        { merge: true }
+      )
+
+      if (!admin && !expired && charge.costUsd > 0) {
+        tx.set(docPath.credits(senderUid), { balanceUsd, updatedAt: now }, { merge: true })
+        tx.set(docPath.ledger(senderUid, tx.newId()), {
+          kind: 'usage',
+          amountUsd: -charge.costUsd,
+          noteId,
+          opKind: 'delete',
+          writes: 0,
+          deletes: 1,
+          ops: 1,
+          day,
+          actor: 'agent',
+          ...(teamId ? { teamId } : {}),
+          at: now.toISOString(),
+        })
+      }
+
+      return {
+        ok: true,
+        id: noteId,
+        kind: 'delete',
+        idempotent: false,
+        deleted: true,
+        freedBytes,
+        chargeUsd: charge.costUsd,
+        balanceUsd,
+        expired,
+        state: nextState,
+        allowance: allowanceOf(day, {
+          humanOps,
+          agentOps,
+          writes: writesTotal,
+          deletes: deletesTotal,
+          quota,
+          agentQuota,
+          now,
+        }),
+      }
+    }
+
     return { ok: true, id: noteId, kind: 'delete', idempotent: false, deleted: true, freedBytes }
   })
+
+  await recordOutcome(store, { wallEvent, activity, now })
 
   // El log, presencia y adjuntos son N documentos: se vacían después del commit.
   if (result?.ok && result.deleted) {
@@ -979,7 +1305,7 @@ export async function purgeExpiredTrash(
 export async function describeAccount(
   store,
   uid,
-  { now = new Date(), quota = FREE_HUMAN_OPS, emailVerified = true } = {}
+  { now = new Date(), quota = FREE_HUMAN_OPS, agentQuota = FREE_AGENT_OPS, emailVerified = true } = {}
 ) {
   const day = dayKey(now)
   const [dayDoc, credits, allowance, adminDoc, profile] = await Promise.all([
@@ -990,6 +1316,7 @@ export async function describeAccount(
     store.readDoc(docPath.profile(uid)),
   ])
   const humanOps = humanOpsOf(dayDoc)
+  const agentOps = agentOpsOf(dayDoc)
   // D3: un saldo vencido se reporta como 0 — no se puede gastar.
   const expired = creditsExpired(credits, now)
   const balanceUsd = roundUsd(spendableUsd(credits, now))
@@ -1002,10 +1329,13 @@ export async function describeAccount(
     humanOps,
     // Alias histórico del mismo contador, para bundles cacheados.
     opsUsed: humanOps,
+    agentOps,
     writes: Math.max(0, Number(dayDoc?.writes ?? humanOps)),
     deletes: Math.max(0, Number(dayDoc?.deletes ?? 0)),
     quota: effectiveQuota,
     remaining: Math.max(0, effectiveQuota - humanOps),
+    agentQuota,
+    agentRemaining: Math.max(0, agentQuota - agentOps),
     renewsAt: renewalAt(now).toISOString(),
     storageBytes: Math.max(0, Number(allowance?.storageBytes ?? 0)),
     storageLimit: STORAGE_LIMIT_BYTES,

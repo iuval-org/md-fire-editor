@@ -9,6 +9,7 @@ import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { AgentError, listNotes, readNote, replaceNote, resolveFolder, resolveNote } from './core.mjs'
+import { t } from './i18n.mjs'
 
 const MANIFEST = '.firemd/manifest.json'
 // A conflict copy is local work kept out of the way. Pushing it back would
@@ -492,7 +493,7 @@ export async function push(db, { dir = defaultDir() } = {}) {
       // A new file can only land inside a folder the agent can write to.
       const segments = file.split('/')
       if (segments.length < 2) {
-        result.errors.push(`${file}: creá la nota desde la app (el agente no puede crear notas sueltas)`)
+        result.errors.push(t('cli.vault.createFromApp', { file }))
         continue
       }
       try {
@@ -537,6 +538,10 @@ export async function push(db, { dir = defaultDir() } = {}) {
         await writeFile(join(target, conflictFile), content)
         result.conflicts.push({ file, conflict: conflictFile })
         continue
+      }
+      if (error instanceof AgentError && error.code === 'E_QUOTA') {
+        await writeManifest(target, manifest)
+        throw error
       }
       result.errors.push(`${file}: ${error.message}`)
     }

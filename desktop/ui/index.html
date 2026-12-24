@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="en" class="i18n-pending">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -28,32 +28,37 @@
         </svg>
         <div>
           <h1>FireMD Sync</h1>
-          <p class="sub">Tu carpeta local y FireMD, en las dos direcciones</p>
+          <p class="sub" data-i18n="ui.tagline"></p>
         </div>
       </div>
-      <span id="pill" class="pill" aria-live="polite">Iniciando…</span>
+      <span id="pill" class="pill" aria-live="polite" data-i18n="ui.pill.starting"></span>
     </header>
 
     <main>
       <section class="card" aria-labelledby="account-title">
         <div class="card-head">
-          <h2 id="account-title">Cuenta</h2>
-          <span id="account-state" class="muted">Sin cuenta</span>
+          <h2 id="account-title" data-i18n="ui.account.title"></h2>
+          <span id="account-state" class="muted" data-i18n="ui.account.signedOut"></span>
         </div>
         <div id="account-out" class="stack">
-          <p class="hint">
-            Entrá con tu cuenta del sitio. Se abre el navegador, autorizás con Google y volvés a
-            la app con la sesión lista: tus carpetas aparecen al instante.
-          </p>
-          <button id="login-account" class="btn primary" type="button">Entrar con mi cuenta</button>
+          <p class="hint" data-i18n="ui.account.hint"></p>
+          <button
+            id="login-account"
+            class="btn primary"
+            type="button"
+            data-i18n="ui.account.signIn"
+          ></button>
           <details class="agent">
-            <summary>Conectar como agente (otra cuenta)</summary>
-            <p class="hint">
-              El agente es una cuenta propia, no la tuya: sólo ve las notas de la carpeta que le
-              des. Sirve para automatizaciones o para un asistente. Generá el código y pegalo en
-              la app web, en <strong>Agentes de IA</strong>, sobre la carpeta.
+            <summary data-i18n="ui.agent.summary"></summary>
+            <p class="hint" data-i18n="ui.agent.hint">
+              <strong data-i18n="ui.agent.menuName" data-i18n-slot="menu"></strong>
             </p>
-            <button id="login" class="btn ghost" type="button">Generar código de agente</button>
+            <button
+              id="login"
+              class="btn ghost"
+              type="button"
+              data-i18n="ui.agent.generate"
+            ></button>
           </details>
         </div>
         <div id="account-in" class="stack" hidden>
@@ -61,67 +66,77 @@
           <div id="agent-block" class="stack" hidden>
             <div class="row">
               <code id="uid" class="code"></code>
-              <button id="copy" class="btn ghost" type="button">Copiar uid</button>
+              <button id="copy" class="btn ghost" type="button" data-i18n="ui.agent.copy"></button>
             </div>
-            <p class="hint">
-              Este uid tiene que estar como miembro de la carpeta en <strong>Agentes de IA</strong>.
-              Si no aparece, pedile permiso al dueño de la carpeta.
+            <p class="hint" data-i18n="ui.agent.uidHint">
+              <strong data-i18n="ui.agent.menuName" data-i18n-slot="menu"></strong>
             </p>
           </div>
-          <button id="logout" class="btn ghost danger" type="button">Desconectar</button>
+          <button
+            id="logout"
+            class="btn ghost danger"
+            type="button"
+            data-i18n="ui.account.signOut"
+          ></button>
         </div>
       </section>
 
       <section class="card" aria-labelledby="vault-title">
         <div class="card-head">
-          <h2 id="vault-title">Carpeta base</h2>
-          <button id="reveal" class="btn ghost" type="button" disabled>Abrir</button>
+          <h2 id="vault-title" data-i18n="ui.vault.title"></h2>
+          <button
+            id="reveal"
+            class="btn ghost"
+            type="button"
+            data-i18n="ui.vault.open"
+            disabled
+          ></button>
         </div>
-        <p id="vault-path" class="path empty">Ninguna carpeta elegida</p>
+        <p id="vault-path" class="path empty" data-i18n="ui.vault.none"></p>
         <div class="row">
-          <button id="pick" class="btn primary" type="button">Elegir carpeta…</button>
+          <button id="pick" class="btn primary" type="button" data-i18n="ui.vault.choose"></button>
         </div>
-        <p class="hint">
-          Ahí se escriben las notas como <code>.md</code> (y los tableros como
-          <code>.canvas</code>). Podés abrirla con Obsidian.
+        <p class="hint" data-i18n="ui.vault.hint">
+          <code data-i18n-slot="note">.md</code>
+          <code data-i18n-slot="canvas">.canvas</code>
         </p>
       </section>
 
       <section class="card" aria-labelledby="sync-title">
         <div class="card-head">
-          <h2 id="sync-title">Sincronización</h2>
-          <span id="sync-state" class="muted">Detenida</span>
+          <h2 id="sync-title" data-i18n="ui.sync.title"></h2>
+          <span id="sync-state" class="muted" data-i18n="ui.sync.stopped"></span>
         </div>
         <div class="row">
           <label class="switch">
             <input id="auto" type="checkbox" />
-            <span>Automática</span>
+            <span data-i18n="ui.sync.automatic"></span>
           </label>
           <label class="field">
-            <span>cada</span>
+            <span data-i18n="ui.sync.every"></span>
             <select id="interval">
-              <option value="5">5 s</option>
-              <option value="15">15 s</option>
-              <option value="30">30 s</option>
-              <option value="60">1 min</option>
-              <option value="300">5 min</option>
+              <option value="5" data-i18n="ui.sync.every5s"></option>
+              <option value="15" data-i18n="ui.sync.every15s"></option>
+              <option value="30" data-i18n="ui.sync.every30s"></option>
+              <option value="60" data-i18n="ui.sync.every1min"></option>
+              <option value="300" data-i18n="ui.sync.every5min"></option>
             </select>
           </label>
-          <button id="sync" class="btn primary" type="button">Sincronizar ahora</button>
+          <button id="sync" class="btn primary" type="button" data-i18n="ui.sync.now"></button>
         </div>
-        <p id="last-sync" class="muted small">Todavía no sincronizó</p>
+        <p id="last-sync" class="muted small" data-i18n="ui.sync.never"></p>
       </section>
 
       <section class="card" aria-labelledby="report-title">
         <div class="card-head">
-          <h2 id="report-title">Último resultado</h2>
+          <h2 id="report-title" data-i18n="ui.report.title"></h2>
         </div>
         <dl id="counters" class="counters">
-          <div><dt>Bajadas</dt><dd id="count-pulled">0</dd></div>
-          <div><dt>Subidas</dt><dd id="count-pushed">0</dd></div>
-          <div><dt>Nuevas</dt><dd id="count-created">0</dd></div>
-          <div><dt>Conflictos</dt><dd id="count-conflicts">0</dd></div>
-          <div><dt>Pendientes</dt><dd id="count-pending">0</dd></div>
+          <div><dt data-i18n="ui.report.pulled"></dt><dd id="count-pulled">0</dd></div>
+          <div><dt data-i18n="ui.report.pushed"></dt><dd id="count-pushed">0</dd></div>
+          <div><dt data-i18n="ui.report.created"></dt><dd id="count-created">0</dd></div>
+          <div><dt data-i18n="ui.report.conflicts"></dt><dd id="count-conflicts">0</dd></div>
+          <div><dt data-i18n="ui.report.pending"></dt><dd id="count-pending">0</dd></div>
         </dl>
         <ul id="conflicts" class="conflicts" hidden></ul>
         <p id="notice" class="notice" hidden></p>
@@ -131,9 +146,7 @@
 
     <footer>
       <span id="version" class="muted small"></span>
-      <span class="muted small"
-        >Cerrar la ventana no corta la sincronización: sigue en la bandeja.</span
-      >
+      <span class="muted small" data-i18n="ui.footer.tray"></span>
     </footer>
 
     <script src="app.js"></script>

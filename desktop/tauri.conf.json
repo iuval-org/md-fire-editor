@@ -28,8 +28,8 @@
     "active": true,
     "targets": "all",
     "category": "Productivity",
-    "shortDescription": "Sincroniza tus notas de FireMD con una carpeta local.",
-    "longDescription": "Sincronización de dos vías entre tu cuenta de FireMD y una carpeta local (Obsidian). Los conflictos nunca pisan tu trabajo: se guardan como archivos .conflicto-AAAAAMMDDHHMM.",
+    "shortDescription": "Syncs your FireMD notes with a local folder.",
+    "longDescription": "Two-way sync between your FireMD account and a local folder (Obsidian). Conflicts never overwrite your work: they are saved as .conflicto-YYYYMMDDHHMM files.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
