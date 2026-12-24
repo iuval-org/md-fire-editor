@@ -5,22 +5,17 @@ import { purgeExpiredTrash } from './core.mjs'
 import { createFirestoreStore } from './firestore.mjs'
 import { createGcsBlobStore } from './attachments.mjs'
 
-// Igual que el servicio: sin bucket los adjuntos quedan huérfanos en GCS, que es
-// peor que no vaciar la papelera, así que se avisa en el log.
-let blobStore = null
+// Sin bucket no se borra nada: la nota se iría y sus adjuntos quedarían huérfanos
+// en GCS para siempre. Fallar deja la ejecución en rojo y la papelera intacta.
 const bucketName = process.env.STORAGE_BUCKET || process.env.FIREBASE_STORAGE_BUCKET
-if (bucketName) {
-  try {
-    const { getStorage } = await import('firebase-admin/storage')
-    blobStore = createGcsBlobStore(getStorage().bucket(bucketName))
-  } catch (error) {
-    console.warn(`adjuntos deshabilitados: ${error.message}`)
-  }
-} else {
-  console.warn('sin STORAGE_BUCKET: los adjuntos de las notas vaciadas no se borran')
-}
+if (!bucketName) throw new Error('falta STORAGE_BUCKET: no se vacía la papelera')
 
-const totals = await purgeExpiredTrash(await createFirestoreStore(), { blobStore })
+// El store va primero: es el que inicializa la app de Firebase que usa `getStorage`.
+const store = await createFirestoreStore()
+const { getStorage } = await import('firebase-admin/storage')
+const blobStore = createGcsBlobStore(getStorage().bucket(bucketName))
+
+const totals = await purgeExpiredTrash(store, { blobStore })
 console.log(`papelera: ${JSON.stringify(totals)}`)
 // Salir con error deja la ejecución en rojo; repetirla es seguro.
 if (totals.failed > 0) process.exitCode = 1
