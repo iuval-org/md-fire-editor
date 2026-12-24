@@ -213,6 +213,17 @@ fn document_to_note(doc: &Document) -> NoteMeta {
     }
 }
 
+/// En la papelera de la app: para el escritorio la nota ya no está, igual que una
+/// borrada. El archivo local se queda; si se edita, el push lo avisa.
+fn in_trash(doc: &Document) -> bool {
+    !matches!(doc.fields.get("deletedAt"), None | Some(Value::Null))
+}
+
+/// Notas por ciclo, sin contar la papelera.
+const NOTES_CAP: usize = 200;
+/// Hasta dónde se busca si la papelera ocupa las primeras páginas.
+const MAX_NOTES_SCAN: u32 = 3200;
+
 impl Backend for FirestoreBackend {
     fn uid(&self) -> &str {
         &self.store.uid
@@ -229,18 +240,39 @@ impl Backend for FirestoreBackend {
     }
 
     fn notes(&self) -> Result<Vec<NoteMeta>> {
-        let docs = self.store.query(
-            &Query::new("notes")
-                .member_of(self.uid())
-                .order_by("updatedAt", "DESCENDING")
-                .select(&["title", "updatedAt", "folderId", "version", "kind"])
-                .limit(200),
-        )?;
-        Ok(docs.iter().map(document_to_note).collect())
+        // Firestore no filtra por un campo ausente, así que la papelera se saca
+        // acá. El tope va sobre lo que queda: aplicado a la consulta, 200 notas
+        // recién tiradas esconderían a todas las demás.
+        let mut scan = NOTES_CAP as u32;
+        loop {
+            let docs = self.store.query(
+                &Query::new("notes")
+                    .member_of(self.uid())
+                    .order_by("updatedAt", "DESCENDING")
+                    .select(&["title", "updatedAt", "folderId", "version", "kind", "deletedAt"])
+                    .limit(scan),
+            )?;
+            let exhausted = docs.len() < scan as usize;
+            let live: Vec<NoteMeta> = docs
+                .iter()
+                .filter(|doc| !in_trash(doc))
+                .take(NOTES_CAP)
+                .map(document_to_note)
+                .collect();
+            if exhausted || live.len() == NOTES_CAP || scan >= MAX_NOTES_SCAN {
+                return Ok(live);
+            }
+            scan *= 2;
+        }
     }
 
     fn note(&self, id: &str) -> Result<Option<NoteMeta>> {
-        Ok(self.store.get("notes", id)?.as_ref().map(document_to_note))
+        Ok(self
+            .store
+            .get("notes", id)?
+            .as_ref()
+            .filter(|doc| !in_trash(doc))
+            .map(document_to_note))
     }
 
     fn read_body(&self, note: &NoteMeta) -> Result<NoteBody> {
@@ -496,6 +528,18 @@ mod tests {
         assert_eq!(title_from_markdown("# Hola\n\ncuerpo", "archivo"), "Hola");
         assert_eq!(title_from_markdown("sin encabezado", "archivo"), "archivo");
         assert_eq!(title_from_markdown("# \n", "archivo"), "archivo");
+    }
+
+    #[test]
+    fn la_papelera_se_reconoce_por_deleted_at() {
+        let doc = |fields: &str| -> Document {
+            serde_json::from_str(&format!("{{\"name\":\"notes/a\",\"fields\":{fields}}}")).unwrap()
+        };
+        assert!(in_trash(&doc(
+            r#"{"deletedAt":{"timestampValue":"2026-12-22T06:00:00Z"}}"#
+        )));
+        assert!(!in_trash(&doc(r#"{"deletedAt":{"nullValue":null}}"#)));
+        assert!(!in_trash(&doc("{}")));
     }
 
     #[test]

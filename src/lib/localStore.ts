@@ -367,6 +367,30 @@ export async function moveLocalNoteTo(note: Note, target: Folder | null): Promis
   notify()
 }
 
+export async function trashLocalNote(noteId: string): Promise<void> {
+  const data = read()
+  const index = data.notes.findIndex((note) => note.id === noteId)
+  if (index === -1) return
+  data.notes[index] = {
+    ...data.notes[index],
+    deletedAt: nowSeconds(),
+    updatedAt: nowSeconds(),
+  }
+  write(data)
+  notify()
+}
+
+export async function restoreLocalNote(noteId: string): Promise<void> {
+  const data = read()
+  const index = data.notes.findIndex((note) => note.id === noteId)
+  if (index === -1) return
+  const next: Note = { ...data.notes[index], updatedAt: nowSeconds() }
+  delete next.deletedAt
+  data.notes[index] = next
+  write(data)
+  notify()
+}
+
 export async function deleteLocalNote(noteId: string): Promise<void> {
   const data = read()
   data.notes = data.notes.filter((note) => note.id !== noteId)

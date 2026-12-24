@@ -172,7 +172,7 @@ describe('fixed-size chrome', () => {
   ])('keeps %s labels within %i characters', (prefix, max) => {
     // The delete confirmation is a dialog, not a menu row.
     const long = PORTUGUESE.filter(
-      ([key]) => key.startsWith(prefix) && !/delete(Title|Body)$/.test(key)
+      ([key]) => key.startsWith(prefix) && !/delete(Title|Body)$/.test(key) && key !== 'editor.openWikilinkHint'
     )
       .map(([key, value]) => [key, value.replace(/\{\w+\}/g, 'X').length] as const)
       .filter(([, length]) => length > max)

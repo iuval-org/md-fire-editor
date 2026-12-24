@@ -124,6 +124,46 @@ describe('vault pull', () => {
   })
 })
 
+describe('a note in Trash', () => {
+  async function trash() {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const { doc, updateDoc } = await import('firebase/firestore')
+      await updateDoc(doc(ctx.firestore(), 'notes', 'noteideas01'), { deletedAt: new Date() })
+    })
+  }
+
+  it('is not pulled, listed or found', async () => {
+    await trash()
+    const db = await core.openStore()
+    expect((await vault.pull(db, { dir })).written).toBe(0)
+    expect(await core.listNotes(db)).toBe('')
+    expect(await core.searchNotes(db, 'producto')).toBe('')
+    expect(await core.listTags(db)).toBe('')
+  })
+
+  it('refuses a push and keeps the local edit', async () => {
+    const db = await core.openStore()
+    await vault.pull(db, { dir })
+    await trash()
+    const file = join(dir, 'Trabajo', 'Ideas.md')
+    writeFileSync(file, '# Ideas\n\nescrito despues\n')
+    const { utimesSync } = await import('node:fs')
+    utimesSync(file, new Date(Date.now() + 5000), new Date(Date.now() + 5000))
+
+    const result = await vault.push(db, { dir })
+    expect(result.updated).toBe(0)
+    expect(result.errors.join()).toContain('Trash')
+    expect(readFileSync(file, 'utf8')).toContain('escrito despues')
+  })
+
+  it('has its file removed by --prune', async () => {
+    const db = await core.openStore()
+    await vault.pull(db, { dir })
+    await trash()
+    expect((await vault.pull(db, { dir, prune: true })).pruned).toEqual(['Trabajo/Ideas.md'])
+  })
+})
+
 describe('vault push', () => {
   it('does not rewrite a file that did not change since the pull', async () => {
     const db = await core.openStore()

@@ -28,6 +28,7 @@ import { ShareDialog } from './components/ShareDialog'
 import { MoveDialog } from './components/MoveDialog'
 import { ImportProgress } from './components/ImportProgress'
 import { ConfirmDialog } from './components/ConfirmDialog'
+import { TrashDialog } from './components/TrashDialog'
 import { InputDialog } from './components/InputDialog'
 import { AgentsPanel } from './components/AgentsPanel'
 import { UsagePanel } from './components/UsagePanel'
@@ -70,8 +71,9 @@ import {
 } from './lib/diagnostics'
 import { isPermissionError } from './lib/errors'
 import { buildTagTree, extractTags, matchesTagFilter, parseTagInput } from './lib/tags'
+import { parseWikilinkTarget, resolveWikilink } from './lib/wikilinks'
 import { flattenFolders, folderPath, sharedFolderOf } from './lib/folders'
-import { applyOrder, setFolderSort, setRootSort, subscribeUserSettings } from './lib/notes'
+import { applyOrder, isTrashed, setFolderSort, setRootSort, subscribeUserSettings } from './lib/notes'
 import {
   DEFAULT_SORT,
   moveOrder,
@@ -236,6 +238,7 @@ type Dialog =
   | { kind: 'folder-tags'; folderId: string }
   | { kind: 'sort'; folderId: string }
   | { kind: 'rename-tag' }
+  | { kind: 'trash' }
   | { kind: 'sign-in-required'; action: GatedAction }
 
 function noteFromUrl(): string | null {
@@ -340,7 +343,7 @@ function AppTree() {
    */
   const viewer = user ?? { uid: LOCAL_UID, displayName: null, email: null, photoURL: null }
   const {
-    notes,
+    notes: allNotes,
     folders,
     loading: dataLoading,
     listed: listLoaded,
@@ -349,9 +352,18 @@ function AppTree() {
     addOptimisticFolder,
     dropOptimisticFolder,
     reserveFolderId,
+    moveNoteToTrash,
+    restoreNoteFromTrash,
     removeNote,
     removeFolder,
   } = useWorkspace(workspaceUid)
+  const notes = useMemo(() => allNotes.filter((note) => !isTrashed(note)), [allNotes])
+  // Trash is the owner's own: a shared note trashed by its owner leaves every
+  // member's list, but only the owner may restore or delete it (firestore.rules).
+  const trashedNotes = useMemo(
+    () => allNotes.filter((note) => isTrashed(note) && note.ownerId === viewer.uid),
+    [allNotes, viewer.uid]
+  )
   const { agents, error: agentsError } = useAgents(user?.uid)
   const { team, error: teamError } = useTeam(user?.uid)
 
@@ -1871,19 +1883,81 @@ function AppTree() {
   const handleDeleteNote = useCallback(
     async (note: Note) => {
       // Every tab showing it goes away immediately (it can be open in both
-      // panes); the delete finishes in the background.
+      // panes); soft-delete moves it to Trash for 30 days.
       setWorkspace((ws) => {
         const layout = closeNote(ws.layout, note.id)
         return layout === ws.layout ? ws : { ...ws, layout }
       })
       try {
-        await removeNote(note.id)
+        await moveNoteToTrash(note.id)
       } catch {
         // The dialog is still open and waiting: it shows why.
         throw new Error(t('notice.noteDeleteFailed'))
       }
     },
-    [removeNote, t]
+    [moveNoteToTrash, t]
+  )
+
+  const handleEmptyTrash = useCallback(async () => {
+    for (const note of trashedNotes) {
+      await removeNote(note.id)
+    }
+  }, [trashedNotes, removeNote])
+
+  const handleOpenWikilink = useCallback(
+    async (rawTarget: string) => {
+      const { target } = parseWikilinkTarget(rawTarget)
+      if (!target) return
+      const existing = resolveWikilink(target, notes)
+      if (existing) {
+        openNote(existing.id)
+        return
+      }
+      // Missing target: create a note with that title and open it in the active pane.
+      const id = reserveNoteId()
+      if (!id) return
+      const draft = newNoteDraft(viewer.uid, targetFolder ?? undefined, id, 'note')
+      draft.title = target
+      setPendingNotes((prev) => new Set(prev).add(id))
+      setNotesById((prev) => ({ ...prev, [id]: draft }))
+      openNote(id)
+      try {
+        let created: Note | null = null
+        try {
+          created = await addNote(targetFolder ?? undefined, id, 'note')
+        } catch {
+          created = null
+        }
+        if (!created) {
+          // Nothing was written: take the draft and its tab back out, as handleNewNote does.
+          setWorkspace((ws) => {
+            const layout = closeNote(ws.layout, id)
+            return layout === ws.layout ? ws : { ...ws, layout }
+          })
+          setNotesById((prev) => {
+            if (!(id in prev)) return prev
+            const next = { ...prev }
+            delete next[id]
+            return next
+          })
+          setNotice(t('notice.noteCreateFailed'))
+        } else {
+          try {
+            await saveNoteContent(created.id, { title: target, version: created.version + 1 })
+          } catch {
+            // The note exists; only its title failed to save.
+            setNotice(t('notice.noteCreateFailed'))
+          }
+        }
+      } finally {
+        setPendingNotes((prev) => {
+          const next = new Set(prev)
+          next.delete(id)
+          return next
+        })
+      }
+    },
+    [notes, openNote, viewer.uid, targetFolder, addNote, t]
   )
 
   const handleDeleteFolder = useCallback(
@@ -2754,6 +2828,8 @@ function AppTree() {
         onAccountClick={() => openSettings('account')}
         notice={notice}
         onDismissNotice={() => setNotice(null)}
+        trashedCount={trashedNotes.length}
+        onOpenTrash={() => setDialog({ kind: 'trash' })}
       />
 
       <main className="pane">
@@ -2846,7 +2922,10 @@ function AppTree() {
                 folders={folders}
                 isMobile={isMobile}
                 canvasFiles={canvasFiles}
+                allNotes={notes}
+                tagTree={tagTree}
                 onOpenNote={openNote}
+                onOpenWikilink={(target) => void handleOpenWikilink(target)}
                 onFocus={() => focusPane(pane.id)}
                 onActivateTab={(tabId) => activateTab(pane.id, tabId)}
                 onCloseTab={(tabId) => closePaneTab(pane.id, tabId)}
@@ -2995,11 +3074,25 @@ function AppTree() {
       {dialog.kind === 'delete-note' && deleteNote && (
         <ConfirmDialog
           title={t('note.deleteTitle', { title: deleteNote.title || t('app.untitled') })}
-          body={t('note.deleteBody')}
+          body={t('note.deleteBodyTrash')}
           confirmLabel={t('common.delete')}
           busyLabel={t('common.deleting')}
           danger
           onConfirm={() => handleDeleteNote(deleteNote)}
+          onClose={() => setDialog({ kind: 'none' })}
+        />
+      )}
+
+      {dialog.kind === 'trash' && (
+        <TrashDialog
+          notes={trashedNotes}
+          onRestore={async (noteId) => {
+            await restoreNoteFromTrash(noteId)
+          }}
+          onDeletePermanent={async (noteId) => {
+            await removeNote(noteId)
+          }}
+          onEmptyTrash={handleEmptyTrash}
           onClose={() => setDialog({ kind: 'none' })}
         />
       )}

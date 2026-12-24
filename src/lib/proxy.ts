@@ -232,6 +232,16 @@ export function deleteRemoteNote(noteId: string): Promise<DeleteReceipt> {
   return call<DeleteReceipt>(`/v1/notes/${encodeURIComponent(noteId)}`, { method: 'DELETE' })
 }
 
+/**
+ * The automatic purge: same delete, but the server refuses it (409 `not-expired`)
+ * unless the note has been in Trash for 30 days by its own clock.
+ */
+export function purgeRemoteNote(noteId: string): Promise<DeleteReceipt> {
+  return call<DeleteReceipt>(`/v1/notes/${encodeURIComponent(noteId)}?onlyExpired=1`, {
+    method: 'DELETE',
+  })
+}
+
 /** Sesión de checkout del MoR para cargar saldo (E6). */
 /** Portal de Polar: ahí el usuario guarda la tarjeta, ve comprobantes y cancela el plan. */
 export function startPortal(): Promise<{ url: string; id: string }> {

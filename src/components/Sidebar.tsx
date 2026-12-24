@@ -11,6 +11,7 @@ import {
   Plus,
   Search,
   Settings,
+  Trash2,
   User,
   X,
 } from 'lucide-react'
@@ -103,6 +104,8 @@ export interface SidebarProps {
    *  the footer, never as a bar over the document. */
   notice?: string | null
   onDismissNotice?: () => void
+  trashedCount?: number
+  onOpenTrash?: () => void
 }
 
 const TAGS_KEY = 'firemd-tags-open'
@@ -226,6 +229,8 @@ export function Sidebar({
   onAccountClick,
   notice,
   onDismissNotice,
+  trashedCount = 0,
+  onOpenTrash,
 }: SidebarProps) {
   const t = useT()
   const [width, setWidth] = useState(initialWidth)
@@ -930,6 +935,19 @@ export function Sidebar({
           })()}
         </div>
       </div>
+
+      {onOpenTrash && trashedCount > 0 && (
+        <button
+          type="button"
+          className="sidebar-trash-btn"
+          onClick={onOpenTrash}
+          aria-label={t('trash.openAria', { count: trashedCount })}
+        >
+          <Trash2 size={14} aria-hidden="true" />
+          <span>{t('trash.title')}</span>
+          <span className="tag-panel-count">{trashedCount}</span>
+        </button>
+      )}
 
       {/* Root as a landing place. It lives outside the scroller so a long tree
           cannot hide it, and CSS paints it only while a row is in flight

@@ -6,6 +6,10 @@ import {
   createNote,
   deleteFolder,
   deleteNote,
+  isExpiredTrash,
+  purgeExpiredTrash,
+  restoreNote,
+  trashNote,
   migrateLegacyNotes,
   migrateNoteBodies,
   MIGRATION_FLAG,
@@ -116,6 +120,11 @@ export function useIsAdmin(user: User | null) {
 export function isCloudUid(uid: string | undefined): uid is string {
   return Boolean(uid) && uid !== LOCAL_UID && !isLocalMode()
 }
+
+/** How often an open session looks for trashed notes that have just expired. */
+export const PURGE_INTERVAL_MS = 10 * 60 * 1000
+/** Shorter than the interval, so a failed purge is due again on the next tick. */
+const PURGE_RETRY_MS = PURGE_INTERVAL_MS / 2
 
 export function useWorkspace(uid: string | undefined) {
   const [notes, setNotes] = useState<Note[]>([])
@@ -264,6 +273,48 @@ export function useWorkspace(uid: string | undefined) {
     setPendingFolders((prev) => prev.filter((folder) => folder.id !== folderId))
   }, [])
 
+  /**
+   * When each expired note may be purged again. Only notes actually sent to the
+   * purge get an entry: in flight or purged means never, failed means after a
+   * pause, so the snapshots that arrive while typing are not a retry storm.
+   */
+  const purgeRetryAt = useRef(new Map<string, number>())
+  useEffect(() => {
+    if (!uid || notes.length === 0) return
+    const pass = () => {
+      const now = Date.now()
+      const due = notes.filter(
+        (note) =>
+          note.ownerId === uid &&
+          isExpiredTrash(note, now) &&
+          (purgeRetryAt.current.get(note.id) ?? 0) <= now
+      )
+      if (due.length === 0) return
+      due.forEach((note) => purgeRetryAt.current.set(note.id, Number.POSITIVE_INFINITY))
+      void purgeExpiredTrash(due)
+        .catch((): string[] => [])
+        .then((purged) => {
+          const done = new Set(purged)
+          const retryAt = Date.now() + PURGE_RETRY_MS
+          due.forEach((note) => {
+            if (!done.has(note.id)) purgeRetryAt.current.set(note.id, retryAt)
+          })
+        })
+    }
+    pass()
+    // A note can expire, or a purge can fail, with no snapshot left to come.
+    const timer = setInterval(pass, PURGE_INTERVAL_MS)
+    return () => clearInterval(timer)
+  }, [notes, uid])
+
+  const moveNoteToTrash = useCallback(async (noteId: string) => {
+    await trashNote(noteId)
+  }, [])
+
+  const restoreNoteFromTrash = useCallback(async (noteId: string) => {
+    await restoreNote(noteId)
+  }, [])
+
   const removeNote = useCallback(async (noteId: string) => {
     await deleteNote(noteId)
   }, [])
@@ -292,6 +343,8 @@ export function useWorkspace(uid: string | undefined) {
     addOptimisticFolder,
     dropOptimisticFolder,
     reserveFolderId,
+    moveNoteToTrash,
+    restoreNoteFromTrash,
     removeNote,
     removeFolder,
   }

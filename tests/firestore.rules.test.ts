@@ -12,6 +12,7 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -639,6 +640,50 @@ describe('notes: write permissions', () => {
       })
     })
     await assertFails(updateDoc(doc(db(EDITOR), 'notes', 'n1'), { markdown: 'late', updatedAt: ts() }))
+  })
+})
+
+describe('notes: read-only while in Trash', () => {
+  const shared = { ...everyRole, version: 1 }
+  const block = {
+    v: 1, jid: 1, hash: 'abcdefabcdef', bytes: 3, data: 'AAAA', clientId: 1, createdAt: serverTimestamp(),
+  }
+  const body = { markdown: 'nuevo', version: 2, updatedAt: serverTimestamp() }
+
+  it.each([OWNER, EDITOR])('refuses content from %s', async (who) => {
+    await seedNote('t1', { ...shared, deletedAt: ts() })
+    const note = doc(db(who), 'notes', 't1')
+    await assertFails(updateDoc(note, { title: 'otro', updatedAt: serverTimestamp() }))
+    await assertFails(updateDoc(note, { version: 2, updatedAt: serverTimestamp() }))
+    await assertFails(setDoc(doc(note, 'body', 'main'), body))
+    await assertFails(addDoc(collection(note, 'updates'), block))
+  })
+
+  it('lets only the owner trash and restore, and writes work again after', async () => {
+    await seedNote('t2', shared)
+    const mine = doc(db(OWNER), 'notes', 't2')
+    await assertFails(updateDoc(doc(db(EDITOR), 'notes', 't2'), { deletedAt: serverTimestamp() }))
+    await assertSucceeds(updateDoc(mine, { deletedAt: serverTimestamp(), updatedAt: serverTimestamp() }))
+    await assertFails(
+      updateDoc(doc(db(EDITOR), 'notes', 't2'), { deletedAt: deleteField(), updatedAt: serverTimestamp() })
+    )
+    await assertSucceeds(updateDoc(mine, { deletedAt: deleteField(), updatedAt: serverTimestamp() }))
+    await assertSucceeds(setDoc(doc(db(EDITOR), 'notes', 't2', 'body', 'main'), body))
+    await assertSucceeds(addDoc(collection(db(EDITOR), 'notes', 't2', 'updates'), block))
+  })
+
+  it('accepts a restore and an edit in one commit', async () => {
+    await seedNote('t3', { ...shared, deletedAt: ts() })
+    const database = db(OWNER)
+    const batch = writeBatch(database)
+    batch.update(doc(database, 'notes', 't3'), { deletedAt: deleteField(), title: 'vuelve', updatedAt: serverTimestamp() })
+    batch.set(doc(database, 'notes', 't3', 'body', 'main'), body)
+    await assertSucceeds(batch.commit())
+  })
+
+  it('still lets the owner delete it for good', async () => {
+    await seedNote('t4', { ...shared, deletedAt: ts() })
+    await assertSucceeds(deleteDoc(doc(db(OWNER), 'notes', 't4')))
   })
 })
 

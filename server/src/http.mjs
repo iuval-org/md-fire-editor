@@ -529,6 +529,8 @@ export function createProxyHandler({
         const result = await deleteNoteOperation(store, {
           senderUid: identity.uid,
           noteId,
+          // La purga de una sesión abierta: el servidor decide si ya venció.
+          onlyExpired: url.searchParams.get('onlyExpired') === '1',
           blobStore,
           actor,
           claims: identity.claims ?? null,

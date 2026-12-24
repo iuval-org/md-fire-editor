@@ -18,13 +18,15 @@ import {
   type Firestore,
 } from 'firebase/firestore'
 import { auth, db } from '../firebase'
-import { deleteRemoteNote, newOpId, postBody, proxyEnabled } from './proxy'
+import { deleteRemoteNote, newOpId, postBody, proxyEnabled, purgeRemoteNote } from './proxy'
 import {
   applyLocalOrder,
   createLocalFolder,
   createLocalNote,
   deleteLocalFolder,
   deleteLocalNote,
+  restoreLocalNote,
+  trashLocalNote,
   fetchLocalBodies,
   getLocalFolder,
   importLocalNotes,
@@ -80,6 +82,8 @@ export interface Note extends Acl {
   /** Position inside its folder when the folder sorts manually. */
   order: number
   version: number
+  /** When set, the note is in Trash and scheduled for permanent purge after 30 days. */
+  deletedAt?: Timestampish | null
   createdAt?: Timestampish | null
   updatedAt?: Timestampish | null
 }
@@ -152,6 +156,7 @@ export function toNote(id: string, data: Record<string, unknown>): Note {
     tags: (data.tags as string[]) ?? [],
     order: (data.order as number) ?? 0,
     version: (data.version as number) ?? 0,
+    deletedAt: (data.deletedAt as Timestampish | null) ?? null,
     createdAt: (data.createdAt as Timestampish) ?? null,
     updatedAt: (data.updatedAt as Timestampish) ?? null,
   }
@@ -199,6 +204,15 @@ export function noteCanRead(note: Note, folders: Folder[], uid: string | undefin
 
 // ---------- subscriptions ----------
 
+/**
+ * Reads a pending `serverTimestamp()` as the local clock instead of `null`.
+ *
+ * `deletedAt` is what marks a note as trashed: read as `null`, a note just moved
+ * to Trash stays in the active list until the server acknowledges the write, and
+ * for as long as the device is offline.
+ */
+const PENDING_TIMESTAMPS = { serverTimestamps: 'estimate' } as const
+
 export function subscribeMyNotes(
   uid: string,
   onChange: (notes: Note[]) => void,
@@ -213,7 +227,7 @@ export function subscribeMyNotes(
   )
   return onSnapshot(
     q,
-    (snap) => onChange(snap.docs.map((d) => toNote(d.id, d.data()))),
+    (snap) => onChange(snap.docs.map((d) => toNote(d.id, d.data(PENDING_TIMESTAMPS)))),
     (err) => onError(err.message)
   )
 }
@@ -248,7 +262,7 @@ export function subscribeNote(
     doc(db, 'notes', noteId),
     (snap) => {
       if (!isSnapshotAnswer(snap.exists(), snap.metadata.fromCache)) return
-      onChange(snap.exists() ? toNote(snap.id, snap.data()) : null)
+      onChange(snap.exists() ? toNote(snap.id, snap.data(PENDING_TIMESTAMPS)) : null)
     },
     (err) => onError(err.message)
   )
@@ -307,11 +321,30 @@ export function subscribeNoteBody(
  */
 export async function fetchNoteBodies(
   noteIds: string[],
-  { onProgress, concurrency = 8 }: { onProgress?: (done: number) => void; concurrency?: number } = {}
+  options: FetchBodiesOptions = {}
 ): Promise<Map<string, string>> {
-  if (isLocalMode()) return fetchLocalBodies(noteIds)
+  const { bodies, failed } = await fetchNoteBodiesReport(noteIds, options)
+  failed.forEach((noteId) => bodies.set(noteId, ''))
+  return bodies
+}
+
+interface FetchBodiesOptions {
+  onProgress?: (done: number) => void
+  concurrency?: number
+}
+
+/**
+ * Same read, but a body that could not be fetched (offline, no access) is listed
+ * in `failed` and left out of `bodies`, so it cannot pass for an empty note.
+ */
+export async function fetchNoteBodiesReport(
+  noteIds: string[],
+  { onProgress, concurrency = 8 }: FetchBodiesOptions = {}
+): Promise<{ bodies: Map<string, string>; failed: string[] }> {
+  if (isLocalMode()) return { bodies: await fetchLocalBodies(noteIds), failed: [] }
   const bodies = new Map<string, string>()
-  if (!db) return bodies
+  const failed: string[] = []
+  if (!db) return { bodies, failed }
   const database = db
   let done = 0
 
@@ -328,14 +361,14 @@ export async function fetchNoteBodies(
           const noteSnap = await getDoc(doc(database, 'notes', noteId))
           bodies.set(noteId, (noteSnap.data()?.markdown as string) ?? '')
         } catch {
-          bodies.set(noteId, '')
+          failed.push(noteId)
         }
       })
     )
     done += slice.length
     onProgress?.(done)
   }
-  return bodies
+  return { bodies, failed }
 }
 
 // ---------- notes ----------
@@ -660,6 +693,81 @@ export async function moveNoteTo(note: Note, target: Folder | null): Promise<voi
     ...acl,
     updatedAt: serverTimestamp(),
   })
+}
+
+export const TRASH_RETENTION_DAYS = 30
+export const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000
+
+/** True when the note is soft-deleted and lives in Trash. */
+export function isTrashed(note: Pick<Note, 'deletedAt'>): boolean {
+  return Boolean(note.deletedAt?.seconds)
+}
+
+/** True when a trashed note has exceeded the 30-day retention window. */
+export function isExpiredTrash(note: Pick<Note, 'deletedAt'>, nowMs = Date.now()): boolean {
+  const seconds = note.deletedAt?.seconds
+  if (!seconds) return false
+  return nowMs - seconds * 1000 >= TRASH_RETENTION_MS
+}
+
+/** Whole days remaining before a trashed note is auto-purged (0 if expired). */
+export function daysUntilPurge(note: Pick<Note, 'deletedAt'>, nowMs = Date.now()): number {
+  const seconds = note.deletedAt?.seconds
+  if (!seconds) return TRASH_RETENTION_DAYS
+  const remainingMs = seconds * 1000 + TRASH_RETENTION_MS - nowMs
+  return Math.max(0, Math.ceil(remainingMs / (24 * 60 * 60 * 1000)))
+}
+
+/** Soft-delete a note by moving it to Trash (retains body and storageBytes until purged). */
+export async function trashNote(noteId: string): Promise<void> {
+  if (isLocalMode()) return trashLocalNote(noteId)
+  if (!db) return
+  await updateDoc(doc(db, 'notes', noteId), {
+    deletedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  })
+}
+
+/** Restore a soft-deleted note from Trash back to the workspace. */
+export async function restoreNote(noteId: string): Promise<void> {
+  if (isLocalMode()) return restoreLocalNote(noteId)
+  if (!db) return
+  await updateDoc(doc(db, 'notes', noteId), {
+    deletedAt: deleteField(),
+    updatedAt: serverTimestamp(),
+  })
+}
+
+/**
+ * Deletes one expired note. The proxy re-checks the 30 days in its transaction,
+ * so a wrong device clock or a restore made meanwhile does not lose the note.
+ */
+async function purgeNote(noteId: string): Promise<void> {
+  if (proxyEnabled && !isLocalMode()) await purgeRemoteNote(noteId)
+  else await deleteNote(noteId)
+}
+
+/**
+ * Permanently purges notes that have been in Trash longer than 30 days. The
+ * scheduled job (`server/src/purge.mjs`) does this for every account; an open
+ * session is the fallback, and the only purge for a local workspace.
+ */
+export async function purgeExpiredTrash(
+  notes: Note[],
+  remove: (noteId: string) => Promise<void> = purgeNote,
+  nowMs = Date.now()
+): Promise<string[]> {
+  const expired = notes.filter((note) => isExpiredTrash(note, nowMs))
+  const purged: string[] = []
+  for (const note of expired) {
+    try {
+      await remove(note.id)
+      purged.push(note.id)
+    } catch {
+      // Leave it in Trash for the next pass (offline, no permission, or not expired for the server).
+    }
+  }
+  return purged
 }
 
 export async function deleteNote(noteId: string): Promise<void> {

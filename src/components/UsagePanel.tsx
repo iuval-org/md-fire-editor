@@ -171,7 +171,9 @@ export function UsagePanel({
     : totals
   // Se cobra solo lo que pasa la cuota diaria; el uso dentro de la cuota es gratis.
   // El héroe y el detalle usan la misma base para no mostrar dos cifras distintas.
-  const planState = subscriptionState(subscription)
+  // Same clock as the rest of the panel: a frozen `now` (a test) decides whether
+  // the period is still open, so the fixtures never expire with the calendar.
+  const planState = subscriptionState(subscription, now)
   const planActive = planState === 'active' || planState === 'grace' || planState === 'cancelled'
   // Con el plan activo el proxy no cobra ni consume cuota humana (D15), así que
   // el diálogo no puede mostrar un cargo que nadie debitó.

@@ -8,6 +8,7 @@ import {
   type Property,
   type PropertyType,
 } from '../lib/properties'
+import type { Backlink } from '../lib/wikilinks'
 
 export interface PropertyChange {
   key: string
@@ -18,9 +19,16 @@ export interface PropertyChange {
 interface NotePanelsProps {
   tags: string[]
   properties: Property[]
+  /** `null` until they have been looked up. */
+  backlinks?: Backlink[] | null
+  backlinksLoading?: boolean
+  /** Some notes could not be read, so `backlinks` may be missing entries. */
+  backlinksFailed?: boolean
   editable: boolean
   onTagClick?: (tag: string) => void
   onRenameTag?: () => void
+  onOpenNote?: (noteId: string) => void
+  onToggleBacklinks?: (open: boolean) => void
   onPropertyChange: (change: PropertyChange) => void
 }
 
@@ -33,14 +41,20 @@ interface NotePanelsProps {
 export function NotePanels({
   tags,
   properties,
+  backlinks = null,
+  backlinksLoading = false,
+  backlinksFailed = false,
   editable,
   onTagClick,
   onRenameTag,
+  onOpenNote,
+  onToggleBacklinks,
   onPropertyChange,
 }: NotePanelsProps) {
   const t = useT()
   const [tagsOpen, setTagsOpen] = useState(false)
   const [propsOpen, setPropsOpen] = useState(false)
+  const [backlinksOpen, setBacklinksOpen] = useState(false)
   const [newKey, setNewKey] = useState('')
   const [newType, setNewType] = useState<PropertyType>('text')
   const [newValue, setNewValue] = useState('')
@@ -211,6 +225,75 @@ export function NotePanels({
             </div>
           )}
         </div>
+      )}
+
+      {onOpenNote && (
+        <>
+          <div className="panel-row">
+            <button
+              className="panel-toggle"
+              onClick={() => {
+                const next = !backlinksOpen
+                setBacklinksOpen(next)
+                onToggleBacklinks?.(next)
+              }}
+              aria-expanded={backlinksOpen}
+            >
+              <ChevronRight size={12} className={`chev${backlinksOpen ? ' open' : ''}`} />
+              {/* A count only when every note was read: otherwise it is a guess. */}
+              {backlinks === null || backlinksFailed
+                ? t('note.backlinksLabel')
+                : plural(backlinks.length, {
+                    one: t('note.backlinkOne', { count: backlinks.length }),
+                    other: t('note.backlinkOther', { count: backlinks.length }),
+                  })}
+            </button>
+          </div>
+
+          {backlinksOpen && backlinksLoading && (
+            <div className="backlink-list">
+              <p className="hint">{t('note.backlinksLoading')}</p>
+            </div>
+          )}
+
+          {backlinksOpen && !backlinksLoading && (
+            <div className="backlink-list">
+              {backlinks && backlinks.length > 0 && (
+                <div className="backlink-items" role="list" aria-label={t('note.backlinksLabel')}>
+                  {backlinks.map((link) => (
+                    <div key={link.id} role="listitem">
+                      <button
+                        type="button"
+                        className="backlink-item"
+                        onClick={() => onOpenNote(link.id)}
+                      >
+                        {link.title || t('app.untitled')}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {backlinksFailed ? (
+                <div className="backlink-error" role="status">
+                  <p className="hint">
+                    {backlinks && backlinks.length > 0
+                      ? t('note.backlinksPartial')
+                      : t('note.backlinksFailed')}
+                  </p>
+                  <button
+                    type="button"
+                    className="panel-toggle backlink-retry"
+                    onClick={() => onToggleBacklinks?.(true)}
+                  >
+                    {t('note.backlinksRetry')}
+                  </button>
+                </div>
+              ) : (
+                backlinks?.length === 0 && <p className="hint">{t('note.backlinksEmpty')}</p>
+              )}
+            </div>
+          )}
+        </>
       )}
     </>
   )

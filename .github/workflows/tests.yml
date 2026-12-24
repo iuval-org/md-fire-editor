@@ -73,6 +73,11 @@ jobs:
       - name: Vault CLI (emuladores firestore+auth)
         run: npm run test:vault
 
+      # Sin `firebase-admin` (dependencia de server/) la suite se saltea entera y
+      # el paso queda en verde sin haber probado nada.
+      - name: Dependencias del proxy
+        run: npm ci --prefix server
+
       - name: Proxy store (emulador firestore)
         run: npm run test:proxy:store
 

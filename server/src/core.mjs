@@ -86,6 +86,9 @@ const MAX_BLOCK_CHARS = 620_000
 const BLOCK_HASH = /^[0-9a-f]{12}$/
 const DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/
 
+/** Días que una nota pasa en la papelera; el cliente muestra el mismo plazo. */
+export const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+
 /** Sentinela para borrar un campo en un `set` con merge. */
 export const DELETE_FIELD = Symbol.for('firemd.delete-field')
 /** Metadato no enumerable con el `updateTime` real del documento en Firestore. */
@@ -201,6 +204,14 @@ export function effectiveAcl(note, folder) {
 /** D7: paga el dueño del documento, no quien escribe. */
 export function payerOf(note) {
   return typeof note?.ownerId === 'string' ? note.ownerId : null
+}
+
+/**
+ * ¿Está en la papelera? Una nota ahí es de solo lectura: lo que se escribiera se
+ * iría con ella a los 30 días sin que nadie lo viera. Restaurarla la libera.
+ */
+export function inTrash(note) {
+  return note?.deletedAt != null
 }
 
 // ---------- cuota y saldo ----------
@@ -665,6 +676,11 @@ export async function executeNoteOperation(store, input) {
       }
     }
 
+    // Después de la idempotencia: el reintento de algo ya aplicado devuelve su
+    // recibo. `404` y no `409`: para el CLI y el escritorio ya instalados un 409
+    // es una edición concurrente, y esta nota simplemente ya no está.
+    if (inTrash(note)) return failure(404, 'note-trashed')
+
     // Compare-and-swap para escrituras de body (CLI/MCP y vault push) y
     // precondición del push del escritorio (docs/proxy.md §2): si la nota
     // cambió entre la lectura y este mensaje, se rechaza con 409 sin cobrar.
@@ -991,11 +1007,17 @@ export function aggregateStorage(entries) {
  *
  * Solo borra el dueño, igual que `firestore.rules`: un editor invitado puede
  * escribir la nota, no hacer desaparecer el documento de otro.
+ *
+ * `onlyExpired` es el borrado automático de la papelera: se niega si la nota no
+ * lleva 30 días ahí según el reloj del servidor. Se decide dentro de la
+ * transacción, así que ni un cliente con la hora adelantada ni una restauración
+ * que llega justo antes pierden la nota.
  */
 export async function deleteNoteOperation(store, input) {
   const {
     senderUid,
     noteId,
+    onlyExpired = false,
     blobStore = null,
     now = new Date(),
     agentQuota = FREE_AGENT_OPS,
@@ -1027,6 +1049,7 @@ export async function deleteNoteOperation(store, input) {
       return { ok: true, id: noteId, kind: 'delete', idempotent: true, deleted: false, freedBytes: 0 }
     }
     if (note.ownerId !== senderUid) return failure(403, 'forbidden')
+    if (onlyExpired && !trashExpired(note, now)) return failure(409, 'not-expired')
 
     let charge = { chargeableWrites: 0, chargeableDeletes: 0, costUsd: 0 }
     let balanceUsd = 0
@@ -1230,6 +1253,65 @@ export async function deleteNoteOperation(store, input) {
   }
 
   return result
+}
+
+/** `deletedAt` en ms: `Timestamp` del Admin SDK o `Date`; `null` si no está en la papelera. */
+function trashedAtMs(note) {
+  const value = note?.deletedAt
+  if (typeof value?.toMillis === 'function') return value.toMillis()
+  return value instanceof Date ? value.getTime() : null
+}
+
+function trashExpired(note, now) {
+  const trashedAt = trashedAtMs(note)
+  return trashedAt !== null && now.getTime() - trashedAt >= TRASH_RETENTION_MS
+}
+
+/**
+ * Vacía de la papelera lo que lleva más de 30 días, de todas las cuentas. Corre
+ * programado (`server/src/purge.mjs`), así que no depende de que el dueño vuelva
+ * a abrir la app. Cada nota pasa por `deleteNoteOperation`: mismo borrado y misma
+ * devolución de stock que el manual, y una que falla no frena a las demás.
+ *
+ * El cursor avanza siempre, también sobre las que fallan: la corrida visita cada
+ * nota una vez y termina; las que quedaron las toma la corrida siguiente.
+ */
+export async function purgeExpiredTrash(
+  store,
+  { now = new Date(), pageSize = 200, logger = console, blobStore = null } = {}
+) {
+  const before = new Date(now.getTime() - TRASH_RETENTION_MS)
+  const totals = { purged: 0, skipped: 0, failed: 0, freedBytes: 0 }
+  let after = null
+  for (;;) {
+    const page = await store.listTrashedBefore(before, { limit: pageSize, after })
+    for (const { id, ownerId } of page) {
+      try {
+        const result = await deleteNoteOperation(store, {
+          senderUid: ownerId,
+          noteId: id,
+          onlyExpired: true,
+          now,
+          // Mismo borrado que el manual: los adjuntos sin dueño se van del bucket.
+          blobStore,
+        })
+        if (result.ok && result.deleted) {
+          totals.purged += 1
+          totals.freedBytes += result.freedBytes
+        } else if (result.ok || result.error === 'not-expired') {
+          // La borraron o la restauraron entre la consulta y la transacción.
+          totals.skipped += 1
+        } else {
+          throw new Error(result.error)
+        }
+      } catch (error) {
+        totals.failed += 1
+        logger.error?.(`papelera: no se pudo borrar ${id}`, error)
+      }
+    }
+    if (page.length < pageSize) return totals
+    after = page.at(-1)
+  }
 }
 
 /** Lo que se muestra en la UI: cuota del día, saldo y estado, sin escribir nada. */

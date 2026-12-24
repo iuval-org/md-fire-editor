@@ -55,6 +55,20 @@ export function createMemoryStore(seed = {}) {
         if (key.startsWith(prefix)) docs.delete(key)
       }
     },
+    /** Misma consulta que el store real: por `deletedAt` y después por id. */
+    async listTrashedBefore(before, { limit, after = null }) {
+      const order = (a, b) => a.deletedAt - b.deletedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+      return [...docs]
+        .filter(([path, data]) => /^notes\/[^/]+$/.test(path) && data.deletedAt instanceof Date)
+        .map(([path, data]) => ({
+          id: path.slice('notes/'.length),
+          ownerId: data.ownerId,
+          deletedAt: data.deletedAt,
+        }))
+        .filter((note) => note.deletedAt <= before && (!after || order(note, after) > 0))
+        .sort(order)
+        .slice(0, limit)
+    },
     async runTransaction(fn) {
       const view = new Map([...docs].map(([path, data]) => [path, structuredClone(data)]))
       // Igual que Firestore: una lectura después de una escritura es un error. Sin

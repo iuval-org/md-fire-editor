@@ -14,13 +14,15 @@ import {
   type Folder,
   type Note,
 } from '../lib/notes'
+import { findBacklinks, type Backlink } from '../lib/wikilinks'
+import { loadLinkIndex } from '../lib/backlinkIndex'
 import { MAX_CANVAS_CHARS, canvasTagsOf } from '../lib/canvas/model'
 import { isLocalMode } from '../lib/localStore'
 import type { CanvasFileRef } from '../lib/canvas/files'
 import { useT } from '../i18n/index.ts'
 import { DocCrumbs } from './DocCrumbs'
 import { joinFrontmatter, sameMarkdown, splitFrontmatter } from '../lib/markdown'
-import { extractTags } from '../lib/tags'
+import { extractTags, type TagNode } from '../lib/tags'
 import { parseProperties, setProperty } from '../lib/properties'
 import type { AwarenessUser } from '../lib/collab/awareness'
 import type { ProviderStatus, SyncStats } from '../lib/collab/provider'
@@ -49,7 +51,12 @@ interface NoteDocumentProps {
   creating: boolean
   /** Every note as an Obsidian vault path: `file` cards resolve against it. */
   canvasFiles: CanvasFileRef[]
+  /** Active workspace notes for `[[wikilink]]` autocomplete and backlinks. */
+  allNotes?: Note[]
+  /** Workspace tags for `#tag` autocomplete. */
+  tagTree?: TagNode[]
   onOpenNote: (noteId: string) => void
+  onOpenWikilink?: (target: string) => void
   onTagClick: (tag: string) => void
   onRenameTag: () => void
   onPresence: (users: AwarenessUser[]) => void
@@ -75,7 +82,10 @@ function NoteDocument({
   isMobile,
   creating,
   canvasFiles,
+  allNotes = [],
+  tagTree = [],
   onOpenNote,
+  onOpenWikilink,
   onTagClick,
   onRenameTag,
   onPresence,
@@ -113,6 +123,30 @@ function NoteDocument({
   const titleRef = useRef<HTMLInputElement>(null)
   /** Bumped on Enter in the title: the body takes the caret from there. */
   const [bodyFocus, setBodyFocus] = useState(0)
+  const [backlinks, setBacklinks] = useState<Backlink[] | null>(null)
+  const [backlinksLoading, setBacklinksLoading] = useState(false)
+  const [backlinksFailed, setBacklinksFailed] = useState(false)
+
+  const handleToggleBacklinks = useCallback(
+    (open: boolean) => {
+      if (!open || isCanvas) return
+      const others = allNotes.filter((candidate) => candidate.id !== note.id && !candidate.deletedAt)
+      if (others.length === 0) {
+        setBacklinks([])
+        setBacklinksFailed(false)
+        return
+      }
+      setBacklinksLoading(true)
+      void loadLinkIndex(others)
+        .then(({ links, failed }) => {
+          setBacklinks(findBacklinks(title || note.title, others, links, note.id))
+          setBacklinksFailed(failed.length > 0)
+        })
+        .catch(() => setBacklinksFailed(true))
+        .finally(() => setBacklinksLoading(false))
+    },
+    [allNotes, isCanvas, note.id, note.title, title]
+  )
 
   // A new note is created to be named: the caret starts in the title, so the
   // first keystroke after the + button is already the note's name.
@@ -287,9 +321,14 @@ function NoteDocument({
         // A canvas has no frontmatter: properties would be a lie, and its tags
         // are derived from the cards, not edited as a list.
         properties={isCanvas ? [] : parseProperties(note.markdown ?? '')}
+        backlinks={backlinks}
+        backlinksLoading={backlinksLoading}
+        backlinksFailed={backlinksFailed}
         editable={editable && !isCanvas}
         onTagClick={onTagClick}
         onRenameTag={onRenameTag}
+        onOpenNote={onOpenNote}
+        onToggleBacklinks={isCanvas ? undefined : handleToggleBacklinks}
         onPropertyChange={(change) => void handlePropertyChange(change)}
       />
     </div>
@@ -340,6 +379,9 @@ function NoteDocument({
           isMobile={isMobile}
           local={isLocalMode()}
           focusSignal={bodyFocus}
+          autocompleteNotes={allNotes}
+          autocompleteTags={tagTree}
+          onOpenWikilink={onOpenWikilink}
         />
       </div>
       <NoteMargin note={note} />
@@ -386,7 +428,10 @@ interface NotePaneProps {
   folders: Folder[]
   isMobile: boolean
   canvasFiles: CanvasFileRef[]
+  allNotes?: Note[]
+  tagTree?: TagNode[]
   onOpenNote: (noteId: string) => void
+  onOpenWikilink?: (target: string) => void
   onFocus: () => void
   onActivateTab: (tabId: string) => void
   onCloseTab: (tabId: string) => void
@@ -443,7 +488,10 @@ export function NotePane({
   folders,
   isMobile,
   canvasFiles,
+  allNotes = [],
+  tagTree = [],
   onOpenNote,
+  onOpenWikilink,
   onFocus,
   onActivateTab,
   onCloseTab,
@@ -554,7 +602,10 @@ export function NotePane({
             isMobile={isMobile}
             creating={creating}
             canvasFiles={canvasFiles}
+            allNotes={allNotes}
+            tagTree={tagTree}
             onOpenNote={onOpenNote}
+            onOpenWikilink={onOpenWikilink}
             onTagClick={onTagClick}
             onRenameTag={onRenameTag}
             onPresence={focused ? onPresence : ignorePresence}
