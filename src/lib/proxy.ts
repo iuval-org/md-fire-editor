@@ -213,6 +213,22 @@ export function fetchAccount(): Promise<Account> {
   return call<Account>('/v1/account')
 }
 
+export interface DirectoryLookupEntry {
+  uid: string
+  name: string
+}
+
+/** Resolve an exact email to `{ uid, name }` through the rate-limited proxy. */
+export async function lookupDirectoryByEmail(
+  email: string
+): Promise<DirectoryLookupEntry | null> {
+  const res = await call<{ entry: DirectoryLookupEntry | null }>('/v1/directory/lookup', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  })
+  return res.entry ?? null
+}
+
 /** Lo que devuelve un borrado: cuántos bytes volvieron al stock. */
 export interface DeleteReceipt {
   id: string

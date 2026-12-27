@@ -20,6 +20,11 @@ export const DEFAULT_RATE_LIMITS = {
     perUid: { limit: 120, windowMs: 60_000 },
     perIp: { limit: 300, windowMs: 60_000 },
   },
+  /** Collaborator email lookups: tight limit to prevent account enumeration. */
+  directory: {
+    perUid: { limit: 10, windowMs: 60_000 },
+    perIp: { limit: 30, windowMs: 60_000 },
+  },
 }
 
 /**

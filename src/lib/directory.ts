@@ -1,14 +1,14 @@
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import { t } from '../i18n/index.ts'
+import { lookupDirectoryByEmail, proxyEnabled } from './proxy'
 
 /**
- * Collaborator lookup without a backend.
+ * Collaborator directory.
  *
- * Each user publishes `userIndex/{sha256(email)}` with their uid. Entries are
- * reachable one by one but not listable (rules deny `list`), so somebody can
- * only resolve an address they already know — the same privacy level as any
- * "add collaborator by email" flow.
+ * Each user publishes `userIndex/{sha256(email)}` with their uid and display
+ * name (no plaintext email). Client reads are denied by Firestore rules; exact
+ * email lookups go through the rate-limited proxy endpoint.
  */
 export async function emailHash(email: string): Promise<string> {
   const normalized = email.trim().toLowerCase()
@@ -39,7 +39,6 @@ export async function publishOwnDirectoryEntry(
   const id = await emailHash(email)
   await setDoc(doc(db, 'userIndex', id), {
     uid,
-    email: email.trim().toLowerCase(),
     name: displayName,
     updatedAt: serverTimestamp(),
   })
@@ -59,16 +58,10 @@ export async function getProfileName(uid: string): Promise<string | null> {
 
 export interface DirectoryEntry {
   uid: string
-  email: string
   name: string
 }
 
 export async function lookupByEmail(email: string): Promise<DirectoryEntry | null> {
-  if (!db) return null
-  const id = await emailHash(email)
-  const snap = await getDoc(doc(db, 'userIndex', id))
-  if (!snap.exists()) return null
-  const data = snap.data()
-  if (!data?.uid) return null
-  return { uid: data.uid as string, email: data.email as string, name: data.name as string }
+  if (!proxyEnabled) return null
+  return lookupDirectoryByEmail(email)
 }
