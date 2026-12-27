@@ -860,3 +860,36 @@ describe('antabuso HTTP (#20)', () => {
     expect(limiter.check('a')).toMatchObject({ allowed: false, retryAfterSec: 1 })
   })
 })
+
+describe('directory lookup (#64)', () => {
+  it('resolves an exact email to { uid, name } without returning email', async () => {
+    const { createHash } = await import('node:crypto')
+    const id = createHash('sha256').update('ana@example.com').digest('hex')
+    await start({
+      [`userIndex/${id}`]: { uid: 'u-ana', name: 'Ana', email: 'ana@example.com' },
+    })
+
+    const found = await post('/v1/directory/lookup', { email: '  Ana@Example.COM  ' })
+    expect(found.status).toBe(200)
+    expect(await found.json()).toEqual({ entry: { uid: 'u-ana', name: 'Ana' } })
+
+    const missing = await post('/v1/directory/lookup', { email: 'nobody@example.com' })
+    expect(missing.status).toBe(200)
+    expect(await missing.json()).toEqual({ entry: null })
+
+    const bad = await post('/v1/directory/lookup', { email: 'not-an-email' })
+    expect(bad.status).toBe(400)
+  })
+
+  it('returns 429 on repeated lookups', async () => {
+    await start()
+    for (let i = 0; i < 10; i++) {
+      const ok = await post('/v1/directory/lookup', { email: `user${i}@example.com` })
+      expect(ok.status).toBe(200)
+    }
+    const limited = await post('/v1/directory/lookup', { email: 'user10@example.com' })
+    expect(limited.status).toBe(429)
+    expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0)
+    expect(await limited.json()).toMatchObject({ error: 'rate-limited' })
+  })
+})

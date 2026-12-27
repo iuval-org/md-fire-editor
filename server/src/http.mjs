@@ -1,5 +1,6 @@
 // Router del proxy: sin framework, sin dependencias, testeable con objetos
 // request/response falsos o con el servidor HTTP real.
+import { createHash } from 'node:crypto'
 import { applySubscriptionEvent, activateTeamSubscription, creditTopUp, linkTeamPayer } from './billing.mjs'
 import {
   MAX_ATTACHMENT_BYTES,
@@ -367,6 +368,22 @@ export function createProxyHandler({
           return
         }
         throw new HttpError(405, 'method-not-allowed')
+      }
+
+      if (path === '/v1/directory/lookup') {
+        if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
+        if (!enforceRateLimit(res, 'directory', identity, req, cors)) return
+        const payload = parseJson(await readBody(req, MAX_METRIC_BODY_BYTES))
+        const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : ''
+        if (!email || !email.includes('@')) throw new HttpError(400, 'invalid-email')
+        const id = createHash('sha256').update(email).digest('hex')
+        const data = await store.readDoc(`userIndex/${id}`)
+        if (!data?.uid) {
+          json(res, 200, { entry: null }, cors)
+          return
+        }
+        json(res, 200, { entry: { uid: data.uid, name: data.name ?? '' } }, cors)
+        return
       }
 
       if (path === '/v1/admin/metrics') {

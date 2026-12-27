@@ -1104,7 +1104,7 @@ describe('collaboration sub-collections respect roles', () => {
 describe('userIndex', () => {
   const sha = (text: string) => createHash('sha256').update(text).digest('hex')
   const hash = sha('ana@b.com')
-  const entry = { uid: OWNER, email: 'ana@b.com', name: 'Ana', updatedAt: ts() }
+  const entry = { uid: OWNER, name: 'Ana', updatedAt: ts() }
   /** A signed-in account whose token carries this email. */
   const emailDb = (uid: string, email: string, verified = true) =>
     env.authenticatedContext(uid, { email, email_verified: verified }).firestore()
@@ -1132,24 +1132,24 @@ describe('userIndex', () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), 'userIndex', hash), entry)
     })
-    const claim = { ...entry, uid: EDITOR, email: 'eve@b.com' }
+    const claim = { ...entry, uid: EDITOR }
     await assertFails(setDoc(doc(emailDb(EDITOR, 'eve@b.com'), 'userIndex', hash), claim))
   })
 
-  it('the stored email must be the token email', async () => {
-    const other = { ...entry, email: 'someone@else.com' }
-    await assertFails(setDoc(doc(emailDb(OWNER, 'ana@b.com'), 'userIndex', hash), other))
+  it('cannot store an email field', async () => {
+    const withEmail = { ...entry, email: 'ana@b.com' }
+    await assertFails(setDoc(doc(emailDb(OWNER, 'ana@b.com'), 'userIndex', hash), withEmail))
   })
 
   it('an unverified email cannot publish', async () => {
     await assertFails(setDoc(doc(emailDb(OWNER, 'ana@b.com', false), 'userIndex', hash), entry))
   })
 
-  it('signed-in users can read an entry by id', async () => {
+  it('signed-in users cannot read another person entry by id', async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), 'userIndex', hash), entry)
     })
-    await assertSucceeds(getDoc(doc(db(STRANGER), 'userIndex', hash)))
+    await assertFails(getDoc(doc(db(STRANGER), 'userIndex', hash)))
   })
 
   it('the directory cannot be listed', async () => {

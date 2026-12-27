@@ -537,15 +537,14 @@ service cloud.firestore {
     }
 
     match /userIndex/{entryId} {
-      allow get: if signedIn();
+      allow read: if false;
 
       allow create, update: if signedIn()
         && request.auth.token.email_verified == true
         && isString(request.auth.token.email)
         && entryId == hashing.sha256(ownEmail()).toHexString().lower()
-        && request.resource.data.keys().hasOnly(['uid', 'email', 'name', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'updatedAt'])
         && request.resource.data.uid == uid()
-        && request.resource.data.email == ownEmail()
         && isString(request.resource.data.name)
         && request.resource.data.name.size() <= 120
         && isTimestamp(request.resource.data.updatedAt);
