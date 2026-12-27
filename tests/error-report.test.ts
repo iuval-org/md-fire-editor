@@ -2,41 +2,71 @@ import { describe, expect, it } from 'vitest'
 import { createErrorBudget, describeError, isPermissionError, MAX_ERROR_REPORTS } from '../src/lib/errors'
 
 describe('describeError', () => {
-  it('takes name and message from a real Error', () => {
-    expect(describeError('render', new TypeError('x is not a function'))).toEqual({
+  it('keeps name, kind, and source location while dropping unknown messages', () => {
+    const err = new TypeError('x is not a function')
+    err.stack = 'TypeError: x is not a function\n    at render (https://example.com/assets/index-abc.js?v=1:42:17)'
+    expect(describeError('render', err)).toEqual({
       kind: 'render',
       name: 'TypeError',
-      message: 'x is not a function',
+      message: '',
+      location: 'index-abc.js:42:17',
     })
   })
 
-  it('survives a thrown string, which has no name or message', () => {
+  it('drops note text quoted by JSON.parse errors', () => {
+    const secret = 'Marta leaves the keys under the mat'
+    let caught: unknown
+    try {
+      JSON.parse(secret)
+    } catch (err) {
+      caught = err
+    }
+    const report = describeError('global', caught)
+    expect(report.kind).toBe('global')
+    expect(report.name).toBe('SyntaxError')
+    expect(report.message).toBe('')
+    expect(JSON.stringify(report)).not.toContain('Marta')
+    expect(JSON.stringify(report)).not.toContain(secret)
+  })
+
+  it('keeps messages that are on the allow list', () => {
+    expect(describeError('promise', new Error('Missing or insufficient permissions.')).message).toBe(
+      'Missing or insufficient permissions.'
+    )
+    expect(describeError('global', 'Script error.').message).toBe('Script error.')
+  })
+
+  it('survives a thrown string, which has no name or stack', () => {
     expect(describeError('global', 'boom')).toEqual({
       kind: 'global',
       name: 'Error',
-      message: 'boom',
+      message: '',
+      location: '',
     })
   })
 
-  it('survives a thrown object and an Event, which is not an Error at all', () => {
-    expect(describeError('promise', { code: 'E_NETWORK' }).message).toBe('[object Object]')
-    expect(describeError('global', null).message).toBe('null')
-    expect(describeError('global', undefined).message).toBe('undefined')
+  it('survives a thrown object and nullish values, which are not Errors at all', () => {
+    expect(describeError('promise', { code: 'E_NETWORK' }).message).toBe('')
+    expect(describeError('global', null).message).toBe('')
+    expect(describeError('global', undefined).message).toBe('')
   })
 
-  it('collapses newlines and truncates to what a Firestore prop allows', () => {
-    const multi = new Error(`line one\nline two\t${'x'.repeat(300)}`)
-    const report = describeError('render', multi)
-    expect(report.message).not.toContain('\n')
-    expect(report.message).not.toContain('\t')
-    expect(report.message.length).toBe(100)
+  it('extracts Firefox/Safari stack locations without path or query string', () => {
+    const err = new Error('private note snippet')
+    err.stack = 'saveNote@https://example.com/src/notes.js?cache=9#top:12:34\n'
+    const report = describeError('render', err)
+    expect(report.message).toBe('')
+    expect(report.location).toBe('notes.js:12:34')
   })
 
   it('keeps the error name even when the message is empty', () => {
-    expect(describeError('render', new Error(''))).toEqual({
+    const err = new Error('')
+    err.stack = ''
+    expect(describeError('render', err)).toEqual({
       kind: 'render',
       name: 'Error',
       message: '',
+      location: '',
     })
   })
 })

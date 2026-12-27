@@ -20,10 +20,42 @@ export interface ErrorReport {
   kind: ErrorKind
   name: string
   message: string
+  location: string
 }
 
 /** Matches the 100-char cap `track()` puts on every prop. */
 const MAX_MESSAGE = 100
+
+/**
+ * Only exact known-safe messages may leave the browser. Arbitrary exception
+ * messages (such as `JSON.parse` quoting input) can carry note text and must
+ * not be written to `analytics/{uid}/events`.
+ */
+export const ALLOWED_ERROR_MESSAGES: ReadonlySet<string> = new Set([
+  'Missing or insufficient permissions.',
+  'PERMISSION_DENIED: Missing or insufficient permissions.',
+  'Failed to get document because the client is offline.',
+  'Failed to fetch',
+  'Network request failed',
+  'Load failed',
+  'Script error.',
+  'ResizeObserver loop limit exceeded',
+  'ResizeObserver loop completed with undelivered notifications.',
+])
+
+function extractLocation(stack: string | undefined): string {
+  if (!stack) return ''
+  for (const line of stack.split('\n')) {
+    const match = line.match(/(?:https?:\/\/[^\s)]+|\/[^\s)]+|[^\s@()]+):(\d+):(\d+)\)?/)
+    if (!match) continue
+    const rawPath = match[0].replace(/\)$/, '').replace(/:\d+:\d+$/, '')
+    const cleanPath = rawPath.split('?')[0].split('#')[0]
+    const file = cleanPath.split('/').pop() ?? ''
+    if (!file) continue
+    return `${file}:${match[1]}:${match[2]}`.slice(0, MAX_MESSAGE)
+  }
+  return ''
+}
 
 /**
  * Firestore answers a read the rules refuse with one sentence, and the rules
@@ -43,10 +75,12 @@ export function describeError(kind: ErrorKind, error: unknown): ErrorReport {
   const isError = error instanceof Error
   const name = isError && error.name ? error.name : 'Error'
   const raw = isError ? error.message : String(error)
-  // Newlines and tabs would be noise in a one-line prop; the cap keeps the
-  // document within what the rules allow.
-  const message = raw.replace(/[\n\r\t]+/g, ' ').slice(0, MAX_MESSAGE)
-  return { kind, name, message }
+  // Normalize whitespace before checking the allow list so no free-form text
+  // (which may quote note content) can be stored in analytics events.
+  const normalized = raw.replace(/[\n\r\t]+/g, ' ').trim()
+  const message = ALLOWED_ERROR_MESSAGES.has(normalized) ? normalized.slice(0, MAX_MESSAGE) : ''
+  const location = extractLocation(isError ? error.stack : undefined)
+  return { kind, name, message, location }
 }
 
 export interface ErrorBudget {
@@ -81,7 +115,12 @@ export function reportError(kind: ErrorKind, error: unknown): ErrorReport {
 
   void addDoc(collection(db, 'analytics', uid, 'events'), {
     name: 'app_error',
-    props: { kind: report.kind, name: report.name, message: report.message },
+    props: {
+      kind: report.kind,
+      name: report.name,
+      message: report.message,
+      location: report.location,
+    },
     at: serverTimestamp(),
     expireAt: expireAtFrom(),
   }).catch(() => undefined)
