@@ -116,7 +116,7 @@ async function probeHost(host) {
   const info = await getPath(host, '/info/')
   check(info.status === 200, `${host} GET /info/ == 200`, String(info.status))
   check(
-    /FireMD is a notes app for Markdown/.test(info.body),
+    /shared Markdown workspace for people and AI agents/.test(info.body),
     `${host} /info/ explains the app`,
     `${info.body.length} bytes`
   )
@@ -149,7 +149,7 @@ async function probeHost(host) {
   const entry = await getPath(host, '/cli/cli.mjs')
   check(entry.status === 200, `${host} GET /cli/cli.mjs == 200`, String(entry.status))
   check(
-    entry.body.includes('firemd — notas FireMD'),
+    entry.body.includes('firemd — token-lean CLI'),
     `${host} /cli/cli.mjs is the CLI`,
     entry.headers['content-type'] ?? 'missing content-type'
   )
