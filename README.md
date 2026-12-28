@@ -419,11 +419,14 @@ Actualizado el **2026-12-28** al bajar `roles/editor` a menor privilegio (ver `#
 | Firestore service agent | `roles/firestore.serviceAgent` | Service agent administrado por Google para Firestore |
 | Firebase Rules service agent | `roles/firebaserules.system` | Service agent administrado por Google para evaluar reglas de Firestore |
 
-**Cuenta bot (sin lectura de datos de Firestore):**
+**Cuenta bot (sin acceso directo a datos de Firestore):**
 
 | Principal | Rol | Uso / Nota |
 |---|---|---|
-| Cuenta bot | `roles/firebasehosting.admin`, `roles/firebaserules.admin`, `roles/datastore.indexAdmin`, `roles/run.admin`, `roles/iam.serviceAccountUser`, `roles/serviceusage.serviceUsageViewer` | Deploys y automatización (Hosting, reglas, índices de Firestore y Cloud Run). Ya no tiene `roles/editor` ni `roles/viewer` (evita `datastore.entities.*`). |
+| Cuenta bot | `roles/firebasehosting.admin`, `roles/firebaserules.admin`, `roles/datastore.indexAdmin`, `roles/run.admin`, `roles/iam.serviceAccountUser`, `roles/serviceusage.serviceUsageViewer` | Deploys y automatización (Hosting, reglas, índices de Firestore y Cloud Run). Ya no tiene `roles/editor` ni `roles/viewer` (sin `datastore.entities.*` directo). |
+
+Ojo: `roles/run.admin` + `roles/iam.serviceAccountUser` le permiten desplegar y ejecutar cargas en Cloud Run como la
+compute SA, que tiene `roles/datastore.user`; es una vía **indirecta** de lectura de Firestore.
 
 Para volver a revisar permisos y audit logs:
 ```bash
