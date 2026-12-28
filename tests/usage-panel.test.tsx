@@ -233,11 +233,11 @@ describe('plan mensual en el diálogo de uso', () => {
     year: 'numeric',
   })
 
-  it('sin proxy explica el plan en vez de ofrecer un botón muerto', () => {
+  it('no menciona ningún plan mensual (D20)', () => {
     const { host } = mount()
     clickTab(host, 'Balance')
-    expect(host.textContent).toContain('$5.00 / month')
-    expect(host.textContent).toContain('Subscriptions open once card payments are enabled')
+    expect(host.textContent).not.toContain('Monthly plan')
+    expect(host.textContent).not.toContain('$5.00 / month')
     expect(host.textContent).not.toContain('Subscribe for')
   })
 

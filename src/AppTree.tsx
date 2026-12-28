@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Activity, ArrowDown, ArrowDownWideNarrow, ArrowUp, Bot, Download, FileDown, FilePlus, FolderPlus, HardDrive, Hash, Languages, Link2, LogIn, LogOut, Move, Palette, Pencil, Trash2, Upload, User, Users } from 'lucide-react'
+import { Activity, ArrowDown, ArrowDownWideNarrow, ArrowUp, Bot, Download, FileDown, FilePlus, FolderPlus, HardDrive, Hash, Languages, Link2, LogIn, LogOut, Move, Palette, Pencil, Trash2, Upload, User } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
 import { SidebarRail } from './components/SidebarRail'
 import { PaneBar } from './components/PaneBar'
@@ -36,7 +36,7 @@ import { ThemePanel } from './components/ThemePanel'
 import { LanguagePanel } from './components/LanguagePanel'
 import { SettingsDialog, type SettingsTab } from './components/SettingsDialog'
 import { PrivateText } from './components/PrivateText'
-import { useAgents, useAuth, useIsAdmin, useTeam, useWorkspace } from './hooks/useFirebase'
+import { useAgents, useAuth, useIsAdmin, useWorkspace } from './hooks/useFirebase'
 import type { AwarenessUser } from './lib/collab/awareness'
 import { download, noteToMarkdown, safeFileName } from './lib/export'
 import {
@@ -133,11 +133,7 @@ import {
   proxyEnabled,
   startCheckout,
   startPortal,
-  startSubscription,
-  startTeamCheckout,
 } from './lib/proxy'
-import { addTeamMember, ensureTeam, removeTeamMember } from './lib/team'
-import { TeamPanel } from './components/TeamPanel'
 import {
   subscribeSubscription,
   subscriptionActiveAt,
@@ -365,7 +361,6 @@ function AppTree() {
     [allNotes, viewer.uid]
   )
   const { agents, error: agentsError } = useAgents(user?.uid)
-  const { team, error: teamError } = useTeam(user?.uid)
 
   /** The local workspace is migrated once per sign-in, not on every auth tick. */
   const guestMigrated = useRef(false)
@@ -2587,15 +2582,6 @@ function AppTree() {
                 }}
                 onRefreshDiagnostics={refreshDiagnostics}
                 onMigrateBodies={() => void handleMigrateBodies()}
-                onSubscribe={
-                  proxyEnabled
-                    ? async () => {
-                        // Sin proxy no hay quien cree la suscripción ni quien lea el claim.
-                        const session = await startSubscription()
-                        location.assign(session.url)
-                      }
-                    : undefined
-                }
                 onManageSubscription={
                   proxyEnabled
                     ? async () => {
@@ -2613,35 +2599,6 @@ function AppTree() {
                     return
                   }
                   if (user) await requestTopUp(user.uid, amountUsd)
-                }}
-              />
-            ),
-          },
-          {
-            id: 'team',
-            label: t('settings.tabs.team'),
-            icon: <Users size={16} />,
-            hint: t('settings.hints.team'),
-            content: (
-              <TeamPanel
-                team={team}
-                currentUid={user?.uid ?? ''}
-                error={teamError}
-                onCreate={async () => {
-                  if (user) await ensureTeam(user.uid)
-                }}
-                onAddMember={async (memberUid) => {
-                  if (user) await addTeamMember(user.uid, memberUid)
-                }}
-                onRevoke={async (memberUid) => {
-                  if (user) await removeTeamMember(user.uid, memberUid)
-                }}
-                onActivate={async () => {
-                  if (!user) return
-                  if (!proxyEnabled) throw new Error(t('team.checkoutUnavailable'))
-                  await ensureTeam(user.uid)
-                  const session = await startTeamCheckout(user.uid)
-                  location.assign(session.url)
                 }}
               />
             ),

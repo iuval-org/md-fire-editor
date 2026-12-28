@@ -807,7 +807,7 @@ export const fr: Messages = {
       requested: 'Demande de {amount} envoyée. Le solde sera crédité une fois le paiement confirmé.',
     },
     footer:
-      'Calculé avec les tarifs publics de Firestore Standard (États-Unis) : {reads}/100 000 lectures, {writes}/100 000 écritures et {deletes}/100 000 suppressions. Le coût est celui du jour : l’utilisation au-delà du quota quotidien, marge de l’app comprise. Le stockage comprend le PITR et la sauvegarde, au prorata des octets stockés. Les mesures sont faites par l’app : elles servent à la transparence, mais la facturation réelle devra être mesurée par le serveur. Les paiements par carte ne sont pas encore activés : les demandes de recharge restent en attente.',
+      'Calculé avec les tarifs publics de Firestore Standard (États-Unis) : {reads}/100 000 lectures, {writes}/100 000 écritures et {deletes}/100 000 suppressions. Le coût est celui du jour : l’utilisation au-delà du quota quotidien, marge de l’app comprise. Le stockage comprend le PITR et la sauvegarde, au prorata des octets stockés. Le serveur mesure ce qui est facturé. Polar traite les paiements par carte.',
   },
   renameTag: {
     heading: 'Renommer l’étiquette',
@@ -981,8 +981,8 @@ export const fr: Messages = {
       '**Combien ça coûte**\n\n' +
       'L’offre gratuite comprend 100 Mo de stockage, 6 000 actions d’écriture et 700 opérations ' +
       'd’agents par jour, sans carte bancaire. Au-delà, vous payez avec un solde prépayé acheté ' +
-      'par packs de 5 ou 20 dollars, à des prix unitaires publiés. Aucun abonnement n’est ' +
-      'nécessaire ; il existe aussi un forfait facultatif facturé chaque mois.\n\n' +
+      'par packs de 5 ou 20 dollars, à des prix unitaires publiés. Il n’y a pas ' +
+      'd’abonnement.\n\n' +
       '**Pour en savoir plus**\n\n' +
       '- Forfaits et tarif à l’unité : `/pricing`\n' +
       '- Le guide de l’agent, la CLI et le serveur MCP : `/agent.md`\n' +

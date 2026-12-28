@@ -228,7 +228,7 @@ describe('privacy policy', () => {
     }
     // Export and delete are real features, not promises: both must be described.
     expect(privacy).toMatch(/exports every note as Markdown/)
-    expect(privacy).toMatch(/deleting a note removes it and its content/)
+    expect(privacy).toMatch(/a deleted note goes to the trash/)
     // A contact route that actually exists: the domain has no mailbox yet.
     expect(privacy).toMatch(/mailto:iuvalgoldansky@gmail\.com/)
   })

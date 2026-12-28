@@ -789,7 +789,7 @@ export const pt: Messages = {
       range: 'O valor deve estar entre {min} e {max}.',
       requested: 'Pedido de {amount} enviado. O saldo entra assim que o pagamento for confirmado.',
     },
-    footer: 'Calculado com as tarifas públicas do Firestore Standard (EUA): {reads}/100 mil leituras, {writes}/100 mil gravações e {deletes}/100 mil exclusões. A cobrança é diária: o uso acima da cota, já com a margem do app. O armazenamento inclui PITR e backup, proporcional aos bytes armazenados. É o app que faz as medições: elas estão aqui por transparência, mas a cobrança real terá de ser medida pelo servidor. O pagamento com cartão ainda não está habilitado: os pedidos de recarga ficam pendentes.',
+    footer: 'Calculado com as tarifas públicas do Firestore Standard (EUA): {reads}/100 mil leituras, {writes}/100 mil gravações e {deletes}/100 mil exclusões. A cobrança é diária: o uso acima da cota, já com a margem do app. O armazenamento inclui PITR e backup, proporcional aos bytes armazenados. O servidor mede o que é cobrado. A Polar processa os pagamentos com cartão.',
   },
   renameTag: {
     heading: 'Renomear etiqueta',
@@ -961,8 +961,8 @@ export const pt: Messages = {
       '**Quanto custa**\n\n' +
       'O plano gratuito inclui 100\u00a0MB de armazenamento, 6.000 ações de escrita e 700 operações ' +
       'de agentes por dia, sem cartão. Acima disso, você paga com um saldo pré-pago, comprado ' +
-      'em pacotes de 5 ou 20 dólares, com preços por unidade publicados. Não é preciso ' +
-      'assinar; também existe um plano opcional com cobrança mensal.\n\n' +
+      'em pacotes de 5 ou 20 dólares, com preços por unidade publicados. Não há ' +
+      'assinatura.\n\n' +
       '**Onde ler mais**\n\n' +
       '- Planos e tarifa por unidade: `/pricing`\n' +
       '- O guia do agente, da CLI e do servidor MCP: `/agent.md`\n' +
