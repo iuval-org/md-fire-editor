@@ -103,9 +103,9 @@ function buildAad(head: Uint8Array, slot: string, noteVersion: number): Uint8Arr
   return concat(head, utf8.encode(`fmd1\n${slot}\nv${noteVersion}`))
 }
 
-async function through(bytes: Uint8Array, stream: TransformStream<Uint8Array, Uint8Array>): Promise<Uint8Array> {
+async function through(bytes: Uint8Array, stream: ReadableWritablePair<Uint8Array, BufferSource>): Promise<Uint8Array> {
   const ab = toArrayBuffer(bytes)
-  const transformed = new Blob([ab]).stream().pipeThrough(stream as unknown as ReadableWritablePair<Uint8Array, Uint8Array>)
+  const transformed = new Blob([ab]).stream().pipeThrough(stream)
   return new Uint8Array(await new Response(transformed).arrayBuffer())
 }
 
