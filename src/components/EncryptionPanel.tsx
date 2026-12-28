@@ -234,7 +234,7 @@ export function EncryptionPanel({
                 aria-label="Copy passphrase"
                 onClick={() => void copyText(newPassphrase, 'passphrase')}
               >
-                {copiedField === 'passphrase' ? <Check size={15} /> : <Copy size={15} />}
+                {copiedField === 'passphrase' ? <Check size={16} /> : <Copy size={16} />}
               </button>
               <button
                 type="button"
@@ -245,7 +245,7 @@ export function EncryptionPanel({
                   setSavedPassphrase(false)
                 }}
               >
-                <RefreshCw size={15} />
+                <RefreshCw size={16} />
               </button>
             </div>
             <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, fontSize: 13 }}>
@@ -275,7 +275,7 @@ export function EncryptionPanel({
                 aria-label="Copy recovery key"
                 onClick={() => void copyText(recoveryFormatted, 'recovery')}
               >
-                {copiedField === 'recovery' ? <Check size={15} /> : <Copy size={15} />}
+                {copiedField === 'recovery' ? <Check size={16} /> : <Copy size={16} />}
               </button>
               <button
                 type="button"
@@ -283,7 +283,7 @@ export function EncryptionPanel({
                 aria-label="Download recovery key"
                 onClick={downloadRecoveryKey}
               >
-                <Download size={15} />
+                <Download size={16} />
               </button>
             </div>
             <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, fontSize: 13 }}>
@@ -302,7 +302,7 @@ export function EncryptionPanel({
             disabled={busy || !savedPassphrase || !savedRecovery}
             onClick={() => void handleSetup()}
           >
-            <ShieldCheck size={15} />
+            <ShieldCheck size={16} />
             {busy ? 'Enabling…' : 'Enable encryption'}
           </button>
         </div>
@@ -322,7 +322,7 @@ export function EncryptionPanel({
           </label>
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="submit" className="btn btn-primary" disabled={busy || !unlockPassphrase.trim()}>
-              <Unlock size={15} />
+              <Unlock size={16} />
               {busy ? 'Unlocking…' : 'Unlock'}
             </button>
             <button
@@ -333,7 +333,7 @@ export function EncryptionPanel({
                 setMode('recover')
               }}
             >
-              <KeyRound size={15} />
+              <KeyRound size={16} />
               Use recovery key
             </button>
           </div>
@@ -354,7 +354,7 @@ export function EncryptionPanel({
           </label>
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="submit" className="btn btn-primary" disabled={busy || !recoverInput.trim()}>
-              <Unlock size={15} />
+              <Unlock size={16} />
               {busy ? 'Recovering…' : 'Recover'}
             </button>
             <button
@@ -380,7 +380,7 @@ export function EncryptionPanel({
                 Change passphrase
               </button>
               <button type="button" className="btn" disabled={busy} onClick={() => void handleLock()}>
-                <Lock size={15} />
+                <Lock size={16} />
                 Lock
               </button>
             </div>
@@ -412,7 +412,7 @@ export function EncryptionPanel({
                       setSavedRotated(false)
                     }}
                   >
-                    <RefreshCw size={15} />
+                    <RefreshCw size={16} />
                   </button>
                 </div>
                 <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, fontSize: 13 }}>
