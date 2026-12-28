@@ -859,6 +859,13 @@ service cloud.firestore {
       allow create, update: if false;
     }
 
+    // ---------- per-user encryption keyring ----------
+    match /users/{userId}/encryption/keyring {
+      allow read: if signedIn() && uid() == userId;
+      allow create, update: if signedIn() && uid() == userId;
+      allow delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

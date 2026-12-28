@@ -31,12 +31,14 @@ import { ConfirmDialog } from './components/ConfirmDialog'
 import { TrashDialog } from './components/TrashDialog'
 import { InputDialog } from './components/InputDialog'
 import { AgentsPanel } from './components/AgentsPanel'
+import { EncryptionPanel } from './components/EncryptionPanel'
 import { UsagePanel } from './components/UsagePanel'
 import { ThemePanel } from './components/ThemePanel'
 import { LanguagePanel } from './components/LanguagePanel'
 import { SettingsDialog, type SettingsTab } from './components/SettingsDialog'
 import { PrivateText } from './components/PrivateText'
 import { useAgents, useAuth, useIsAdmin, useWorkspace } from './hooks/useFirebase'
+import { loadCachedDeviceKey } from './lib/encryption'
 import type { AwarenessUser } from './lib/collab/awareness'
 import { download, noteToMarkdown, safeFileName } from './lib/export'
 import {
@@ -338,6 +340,20 @@ function AppTree() {
    * The fallback keeps the signed-in branches from reading `null`.
    */
   const viewer = user ?? { uid: LOCAL_UID, displayName: null, email: null, photoURL: null }
+  const [encryptionKey, setEncryptionKey] = useState<CryptoKey | null>(null)
+  useEffect(() => {
+    if (!user?.uid) {
+      setEncryptionKey(null)
+      return
+    }
+    let active = true
+    void loadCachedDeviceKey(user.uid).then((key) => {
+      if (active) setEncryptionKey(key)
+    })
+    return () => {
+      active = false
+    }
+  }, [user?.uid])
   const {
     notes: allNotes,
     folders,
@@ -1977,6 +1993,7 @@ function AppTree() {
   )
 
   const handleSignOut = useCallback(async () => {
+    setEncryptionKey(null)
     await doSignOut()
     // Another account's notes must not come back as tabs.
     const paneId = newId('pane')
@@ -2516,6 +2533,15 @@ function AppTree() {
             <button className="btn ghost" onClick={() => void handleSignOut()}>
               <LogOut size={14} /> {t('settings.account.signOut')}
             </button>
+          )}
+          {!guest && user && (
+            <div className="settings-encryption" data-encryption={encryptionKey ? 'unlocked' : 'locked'}>
+              <EncryptionPanel
+                uid={user.uid}
+                onUnlocked={(key) => setEncryptionKey(key)}
+                onLocked={() => setEncryptionKey(null)}
+              />
+            </div>
           )}
         </div>
       ),

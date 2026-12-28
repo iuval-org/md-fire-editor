@@ -2009,3 +2009,33 @@ describe('equipos: seats y suscripción', () => {
     await assertFails(setDoc(doc(anonDb('agent-uid'), 'teams', 'agent-uid'), teamDoc({ ownerId: 'agent-uid' })))
   })
 })
+
+describe('encryption keyring', () => {
+  const keyringPath = (uid: string) => doc(db(uid), 'users', OWNER, 'encryption', 'keyring')
+  const keyringData = (tag = 'a') => ({
+    v: 1,
+    kdf: { name: 'PBKDF2-SHA256', iterations: 600000, salt: `salt-${tag}` },
+    umk: { byPassphrase: `pass-${tag}`, byRecovery: `rec-${tag}` },
+  })
+
+  it('allows the owner to create, read, and update their keyring, and denies delete', async () => {
+    await assertSucceeds(setDoc(keyringPath(OWNER), keyringData('initial')))
+    await assertSucceeds(getDoc(keyringPath(OWNER)))
+    await assertSucceeds(setDoc(keyringPath(OWNER), keyringData('rotated')))
+    await assertFails(deleteDoc(keyringPath(OWNER)))
+  })
+
+  it('denies access to other signed-in users and unauthenticated callers', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', OWNER, 'encryption', 'keyring'), keyringData('initial'))
+    })
+
+    await assertFails(getDoc(keyringPath(STRANGER)))
+    await assertFails(setDoc(keyringPath(STRANGER), keyringData('evil')))
+    await assertFails(deleteDoc(keyringPath(STRANGER)))
+
+    const anonRef = doc(db(), 'users', OWNER, 'encryption', 'keyring')
+    await assertFails(getDoc(anonRef))
+    await assertFails(setDoc(anonRef, keyringData('anon')))
+  })
+})
