@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "passphrase": "café ﬁre １２３",
+  "passphraseNormalized": "café fire 123",
+  "recoveryKey": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=",
+  "umk": "BRAbJjE8R1JdaHN+iZSfqrXAy9bh7PcCDRgjLjlET1o=",
+  "ck": "CRYjMD1KV2RxfouYpbK/zNnm8wANGic0QU5baHWCj5w=",
+  "keyId": "fk-1",
+  "noteId": "note-abc",
+  "noteVersion": 7,
+  "slot": "note-abc/body",
+  "plaintext": "# Encrypted note\n\nMarta leaves on Friday. # Encrypted note\n\nMarta leaves on Friday. # Encrypted note\n\nMarta leaves on Friday. # Encrypted note\n\nMarta leaves on Friday. # Encrypted note\n\nMarta leaves on Friday. # Encrypted note\n\nMarta leaves on Friday. ",
+  "keyring": {
+    "v": 1,
+    "kdf": {
+      "name": "pbkdf2-sha256",
+      "iterations": 600000,
+      "salt": "AQIDBAUGBwgJCgsMDQ4PEA=="
+    },
+    "umk": {
+      "byPassphrase": "AQADdW1rOecVwLUArPa+1aSHsX4itBLqhvtwZoDGE2gcYpu6AZak7f/fGMO/IkcxF6UD/molxtIE1bRMhco9fjMx",
+      "byRecovery": "AQADdW1rskNejFtNTkw3UJkRabrrqcqFJ3FBQVHdsjr5KOU0zJwyCFw0w1GlUlKILMO+gq1hlBc3FnoTzMkQLQ+9"
+    }
+  },
+  "envelopePlain": "AQAEZmstMVWMLLtRWin29sKpjW82zdWURP5eNydaBRlrNtxzIT04wPGoxJ4kkKnwiZI/lg0ri7ERSzPEF2t8gLF5unROpOc0KVH6xYffCgXj3QPlsRyuoXfcqJl+7OAom+osodEPXAdQYl9xlhKubFZozNy3GtyFzuj0IVPayVqvCYx2ml4Vzr/Hmq10HKgU9y9YveuqKLuFU4DX9+SorFlFTSZGc0WFsNC1XU0OBErr82wuidhmQDf2UoIWjV5N3TbPxfTAHMJDGZusdlj87HUXygYZ7lbykdziLikrQftIcu1E1R5Q4jwPrxGTP5TOzom68l61OZKJ8Nucftomb+Uamntxe83OsBw1FDhWbkHAI62OIcjURGBtzAKyhfA=",
+  "envelopeGzip": "AQEEZmstMcR6fx8cK8hUbaodYuTRUC7pPcGrYrKAe3E2KxeJ6zvriSNuDnCSDjRjGF+Tkf8CWhWkQpDlW6QL+RKqDfXeSrg7dyUlDYjVJD07Xrjy14zZ2rMy8UEx7HBkF1owSw==",
+  "recipient": {
+    "uid": "agent-1",
+    "publicKey": "BN5jIIIbO4gi/gldz0otkkDcnTMAEi/mFJrU0EzZ6AOO9Y3+3WKDpypVZKjH+DI8T4CTRzuRrddsn1pf8+KDEzM=",
+    "privateKey": "xwkpxOEV1UBYb2tM1982wPu2K9K3CnBirhAB4g9kCCc="
+  },
+  "grant": {
+    "epk": "BNQIbLDirEhQjXaNUoX+DcK7z4zSt6ME3tCvrPSuScWQ/nvA48YiF3yrqxLq4RFIiBJD6uvlRm7ZIC5B19aud4s=",
+    "ck": "AQAEZmstMU9mrABr/eDnvisGGA6uIympGyoNW+O2y4CWjP7P1xziuVwv192jXQdxQg3fRr/gu0qwIqsQSQygmrj1qw=="
+  }
+}

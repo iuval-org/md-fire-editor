@@ -11,6 +11,7 @@ pub mod config;
 pub mod engine;
 pub mod error;
 pub mod firestore;
+pub mod fmd1;
 pub mod i18n;
 pub mod link;
 pub mod model;
