@@ -394,8 +394,8 @@ Verificado el **2026-12-27** en `md-sync-app` (ver `#66` y `docs/encryption-plan
   `auditConfigs` del proyecto (antes no había `auditConfigs`). Las entradas aparecen en
   `cloudaudit.googleapis.com/data_access` con `protoPayload.serviceName="firestore.googleapis.com"`.
 - **Volumen estimado (base de 7 días, 2026-12-21 → 2026-12-27):** `read_ops_count` sumó 21,295
-  lecturas (~1,600/día en régimen estable, pico de 10,244 el 2026-12-21), es decir ~90k–100k
-  lecturas/mes (~100–200 MB/mes en Cloud Logging, dentro de los 50 GiB/mes gratuitos).
+  lecturas (~3,042/día en promedio; pico de 10,244 el 2026-12-21), es decir ~91k lecturas/mes
+  proyectadas a ese promedio (dentro de los 50 GiB/mes gratuitos de Cloud Logging).
 - **Consulta en Logs Explorer:**
   ```text
   logName:"cloudaudit.googleapis.com%2Fdata_access"
@@ -406,12 +406,12 @@ Verificado el **2026-12-27** en `md-sync-app` (ver `#66` y `docs/encryption-plan
 
 | Principal | Rol | Uso / Nota |
 |---|---|---|
-| `user:iuvalgoldansky@gmail.com` | `roles/owner` | Dueño del proyecto |
-| `user:soy.bob.ferguson.bot@gmail.com` | `roles/editor` | Cuenta bot; se mantiene como `roles/editor` por decisión del dueño (pendiente de bajar a menor privilegio cuando corresponda) |
-| `635094312443-compute@developer.gserviceaccount.com` | `roles/editor` | Service account por defecto; ejecuta el servicio Cloud Run `firemd-proxy` y el job `firemd-trash-purge` (`southamerica-east1`) |
-| `firebase-adminsdk-fbsvc@md-sync-app.iam.gserviceaccount.com` | `roles/firebase.sdkAdminServiceAgent` | Firebase Admin SDK (también tiene `firebaseappcheck.admin`, `firebaseauth.admin`, `iam.serviceAccountTokenCreator`, `storage.admin`) |
-| `service-635094312443@gcp-sa-firestore.iam.gserviceaccount.com` | `roles/firestore.serviceAgent` | Service agent administrado por Google para Firestore |
-| `service-635094312443@firebase-rules.iam.gserviceaccount.com` | `roles/firebaserules.system` | Service agent administrado por Google para evaluar reglas de Firestore |
+| Cuenta del dueño | `roles/owner` | Dueño del proyecto |
+| Cuenta bot | `roles/editor` | Se mantiene como `roles/editor` por decisión del dueño (pendiente de bajar a menor privilegio cuando corresponda) |
+| Compute Engine default service account | `roles/editor` | Service account por defecto; ejecuta el servicio Cloud Run `firemd-proxy` y el job `firemd-trash-purge` (`southamerica-east1`) |
+| Firebase Admin SDK service account | `roles/firebase.sdkAdminServiceAgent` | Firebase Admin SDK (también tiene `firebaseappcheck.admin`, `firebaseauth.admin`, `iam.serviceAccountTokenCreator`, `storage.admin`) |
+| Firestore service agent | `roles/firestore.serviceAgent` | Service agent administrado por Google para Firestore |
+| Firebase Rules service agent | `roles/firebaserules.system` | Service agent administrado por Google para evaluar reglas de Firestore |
 
 Para volver a revisar permisos y audit logs:
 ```bash
