@@ -393,9 +393,14 @@ Verificado el **2026-12-27** en `md-sync-app` (ver `#66` y `docs/encryption-plan
 - **Data Access audit logs:** `DATA_READ` está **activado** para `datastore.googleapis.com` en
   `auditConfigs` del proyecto (antes no había `auditConfigs`). Las entradas aparecen en
   `cloudaudit.googleapis.com/data_access` con `protoPayload.serviceName="firestore.googleapis.com"`.
+- **Lectura de prueba (2026-12-28):** un `GetDocument` sobre una nota de prueba
+  (`audit-probe/test-note-check`, creada y borrada en la misma corrida) quedó registrado en
+  Cloud Logging como lectura correcta con la identidad del que leyó (la cuenta del dueño);
+  `protoPayload.methodName="google.firestore.v1.Firestore.GetDocument"`.
 - **Volumen estimado (base de 7 días, 2026-12-21 → 2026-12-27):** `read_ops_count` sumó 21,295
   lecturas (~3,042/día en promedio; pico de 10,244 el 2026-12-21), es decir ~91k lecturas/mes
-  proyectadas a ese promedio (dentro de los 50 GiB/mes gratuitos de Cloud Logging).
+  proyectadas a ese promedio (dentro de los 50 GiB/mes gratuitos de Cloud Logging;
+  [precios de Cloud Logging](https://cloud.google.com/logging/pricing)).
 - **Consulta en Logs Explorer:**
   ```text
   logName:"cloudaudit.googleapis.com%2Fdata_access"
