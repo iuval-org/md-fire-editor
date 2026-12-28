@@ -5,7 +5,7 @@
  * Uses `fmd1.ts` for all cryptographic operations. See docs/encryption-plan.md (§5.2, §5.3).
  */
 
-import { doc, getDoc, setDoc } from 'firebase/firestore'
+import { doc, getDoc, runTransaction, setDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import {
   aesKey,
@@ -87,6 +87,8 @@ export function parseRecoveryKey(text: string): Uint8Array {
 export interface KeyringBackend {
   load(uid: string): Promise<Keyring | null>
   save(uid: string, keyring: Keyring): Promise<void>
+  /** Atomically create a keyring only if none exists yet. */
+  create?(uid: string, keyring: Keyring): Promise<void>
 }
 
 export const firestoreKeyringBackend: KeyringBackend = {
@@ -99,6 +101,17 @@ export const firestoreKeyringBackend: KeyringBackend = {
   async save(uid: string, keyring: Keyring): Promise<void> {
     if (!db) throw new Error('Firestore is not initialized')
     await setDoc(doc(db, 'users', uid, 'encryption', 'keyring'), keyring)
+  },
+  async create(uid: string, keyring: Keyring): Promise<void> {
+    if (!db) throw new Error('Firestore is not initialized')
+    const ref = doc(db, 'users', uid, 'encryption', 'keyring')
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref)
+      if (snap.exists()) {
+        throw new Error('encryption is already set up for this account')
+      }
+      tx.set(ref, keyring)
+    })
   },
 }
 
@@ -233,7 +246,7 @@ export async function clearAllCachedDeviceKeys(): Promise<void> {
   })
 }
 
-/** Initial encryption setup: creates the keyring, persists it, and caches the non-extractable UMK. */
+/** Initial encryption setup: creates the keyring if none exists, persists it, and caches the non-extractable UMK. */
 export async function setupEncryption(
   uid: string,
   passphrase: string,
@@ -241,12 +254,27 @@ export async function setupEncryption(
   backend: KeyringBackend = firestoreKeyringBackend,
   opts: { iterations?: number } = {}
 ): Promise<{ keyring: Keyring; key: CryptoKey }> {
+  const existing = await backend.load(uid)
+  if (existing) {
+    throw new Error('encryption is already set up for this account')
+  }
   const { keyring, umk } = await createKeyring(passphrase, recoveryKeyRaw, undefined, opts)
-  await backend.save(uid, keyring)
-  const key = await aesKey(umk)
-  umk.fill(0)
-  await cacheDeviceKey(uid, key)
-  return { keyring, key }
+  try {
+    if (backend.create) {
+      await backend.create(uid, keyring)
+    } else {
+      const again = await backend.load(uid)
+      if (again) {
+        throw new Error('encryption is already set up for this account')
+      }
+      await backend.save(uid, keyring)
+    }
+    const key = await aesKey(umk)
+    await cacheDeviceKey(uid, key)
+    return { keyring, key }
+  } finally {
+    umk.fill(0)
+  }
 }
 
 /** Unlock encryption on this device using the passphrase. */

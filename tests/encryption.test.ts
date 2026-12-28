@@ -128,4 +128,55 @@ describe('encryption setup, unlock and recovery', () => {
     const unlockedRec = await unlockWithRecoveryKey('u1', recovery, backend)
     expect(unlockedRec.extractable).toBe(false)
   })
+
+  it('refuses to overwrite an existing keyring on setupEncryption', async () => {
+    const backend = createMemoryBackend()
+    const p1 = generatePassphrase()
+    const r1 = generateRecoveryKey()
+    const p2 = generatePassphrase()
+    const r2 = generateRecoveryKey()
+
+    await setupEncryption('u1', p1, r1, backend, { iterations: 1000 })
+    await expect(setupEncryption('u1', p2, r2, backend, { iterations: 1000 })).rejects.toThrow(
+      /already set up/i
+    )
+
+    await clearAllCachedDeviceKeys()
+    const unlocked = await unlockWithPassphrase('u1', p1, backend)
+    expect(unlocked.extractable).toBe(false)
+  })
+
+  it('uses backend.create when provided to prevent concurrent setup overwrites', async () => {
+    const store = new Map<string, Keyring>()
+    let saveCalled = 0
+    const backend: KeyringBackend = {
+      async load(uid) {
+        return store.get(uid) ?? null
+      },
+      async save(uid, keyring) {
+        saveCalled += 1
+        store.set(uid, structuredClone(keyring))
+      },
+      async create(uid, keyring) {
+        if (store.has(uid)) throw new Error('encryption is already set up for this account')
+        store.set(uid, structuredClone(keyring))
+      },
+    }
+
+    const p1 = generatePassphrase()
+    const r1 = generateRecoveryKey()
+    const p2 = generatePassphrase()
+    const r2 = generateRecoveryKey()
+
+    // Both calls see `null` before either writes, simulating two tabs racing.
+    const results = await Promise.allSettled([
+      setupEncryption('u1', p1, r1, backend, { iterations: 1000 }),
+      setupEncryption('u1', p2, r2, backend, { iterations: 1000 }),
+    ])
+    const fulfilled = results.filter((r) => r.status === 'fulfilled')
+    const rejected = results.filter((r) => r.status === 'rejected')
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+    expect(saveCalled).toBe(0)
+  })
 })
