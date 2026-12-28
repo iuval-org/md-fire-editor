@@ -1,7 +1,7 @@
 # End-to-end encryption: threat model, options and rollout
 
-**Status**: proposal, needs a product decision (§10). Nothing here is implemented.
-**Date**: 22 Dec 2026. **Ticket**: #27.
+**Status**: approved (28 Dec 2026) — build opt-in encrypted folders (§10).
+**Date**: 22 Dec 2026 (approved 28 Dec 2026). **Ticket**: #27.
 **Evidence**: a spike against the real proxy, the current `firestore.rules`, a real browser and
 Rust. Code in [`spikes/e2ee/`](spikes/e2ee/), recorded output in
 [`spikes/e2ee/RESULT.txt`](spikes/e2ee/RESULT.txt).
@@ -465,12 +465,14 @@ identical in three runtimes, and every future feature having to work without the
 content. Server-side search, AI on the backend, email previews and web publishing are ruled out for
 encrypted folders.
 
-## 10. Decision needed
+## 10. Decision
 
-Whether to build this at all. #9 positioned the product as **not** end-to-end encrypted, on the
-grounds that rules and agents need to see the content. This investigation shows that neither does:
-rules use only structural metadata, and an agent can decrypt on the client. The remaining question is
-demand, not feasibility. The stage 0 fixes are worth doing either way.
+**Approved by the owner on 28 December 2026:** build opt-in encrypted folders, off by default.
+
+#9 previously positioned the product as **not** end-to-end encrypted, on the grounds that rules and
+agents need to see the content. This investigation showed that neither does: rules use only
+structural metadata, and an agent can decrypt on the client. Stage 0 groundwork and stage 1+ follow
+in §11.
 
 ## 11. Follow-up issues
 
