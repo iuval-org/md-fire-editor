@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { onAuthStateChanged, type User } from 'firebase/auth'
 import { auth, isFirebaseReady, signInWithGoogle, signOutUser, warmSignIn } from '../firebase'
+import { clearAllCachedDeviceKeys } from '../lib/encryption'
 import {
   createFolder,
   createNote,
@@ -86,6 +87,7 @@ export function useAuth() {
   }, [])
 
   const doSignOut = useCallback(async () => {
+    await clearAllCachedDeviceKeys()
     await signOutUser()
   }, [])
 
