@@ -799,7 +799,7 @@ export const it: Messages = {
       requested: 'Richiesta di {amount} inviata. Viene accreditata quando il pagamento è confermato.',
     },
     footer:
-      'Calcolato con le tariffe pubbliche di Firestore Standard (Stati Uniti): {reads} ogni 100.000 letture, {writes} ogni 100.000 scritture e {deletes} ogni 100.000 eliminazioni. L’addebito è giornaliero: l’utilizzo oltre la quota giornaliera, margine dell’app incluso. Lo spazio include PITR e backup, in proporzione ai byte archiviati. Le misurazioni le fa l’app: servono alla trasparenza, ma la fatturazione reale dovrà essere misurata dal server. I pagamenti con carta non sono ancora attivi: le richieste di ricarica restano in sospeso.',
+      'Calcolato con le tariffe pubbliche di Firestore Standard (Stati Uniti): {reads} ogni 100.000 letture, {writes} ogni 100.000 scritture e {deletes} ogni 100.000 eliminazioni. L’addebito è giornaliero: l’utilizzo oltre la quota giornaliera, margine dell’app incluso. Lo spazio include PITR e backup, in proporzione ai byte archiviati. Il server misura ciò che viene addebitato. Polar gestisce i pagamenti con carta.',
   },
   renameTag: {
     heading: 'Rinomina etichetta',
@@ -971,8 +971,7 @@ export const it: Messages = {
       '**Quanto costa**\n\n' +
       'Il piano gratuito comprende 100 MB di spazio, 6000 azioni di scrittura e 700 operazioni ' +
       'degli agenti al giorno, senza carta. Oltre questi limiti paghi da un saldo prepagato, in pacchetti da ' +
-      '5 o 20 dollari, a prezzi unitari pubblici. Nessun abbonamento obbligatorio; c’è anche ' +
-      'un piano facoltativo a pagamento mensile.\n\n' +
+      '5 o 20 dollari, a prezzi unitari pubblici. Non c’è alcun abbonamento.\n\n' +
       '**Dove leggere di più**\n\n' +
       '- Piani e tariffe unitarie: `/pricing`\n' +
       '- La guida per gli agenti, la CLI e il server MCP: `/agent.md`\n' +

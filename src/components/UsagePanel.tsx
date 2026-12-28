@@ -618,6 +618,8 @@ export function UsagePanel({
         aria-labelledby="usage-tab-balance"
         hidden={tab !== 'balance'}
       >
+        {/* No hay planes (D20): solo aparece si la cuenta ya trae uno. */}
+        {(planState !== 'none' || onSubscribe) && (
         <section className="usage-section">
           <div className="usage-section-head">
             <Sparkles size={14} />
@@ -669,6 +671,7 @@ export function UsagePanel({
             })}
           </p>
         </section>
+        )}
 
         <section className="usage-section">
           <div className="usage-section-head">

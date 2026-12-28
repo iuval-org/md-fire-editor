@@ -779,7 +779,7 @@ export const en = {
       range: 'The amount must be between {min} and {max}.',
       requested: 'Request for {amount} sent. It is credited once the payment is confirmed.',
     },
-    footer: 'Calculated with the public Firestore Standard rates (US): {reads}/100k reads, {writes}/100k writes and {deletes}/100k deletes. The charge is for the day: usage above the daily quota, with the app margin included. Storage includes PITR and backup, prorated by the bytes stored. The app takes the measurements: they are there for transparency, but real billing will have to be measured by the server. Card payments are not enabled yet: top-up requests stay pending.',
+    footer: 'Calculated with the public Firestore Standard rates (US): {reads}/100k reads, {writes}/100k writes and {deletes}/100k deletes. The charge is for the day: usage above the daily quota, with the app margin included. Storage includes PITR and backup, prorated by the bytes stored. The server measures what is charged. Polar processes card payments.',
   },
   renameTag: {
     heading: 'Rename tag',
@@ -960,8 +960,7 @@ export const en = {
       '**What it costs**\n\n' +
       'The free tier is 100 MB of storage, 6,000 writing actions and 700 agent ' +
       'operations a day, no card required. Past that you pay from a prepaid balance bought in packs of ' +
-      '5 or 20 dollars, at published per-unit prices. No subscription required; there is also ' +
-      'an optional plan billed monthly.\n\n' +
+      '5 or 20 dollars, at published per-unit prices. There is no subscription.\n\n' +
       '**Where to read more**\n\n' +
       '- Plans and the per-unit tariff: `/pricing`\n' +
       '- The agent guide, CLI and MCP server: `/agent.md`\n' +

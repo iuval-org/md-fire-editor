@@ -366,6 +366,7 @@ export function createPolar({
 
     /** `false` cuando al proxy le falta el producto recurrente (la UI lo dice). */
     subscriptionEnabled: Boolean(subscriptionProductId),
+    teamEnabled: Boolean(teamProductId),
 
     /**
      * Webhook: `order.paid` acredita saldo (neto, sin impuestos ni descuentos) y

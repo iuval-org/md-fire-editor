@@ -470,6 +470,16 @@ describe('suscripción individual por HTTP (D15)', () => {
     expect((await post('/v1/billing/subscribe', {})).status).toBe(503)
   })
 
+  it('sin producto de equipo responde 503 antes de marcar al pagador', async () => {
+    const createTeamSession = vi.fn()
+    await start({}, { checkout: { ...checkout, createTeamSession, teamEnabled: false } })
+    const response = await post('/v1/team/checkout', { teamId: 'owner' })
+    expect(response.status).toBe(503)
+    expect(await response.json()).toMatchObject({ error: 'team-not-configured' })
+    expect(createTeamSession).not.toHaveBeenCalled()
+    expect(await store.readDoc('credits/owner')).toBeNull()
+  })
+
   it('el webhook escribe el entitlement y el claim, y un duplicado no duplica el período', async () => {
     const setClaim = vi.fn()
     await start({}, { setClaim })

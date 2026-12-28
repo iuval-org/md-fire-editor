@@ -805,7 +805,7 @@ export const de: Messages = {
         'Anfrage über {amount} gesendet. Der Betrag wird gutgeschrieben, sobald die Zahlung bestätigt ist.',
     },
     footer:
-      'Berechnet mit den öffentlichen Preisen von Firestore Standard (USA): {reads}/100.000 Lesezugriffe, {writes}/100.000 Schreibzugriffe und {deletes}/100.000 Löschvorgänge. Die Kosten gelten für den laufenden Kalendertag: Nutzung über dem Tageskontingent, einschließlich App-Marge. Der Speicher enthält PITR und Backup, anteilig nach gespeicherten Bytes. Die Messwerte stammen von der App: Sie dienen der Transparenz, die echte Abrechnung muss der Server messen. Kartenzahlungen sind noch nicht aktiviert: Aufladeanfragen bleiben offen.',
+      'Berechnet mit den öffentlichen Preisen von Firestore Standard (USA): {reads}/100.000 Lesezugriffe, {writes}/100.000 Schreibzugriffe und {deletes}/100.000 Löschvorgänge. Die Kosten gelten für den laufenden Kalendertag: Nutzung über dem Tageskontingent, einschließlich App-Marge. Der Speicher enthält PITR und Backup, anteilig nach gespeicherten Bytes. Der Server misst, was berechnet wird. Kartenzahlungen wickelt Polar ab.',
   },
   renameTag: {
     heading: 'Tag umbenennen',
@@ -979,8 +979,7 @@ export const de: Messages = {
       '**Was es kostet**\n\n' +
       'Kostenlos sind 100 MB Speicher sowie täglich 6.000 Schreibvorgänge und 700 Agentenvorgänge, ' +
       'ganz ohne Karte. Darüber hinaus zahlst du aus einem Prepaid-Guthaben, das du in Paketen zu ' +
-      '5 oder 20 Dollar kaufst, zu veröffentlichten Stückpreisen. Ein Abo ist nicht nötig; es gibt auch ' +
-      'ein optionales Abo mit monatlicher Abrechnung.\n\n' +
+      '5 oder 20 Dollar kaufst, zu veröffentlichten Stückpreisen. Ein Abo gibt es nicht.\n\n' +
       '**Wo du mehr erfährst**\n\n' +
       '- Tarife und Stückpreise: `/pricing`\n' +
       '- Die Anleitung für Agenten, CLI und MCP-Server: `/agent.md`\n' +

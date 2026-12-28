@@ -265,7 +265,7 @@
           people. This page lists what is kept, who else can see it, how long it stays, and how to
           remove it.
         </p>
-        <p class="note">Last updated 23 November 2026.</p>
+        <p class="note">Last updated 28 December 2026.</p>
 
         <section id="who">
           <h2>Who runs it</h2>
@@ -287,6 +287,19 @@
             and whether a link grants access.
           </p>
           <p>
+            Attachments: the images and PDFs you add to a note, stored in a private bucket and
+            served only to people who can open that note.
+          </p>
+          <p>
+            Sharing by email: a one-way hash of your verified email address linked to your account,
+            so that someone who already knows the address can share with you. Your display name is
+            visible to other signed-in users.
+          </p>
+          <p>
+            Connected agents: the name, type, version and last activity of each agent or desktop app
+            you sign in.
+          </p>
+          <p>
             Sync data: the blocks that carry edits between devices, and presence information such as
             cursor position, selection, display name and colour. Presence disappears shortly after
             you stop editing.
@@ -297,13 +310,13 @@
             numbers.
           </p>
           <p>
-            Billing: your balance and an append-only record of top-ups. Card details never reach us,
-            because the payment is processed by Polar.
+            Billing: your balance and an append-only record of top-ups and charges. Card details
+            never reach us, because the payment is processed by Polar.
           </p>
           <p>
             Product events and errors: a fixed list of event names such as note created or export,
-            and when something fails, the error type and a shortened message. There is no free text
-            and no third-party analytics script.
+            and when something fails, the error type and the place in our code where it happened. There
+            is no free text and no third-party analytics script.
           </p>
           <p>
             Data in your browser: session, theme and layout preferences, and the offline cache. If
@@ -354,6 +367,10 @@
                 <td>Until you delete them.</td>
               </tr>
               <tr>
+                <td>Deleted notes and their attachments</td>
+                <td>Up to 30 days in the trash, unless you empty it first. Then removed.</td>
+              </tr>
+              <tr>
                 <td>Sync blocks</td>
                 <td>Compacted as you edit. Old blocks are pruned automatically.</td>
               </tr>
@@ -367,7 +384,7 @@
               </tr>
               <tr>
                 <td>Product events and error reports</td>
-                <td>Kept briefly and pruned automatically.</td>
+                <td>180 days, then deleted automatically.</td>
               </tr>
               <tr>
                 <td>Backups</td>
@@ -388,7 +405,8 @@
             want. The format stays Markdown.
           </p>
           <p>
-            Delete: deleting a note removes it and its content. To close the whole account, write to
+            Delete: a deleted note goes to the trash, where you can restore it or remove it for good.
+            After 30 days it is removed automatically. To close the whole account, write to
             the address above. It is done within 30 days, except for records that tax law requires
             us to keep.
           </p>
