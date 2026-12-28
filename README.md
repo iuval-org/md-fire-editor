@@ -376,6 +376,7 @@ Todo esto vive en el proyecto `md-sync-app` del plan **Blaze**.
 | Firestore PITR | restauración a cualquier minuto de los últimos 7 días | *Firestore → Backups* |
 | Backup diario | snapshot automático, retención 7 días | *Firestore → Backups* |
 | Delete protection | la base no se puede borrar sin desactivarla antes | *Firestore → Database* |
+| Firestore Data Access audit logs | `DATA_READ` habilitado en `datastore.googleapis.com` (sin exenciones) | *IAM & Admin → Audit Logs* / *Logs Explorer* |
 
 El presupuesto avisa, no corta el gasto: Blaze no tiene tope. Si querés un tope duro,
 hay que apagar el proyecto a mano o pasar a presupuesto con corte por Cloud Billing.
@@ -384,6 +385,43 @@ Además, `.github/workflows/uptime.yml` corre `scripts/check-site.mjs` cada hora
 si el sitio no responde, si el certificado no cubre el host, si le quedan menos de 21
 días o si desaparecen los headers (CSP, HSTS, `X-Frame-Options`) o el canonical. Ese
 es el que detecta un renewal fallido; el uptime check de Google sólo ve si responde.
+
+### Auditoría de lectura e IAM de Firestore
+
+Verificado el **2026-12-27** en `md-sync-app` (ver `#66` y `docs/encryption-plan.md` §7):
+
+- **Data Access audit logs:** `DATA_READ` está **activado** para `datastore.googleapis.com` en
+  `auditConfigs` del proyecto (antes no había `auditConfigs`). Las entradas aparecen en
+  `cloudaudit.googleapis.com/data_access` con `protoPayload.serviceName="firestore.googleapis.com"`.
+- **Lectura de prueba (2026-12-28):** un `GetDocument` sobre una nota de prueba
+  (`audit-probe/test-note-check`, creada y borrada en la misma corrida) quedó registrado en
+  Cloud Logging como lectura correcta con la identidad del que leyó (la cuenta del dueño);
+  `protoPayload.methodName="google.firestore.v1.Firestore.GetDocument"`.
+- **Volumen estimado (base de 7 días, 2026-12-21 → 2026-12-27):** `read_ops_count` sumó 21,295
+  lecturas (~3,042/día en promedio; pico de 10,244 el 2026-12-21), es decir ~91k lecturas/mes
+  proyectadas a ese promedio (dentro de los 50 GiB/mes gratuitos de Cloud Logging;
+  [precios de Cloud Logging](https://cloud.google.com/logging/pricing)).
+- **Consulta en Logs Explorer:**
+  ```text
+  logName:"cloudaudit.googleapis.com%2Fdata_access"
+  protoPayload.serviceName="firestore.googleapis.com"
+  ```
+
+**Quién puede leer Firestore hoy (`md-sync-app`):**
+
+| Principal | Rol | Uso / Nota |
+|---|---|---|
+| Cuenta del dueño | `roles/owner` | Dueño del proyecto |
+| Cuenta bot | `roles/editor` | Se mantiene como `roles/editor` por decisión del dueño (pendiente de bajar a menor privilegio cuando corresponda) |
+| Compute Engine default service account | `roles/editor` | Service account por defecto; ejecuta el servicio Cloud Run `firemd-proxy` y el job `firemd-trash-purge` (`southamerica-east1`) |
+| Firebase Admin SDK service account | `roles/firebase.sdkAdminServiceAgent` | Firebase Admin SDK (también tiene `firebaseappcheck.admin`, `firebaseauth.admin`, `iam.serviceAccountTokenCreator`, `storage.admin`) |
+| Firestore service agent | `roles/firestore.serviceAgent` | Service agent administrado por Google para Firestore |
+| Firebase Rules service agent | `roles/firebaserules.system` | Service agent administrado por Google para evaluar reglas de Firestore |
+
+Para volver a revisar permisos y audit logs:
+```bash
+gcloud projects get-iam-policy md-sync-app --format="json(auditConfigs,bindings)"
+```
 
 ## Dominio
 
