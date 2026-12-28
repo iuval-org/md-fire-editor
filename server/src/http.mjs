@@ -468,6 +468,7 @@ export function createProxyHandler({
         if (req.method !== 'POST') throw new HttpError(405, 'method-not-allowed')
         if (!enforceRateLimit(res, 'billing', identity, req, cors)) return
         if (!checkout) throw new HttpError(503, 'checkout-not-configured')
+        if (checkout.teamEnabled === false) throw new HttpError(503, 'team-not-configured')
         const raw = await readBody(req)
         const payload = parseJson(raw)
         const teamId =
