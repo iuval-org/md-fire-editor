@@ -9,6 +9,7 @@ import {
   mergeDeferred,
   noteCanEdit,
   noteStamp,
+  saveEncryptedNoteContent,
   saveNoteContent,
   MAX_MARKDOWN_BYTES,
   type DeferredWrite,
@@ -27,6 +28,7 @@ import { extractTags, type TagNode } from '../lib/tags'
 import { parseProperties, setProperty } from '../lib/properties'
 import type { AwarenessUser } from '../lib/collab/awareness'
 import type { ProviderStatus, SyncStats } from '../lib/collab/provider'
+import { encryptedFoldersEnabled, type NoteCipher } from '../lib/encryptedNotes'
 import type { PaneLeaf } from '../lib/panes'
 
 /**
@@ -63,6 +65,10 @@ interface NoteDocumentProps {
   onPresence: (users: AwarenessUser[]) => void
   onStatus: (status: ProviderStatus) => void
   onStats?: (stats: SyncStats) => void
+  /** Note content key for saving encrypted notes when unlocked. */
+  noteKey?: CryptoKey
+  /** Note cipher passed to the collaborative editor for encrypted notes. */
+  noteCipher?: NoteCipher
   /**
    * Bumped when the title is asked for from outside the pane (Space on the
    * tree row). A counter, not a boolean, so asking twice works twice.
@@ -92,6 +98,8 @@ function NoteDocument({
   onPresence,
   onStatus,
   onStats,
+  noteKey,
+  noteCipher,
   focusTitle = 0,
 }: NoteDocumentProps) {
   const t = useT()
@@ -193,19 +201,33 @@ function NoteDocument({
     }
   }, [])
 
+  const savePatch = useCallback(
+    (patch: { title?: string; markdown?: string; tags?: string[] }, maxChars = MAX_MARKDOWN_BYTES) => {
+      if (isEncryptedNote(note) && noteKey) {
+        return saveEncryptedNoteContent(note.id, noteKey, {
+          ...patch,
+          version: note.version + 1,
+          currentMeta: { title: title.trim(), tags: note.tags },
+        })
+      }
+      return saveNoteContent(note.id, {
+        ...patch,
+        version: note.version + 1,
+        maxChars,
+      })
+    },
+    [note, noteKey, title]
+  )
+
   const persist = useCallback(
     (patch: { title?: string; markdown?: string; tags?: string[] }, maxChars = MAX_MARKDOWN_BYTES) => {
       if (creatingRef.current) {
         deferred.current = mergeDeferred(deferred.current, patch, maxChars)
         return
       }
-      void saveNoteContent(note.id, {
-        ...patch,
-        version: note.version + 1,
-        maxChars,
-      }).catch(() => undefined)
+      void savePatch(patch, maxChars).catch(() => undefined)
     },
-    [note.id, note.version]
+    [savePatch]
   )
 
   // The document exists now: send whatever was typed while it did not. The ref
@@ -217,12 +239,8 @@ function NoteDocument({
     const wait = deferred.current
     if (!wait) return
     deferred.current = null
-    void saveNoteContent(note.id, {
-      ...wait.patch,
-      version: note.version + 1,
-      maxChars: wait.maxChars,
-    }).catch(() => undefined)
-  }, [creating, note.id, note.version])
+    void savePatch(wait.patch, wait.maxChars).catch(() => undefined)
+  }, [creating, savePatch])
 
   const handleMarkdownChange = useCallback(
     (nextBody: string) => {
@@ -277,13 +295,12 @@ function NoteDocument({
               value: change.value,
             })
       frontmatterRef.current = splitFrontmatter(next).frontmatter
-      await saveNoteContent(note.id, {
+      await savePatch({
         markdown: next,
         tags: extractTags(next),
-        version: note.version + 1,
       })
     },
-    [note.id, note.markdown, note.version]
+    [note.markdown, savePatch]
   )
 
   const header = (
@@ -383,6 +400,7 @@ function NoteDocument({
           autocompleteNotes={allNotes}
           autocompleteTags={tagTree}
           onOpenWikilink={onOpenWikilink}
+          cipher={noteCipher}
         />
       </div>
       <NoteMargin note={note} />
@@ -461,6 +479,10 @@ interface NotePaneProps {
   onPresence: (users: AwarenessUser[]) => void
   onStatus: (status: ProviderStatus) => void
   onStats?: (stats: SyncStats) => void
+  /** Note content key for encrypted notes when unlocked. */
+  noteKey?: CryptoKey
+  /** Note cipher for encrypted collaborative editing when unlocked. */
+  noteCipher?: NoteCipher
 }
 
 /**
@@ -513,6 +535,8 @@ export function NotePane({
   onPresence,
   onStatus,
   onStats,
+  noteKey,
+  noteCipher,
 }: NotePaneProps) {
   const t = useT()
   const activeTabId = pane.activeTabId
@@ -592,8 +616,8 @@ export function NotePane({
           </p>
         )}
 
-        {/* Clients without decryption support must not mount the editor on ciphertext. */}
-        {hasTab && note && isEncryptedNote(note) && (
+        {/* Clients without decryption support or an unlocked key must not mount the editor on ciphertext. */}
+        {hasTab && note && isEncryptedNote(note) && (!encryptedFoldersEnabled() || !noteKey || !noteCipher) && (
           <div className="empty" style={{ minHeight: '50vh' }}>
             <p className="empty-title">{t('note.encryptedTitle')}</p>
             <p className="hint" style={{ maxWidth: 340, textAlign: 'center' }}>
@@ -603,7 +627,7 @@ export function NotePane({
         )}
 
         {/* Only the focused pane owns the sync indicator in the top bar. */}
-        {hasTab && note && !isEncryptedNote(note) && (
+        {hasTab && note && (!isEncryptedNote(note) || (encryptedFoldersEnabled() && noteKey && noteCipher)) && (
           <NoteDocument
             key={note.id}
             note={note}
@@ -622,6 +646,8 @@ export function NotePane({
             onPresence={focused ? onPresence : ignorePresence}
             onStatus={focused ? onStatus : ignoreStatus}
             onStats={focused ? onStats : ignoreStats}
+            noteKey={noteKey}
+            noteCipher={noteCipher}
             focusTitle={focused ? titleFocus : 0}
           />
         )}

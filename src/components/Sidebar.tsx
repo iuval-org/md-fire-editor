@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   Bell,
   ChevronRight,
+  FolderLock,
   FolderPlus,
   Inbox,
   Workflow,
@@ -55,6 +56,8 @@ export interface SidebarProps {
   /** No folder: which one a new note lands in is the panel's decision. */
   onNewNote: () => void
   onNewFolder: () => void
+  /** Present when private encrypted folders are enabled and unlocked. */
+  onNewEncryptedFolder?: () => void
   onNewCanvas: () => void
   /**
    * Opens the quick switcher. Absent in tests that only want the tree; the
@@ -199,6 +202,7 @@ export function Sidebar({
   onSelect,
   onNewNote,
   onNewFolder,
+  onNewEncryptedFolder,
   onNewCanvas,
   onSearch,
   onNoteMenu,
@@ -705,6 +709,16 @@ export function Sidebar({
         <button className="icon-btn" onClick={onNewFolder} aria-label={t('sidebar.newFolder')} title={t('sidebar.newFolder')}>
           <FolderPlus size={16} />
         </button>
+        {onNewEncryptedFolder && (
+          <button
+            className="icon-btn"
+            onClick={onNewEncryptedFolder}
+            aria-label={t('sidebar.newEncryptedFolder')}
+            title={t('sidebar.newEncryptedFolder')}
+          >
+            <FolderLock size={16} />
+          </button>
+        )}
         <button className="icon-btn" onClick={onNewCanvas} aria-label={t('sidebar.newCanvas')} title={t('sidebar.newCanvas')}>
           <Workflow size={16} />
         </button>

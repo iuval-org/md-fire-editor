@@ -109,6 +109,8 @@ export const fr: Messages = {
     exportDone: 'Notes exportées\u00a0: {count} dans {file}, prêt à ouvrir dans Obsidian.',
     exportDoneMissing:
       'Notes exportées\u00a0: {count} dans {file}. Pièces jointes absentes du fichier\u00a0: {missing}. Ces liens pointent toujours vers le cloud\u00a0; exportez à nouveau pour réessayer.',
+    exportDoneSkippedEncrypted:
+      'Notes exportées\u00a0: {count} dans {file}. Notes chiffrées verrouillées ignorées\u00a0: {skipped}.',
     exportFailed: 'Impossible d’exporter le vault. Vérifiez la connexion.',
     exportPreparing: 'Notes à préparer : {count}…',
     exportProgress: 'Préparation… {done}/{total}',
@@ -171,6 +173,7 @@ export const fr: Messages = {
     label: 'Notes et dossiers',
     newNote: 'Nouvelle note',
     newFolder: 'Nouveau dossier',
+    newEncryptedFolder: 'Nouveau dossier chiffré',
     newCanvas: 'Nouveau canvas',
     closePanel: 'Fermer le panneau',
     hidePanel: 'Masquer le panneau',
@@ -409,6 +412,7 @@ export const fr: Messages = {
     folder: {
       newNote: 'Nouvelle note',
       newFolder: 'Nouveau dossier',
+      newEncryptedFolder: 'Nouveau dossier chiffré',
       rename: 'Renommer',
       tags: 'Étiquettes',
       sort: 'Tri',

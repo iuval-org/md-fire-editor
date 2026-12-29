@@ -5,6 +5,7 @@ import { isChangeOrigin } from '@tiptap/extension-collaboration'
 import { Loader2 } from 'lucide-react'
 import { useT } from '../i18n/index.ts'
 import type { ProviderStatus, SyncStats } from '../lib/collab/provider'
+import type { NoteCipher } from '../lib/encryptedNotes'
 import { acquireNoteSession } from '../lib/collab/noteSession'
 import type { AwarenessUser, CollabUser } from '../lib/collab/awareness'
 import { MAX_MARKDOWN_BYTES, type Note } from '../lib/notes'
@@ -74,6 +75,8 @@ interface CollaborativeEditorProps {
   autocompleteTags?: TagNode[]
   /** Called when a user clicks a `[[wikilink]]` in the editor. */
   onOpenWikilink?: (target: string) => void
+  /** Optional fmd1 cipher for end-to-end encrypted notes. */
+  cipher?: NoteCipher
 }
 
 export function CollaborativeEditor({
@@ -93,6 +96,7 @@ export function CollaborativeEditor({
   autocompleteNotes = [],
   autocompleteTags = [],
   onOpenWikilink,
+  cipher,
 }: CollaborativeEditorProps) {
   const t = useT()
   const [focused, setFocused] = useState(false)
@@ -125,7 +129,9 @@ export function CollaborativeEditor({
   // one document instead of syncing against each other. They exist on the first
   // render because the editor extensions need real instances.
   const owner = useId()
-  const [session] = useState(() => acquireNoteSession(note.id, uid, userInfo, owner, local))
+  const [session] = useState(() =>
+    acquireNoteSession(note.id, uid, userInfo, owner, local, undefined, cipher)
+  )
 
   useEffect(() => () => session.release(owner), [session, owner])
 

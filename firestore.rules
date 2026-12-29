@@ -187,6 +187,10 @@ service cloud.firestore {
         && (!isEncrypted(d) || (
           d.name == ''
           && d.access == 'restricted'
+          && d.memberIds.size() == 1
+          && d.memberIds[0] == d.ownerId
+          && d.roles.keys().hasOnly([d.ownerId])
+          && d.roles[d.ownerId] == 'owner'
           && d.keys().hasAny(['encryptedKey'])
           && d.keys().hasAny(['encryptedName'])
         ))

@@ -469,9 +469,10 @@ export class FirestoreYjsProvider {
         try {
           state = await this.cipher.openPendingState(state)
           queue = queue.byteLength > 0 ? await this.cipher.openPendingQueue(queue) : queue
-        } catch {
+        } catch (err) {
           // A sealed draft that cannot be opened with the current key must not
           // be applied as raw bytes or block the note from opening.
+          console.warn(`[collab] failed to decrypt pending draft for note ${this.noteId}`, err)
           this.resolveLocalState()
           return
         }

@@ -13,6 +13,7 @@ import {
   getDocs,
   serverTimestamp,
   setDoc,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore'
 import * as Y from 'yjs'
@@ -37,6 +38,7 @@ const PROJECT_ID = 'demo-firemd'
 const RULES = readFileSync(resolve(process.cwd(), 'firestore.rules'), 'utf8')
 
 const ALICE = { uid: 'alice-enc', token: { firebase: { sign_in_provider: 'password' } } }
+const BOB = { uid: 'bob-enc', token: { firebase: { sign_in_provider: 'password' } } }
 
 describe('encrypted folders emulator acceptance (#70)', () => {
   let env: RulesTestEnvironment
@@ -113,6 +115,49 @@ describe('encrypted folders emulator acceptance (#70)', () => {
         access: 'restricted',
         createdAt: now,
         updatedAt: now,
+      })
+    )
+
+    // Second member disallowed on private encrypted folders (create)
+    await assertFails(
+      setDoc(doc(db, 'folders', 'bad-4'), {
+        ownerId: ALICE.uid,
+        name: '',
+        encryption: { v: 1 },
+        encryptedKey,
+        encryptedName,
+        parentId: null,
+        tags: [],
+        memberIds: [ALICE.uid, BOB.uid],
+        roles: { [ALICE.uid]: 'owner', [BOB.uid]: 'editor' },
+        access: 'restricted',
+        createdAt: now,
+        updatedAt: now,
+      })
+    )
+
+    // Second member disallowed on private encrypted folders (update)
+    await assertSucceeds(
+      setDoc(doc(db, 'folders', 'good-enc'), {
+        ownerId: ALICE.uid,
+        name: '',
+        encryption: { v: 1 },
+        encryptedKey,
+        encryptedName,
+        parentId: null,
+        tags: [],
+        memberIds: [ALICE.uid],
+        roles: { [ALICE.uid]: 'owner' },
+        access: 'restricted',
+        createdAt: now,
+        updatedAt: now,
+      })
+    )
+    await assertFails(
+      updateDoc(doc(db, 'folders', 'good-enc'), {
+        memberIds: [ALICE.uid, BOB.uid],
+        roles: { [ALICE.uid]: 'owner', [BOB.uid]: 'editor' },
+        updatedAt: serverTimestamp(),
       })
     )
   })
