@@ -411,6 +411,9 @@ export const pt: Messages = {
       newNote: 'Nova nota',
       newFolder: 'Nova pasta',
       newEncryptedFolder: 'Pasta cifrada',
+      encrypt: 'Cifrar pasta…',
+      resumeEncrypt: 'Retomar cifra…',
+      decrypt: 'Decifrar pasta…',
       rename: 'Renomear',
       tags: 'Etiquetas',
       sort: 'Ordem',
@@ -1026,5 +1029,23 @@ export const pt: Messages = {
     emptyAction: 'Esvaziar lixeira',
     emptying: 'Esvaziando…',
     close: 'Fechar',
+  },
+  convertFolder: {
+    encryptTitle: 'Cifrar “{name}”',
+    resumeTitle: 'Retomar cifragem de “{name}”',
+    decryptTitle: 'Decifrar “{name}”',
+    encryptBody:
+      'Cifra as notas uma por vez e remove formatos antigos em texto simples. Você pode parar e retomar a qualquer momento. Com {days} dias de PITR e backups, esta pasta estará totalmente cifrada a partir de {date}.',
+    decryptBody:
+      'Decifra as notas de volta para texto simples uma por vez e remove a cifragem da pasta.',
+    encryptAction: 'Cifrar pasta',
+    resumeAction: 'Retomar cifragem',
+    decryptAction: 'Decifrar pasta',
+    stop: 'Parar',
+    done: 'Concluído',
+    progress: 'Convertendo nota {done} de {total}…',
+    paused: 'Pausado após converter {count} notas. Nenhum dado foi perdido.',
+    encryptDone: '{count} notas convertidas. Totalmente cifrada a partir de {date}.',
+    decryptDone: '{count} notas convertidas de volta para texto simples.',
   },
 }
