@@ -619,24 +619,26 @@ pub fn push(backend: &dyn Backend, dir: &Path) -> Result<PushReport> {
 
     // Adjuntos binarios locales → nube: vincula cada adjunto a todas las notas
     // del manifiesto cuyo markdown lo referencia, excluyendo notas encriptadas
-    // (el endpoint de adjuntos guarda blobs en texto plano).
+    // (el endpoint de adjuntos guarda blobs en texto plano). Falla cerrado por
+    // nota usando `backend.note(&entry.id)` para no depender del tope de
+    // `backend.notes()` ni permitir subidas si la consulta falla.
     if !manifest.files.is_empty() {
-        let encrypted_note_ids: BTreeSet<String> = backend
-            .notes()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|note| note.encrypted)
-            .map(|note| note.id)
-            .collect();
         let mut note_refs: Vec<(String, BTreeSet<String>)> = Vec::new();
         for (rel_note, entry) in &manifest.files {
-            if encrypted_note_ids.contains(&entry.id) {
+            let Ok(content) = fs::read_to_string(dir.join(from_slash(rel_note))) else {
+                continue;
+            };
+            let keys = collect_referenced_keys(&content);
+            if keys.is_empty() {
                 continue;
             }
-            if let Ok(content) = fs::read_to_string(dir.join(from_slash(rel_note))) {
-                let keys = collect_referenced_keys(&content);
-                if !keys.is_empty() {
+            match backend.note(&entry.id) {
+                Ok(Some(note)) if !note.encrypted => {
                     note_refs.push((entry.id.clone(), keys));
+                }
+                Ok(Some(_)) | Ok(None) | Err(_) => {
+                    // Fail closed: skip attachment upload if the note is encrypted,
+                    // missing remotely, or its encryption state cannot be verified.
                 }
             }
         }
@@ -1785,6 +1787,97 @@ mod tests {
         assert!(
             backend.attachments.borrow().is_empty(),
             "must never upload plaintext attachment referenced by an encrypted note"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn push_skips_attachment_when_note_lookup_fails() {
+        struct FailingLookupBackend<'a> {
+            inner: &'a FakeBackend,
+            missing: bool,
+        }
+        impl Backend for FailingLookupBackend<'_> {
+            fn uid(&self) -> &str {
+                self.inner.uid()
+            }
+            fn folders(&self) -> Result<Vec<Folder>> {
+                self.inner.folders()
+            }
+            fn notes(&self) -> Result<Vec<NoteMeta>> {
+                Err(AppError::Proxy("boom".into()))
+            }
+            fn note(&self, _id: &str) -> Result<Option<NoteMeta>> {
+                if self.missing {
+                    Ok(None)
+                } else {
+                    Err(AppError::Proxy("boom".into()))
+                }
+            }
+            fn read_body(&self, note: &NoteMeta) -> Result<crate::model::NoteBody> {
+                self.inner.read_body(note)
+            }
+            fn replace_body(
+                &self,
+                note: &NoteMeta,
+                markdown: &str,
+                expected_etag: Option<&str>,
+            ) -> Result<crate::model::NoteWrite> {
+                self.inner.replace_body(note, markdown, expected_etag)
+            }
+            fn create_note(
+                &self,
+                folder: &Folder,
+                title: &str,
+                body: &str,
+                kind: NoteKind,
+            ) -> Result<crate::model::NoteWrite> {
+                self.inner.create_note(folder, title, body, kind)
+            }
+            fn upload_attachment(
+                &self,
+                note_id: &str,
+                name: &str,
+                content_type: &str,
+                bytes: &[u8],
+            ) -> Result<Option<crate::backend::AttachmentInfo>> {
+                self.inner
+                    .upload_attachment(note_id, name, content_type, bytes)
+            }
+        }
+
+        let dir = temp_dir("enc-attachment-fail-closed");
+        let mut backend = FakeBackend::new();
+        backend.add_folder("f1", "Trabajo", None);
+        let id = backend.add_note(Some("f1"), "Convertida", "![pic](secret.png)\n");
+        pull(&backend, &dir, false).unwrap();
+
+        fs::write(dir.join("secret.png"), b"PNG-SECRET-BYTES").unwrap();
+        {
+            let mut notes = backend.notes.borrow_mut();
+            let (meta, _) = notes.get_mut(&id).unwrap();
+            meta.encrypted = true;
+            meta.locked = true;
+        }
+
+        let failing_err = FailingLookupBackend {
+            inner: &backend,
+            missing: false,
+        };
+        let _report = push(&failing_err, &dir).unwrap();
+        assert!(
+            backend.attachments.borrow().is_empty(),
+            "must fail closed and skip upload when note lookup returns Err"
+        );
+
+        let failing_none = FailingLookupBackend {
+            inner: &backend,
+            missing: true,
+        };
+        let _report = push(&failing_none, &dir).unwrap();
+        assert!(
+            backend.attachments.borrow().is_empty(),
+            "must fail closed and skip upload when note lookup returns Ok(None)"
         );
         let _ = fs::remove_dir_all(&dir);
     }

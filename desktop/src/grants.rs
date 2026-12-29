@@ -386,11 +386,23 @@ fn write_secrets_map(path: &Path, map: &BTreeMap<String, String>) -> Result<()> 
     }
     let mut body = serde_json::to_string_pretty(map)?;
     body.push('\n');
-    fs::write(path, body)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        file.write_all(body.as_bytes())?;
+        // Ensure an already-existing file with wider permissions is tightened.
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(path, body)?;
     }
     Ok(())
 }
