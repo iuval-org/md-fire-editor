@@ -21,7 +21,8 @@ export const CATALOGUES = {
     'cli.help': `firemd - FireMD notes from the terminal (with agent permissions)
 
   login                                     sign in with your site account
-  login --agent                             create an anonymous agent instead
+  login --headless [--owner <uid>]          pair without a browser via fingerprint
+  login --agent [--headless --owner <uid>]  create an anonymous agent instead
   whoami                                    who am I (email, agent, uid)
   agents                                    agents connected to this account
   name <name>                               rename this agent
@@ -47,6 +48,12 @@ login --agent creates a separate anonymous account that only sees what the owner
 shares as a folder member ("Viewer" or "Editor" role).
 env: FIREMD_API_KEY, FIREMD_PROJECT, FIREMD_PROXY_URL, FIREMD_ID_TOKEN (tests), FIREMD_SITE, FIREMD_LANG`,
     'cli.login.agentPaired': 'Paste the code in the app: account menu -> "AI agents", pick folder and role.',
+    'cli.login.headlessPublished': 'Verify this fingerprint in FireMD (Settings -> AI agents -> Pending devices):',
+    'cli.login.headlessFingerprintLabel': 'fingerprint',
+    'cli.login.headlessDeviceLabel': 'device',
+    'cli.login.headlessApproved': 'ok grant accepted ({slot}) stored in {storage}',
+    'cli.login.headlessWaiting': 'waiting for approval...',
+    'cli.login.headlessMissingOwner': 'headless pairing for an anonymous agent requires --owner <ownerUid>',
     'cli.login.agentLabel': 'agent',
     'cli.login.codeLabel': 'code',
     'cli.whoami.notLoggedIn': 'not signed in: run `firemd login`',
