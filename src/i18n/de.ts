@@ -117,6 +117,8 @@ export const de: Messages = {
     exportDone: 'Exportierte Notizen: {count} in {file}, bereit zum Öffnen in Obsidian.',
     exportDoneMissing:
       'Exportierte Notizen: {count} in {file}. In der Datei fehlende Anhänge: {missing}. Diese Links verweisen weiterhin auf die Cloud; exportiere erneut, um es noch einmal zu versuchen.',
+    exportDoneSkippedEncrypted:
+      'Exportierte Notizen: {count} in {file}. Übersprungene gesperrte verschlüsselte Notizen: {skipped}.',
     exportFailed: 'Der Vault konnte nicht exportiert werden. Prüfe die Verbindung.',
     exportPreparing: 'Notizen werden vorbereitet: {count}…',
     exportProgress: 'Wird vorbereitet… {done}/{total}',
@@ -177,6 +179,7 @@ export const de: Messages = {
     label: 'Notizen und Ordner',
     newNote: 'Neue Notiz',
     newFolder: 'Neuer Ordner',
+    newEncryptedFolder: 'Neuer verschlüsselter Ordner',
     newCanvas: 'Neues Canvas',
     closePanel: 'Seitenleiste schließen',
     hidePanel: 'Seitenleiste ausblenden',
@@ -412,6 +415,7 @@ export const de: Messages = {
     folder: {
       newNote: 'Neue Notiz',
       newFolder: 'Neuer Ordner',
+      newEncryptedFolder: 'Verschl. Ordner',
       rename: 'Umbenennen',
       tags: 'Tags',
       sort: 'Sortierung',

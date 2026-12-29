@@ -89,6 +89,8 @@ export const en = {
     exportDone: 'Exported {count} notes to {file}, ready to open in Obsidian.',
     exportDoneMissing:
       'Exported {count} notes to {file}. Attachments missing from the file: {missing}. Those links still point to the cloud; export again to retry.',
+    exportDoneSkippedEncrypted:
+      'Exported {count} notes to {file}. Skipped {skipped} locked encrypted notes.',
     exportFailed: 'Could not export the vault. Check the connection.',
     exportPreparing: 'Preparing {count} notes…',
     exportProgress: 'Preparing… {done}/{total} notes',
@@ -151,6 +153,7 @@ export const en = {
     label: 'Notes and folders',
     newNote: 'New note',
     newFolder: 'New folder',
+    newEncryptedFolder: 'New encrypted folder',
     newCanvas: 'New canvas',
     closePanel: 'Close panel',
     hidePanel: 'Hide panel',
@@ -388,6 +391,7 @@ export const en = {
     folder: {
       newNote: 'New note',
       newFolder: 'New folder',
+      newEncryptedFolder: 'New encrypted folder',
       rename: 'Rename',
       tags: 'Tags',
       sort: 'Order',

@@ -113,6 +113,8 @@ export const pt: Messages = {
     exportDone: 'Notas exportadas: {count} em {file}, pronto para abrir no Obsidian.',
     exportDoneMissing:
       'Notas exportadas: {count} em {file}. Anexos que faltam no arquivo: {missing}. Esses links ainda apontam para a nuvem; exporte de novo para tentar outra vez.',
+    exportDoneSkippedEncrypted:
+      'Notas exportadas: {count} em {file}. Notas criptografadas bloqueadas ignoradas: {skipped}.',
     exportFailed: 'Não foi possível exportar o cofre. Verifique a conexão.',
     exportPreparing: 'Preparando {count} notas…',
     exportProgress: 'Preparando… {done}/{total}',
@@ -173,6 +175,7 @@ export const pt: Messages = {
     label: 'Notas e pastas',
     newNote: 'Nova nota',
     newFolder: 'Nova pasta',
+    newEncryptedFolder: 'Nova pasta criptografada',
     newCanvas: 'Novo canvas',
     closePanel: 'Fechar painel',
     hidePanel: 'Ocultar painel',
@@ -407,6 +410,7 @@ export const pt: Messages = {
     folder: {
       newNote: 'Nova nota',
       newFolder: 'Nova pasta',
+      newEncryptedFolder: 'Pasta cifrada',
       rename: 'Renomear',
       tags: 'Etiquetas',
       sort: 'Ordem',

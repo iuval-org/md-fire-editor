@@ -117,6 +117,8 @@ export const it: Messages = {
     exportDone: 'Note esportate: {count} in {file}, pronto da aprire in Obsidian.',
     exportDoneMissing:
       'Note esportate: {count} in {file}. Allegati mancanti nel file: {missing}. Quei link puntano ancora al cloud; esporta di nuovo per riprovare.',
+    exportDoneSkippedEncrypted:
+      'Note esportate: {count} in {file}. Note crittografate bloccate saltate: {skipped}.',
     exportFailed: 'Impossibile esportare il vault. Controlla la connessione.',
     exportPreparing: 'Note da preparare: {count}…',
     exportProgress: 'Preparazione… {done}/{total}',
@@ -177,6 +179,7 @@ export const it: Messages = {
     label: 'Note e cartelle',
     newNote: 'Nuova nota',
     newFolder: 'Nuova cartella',
+    newEncryptedFolder: 'Nuova cartella crittografata',
     newCanvas: 'Nuovo canvas',
     closePanel: 'Chiudi pannello',
     hidePanel: 'Nascondi pannello',
@@ -410,6 +413,7 @@ export const it: Messages = {
     folder: {
       newNote: 'Nuova nota',
       newFolder: 'Nuova cartella',
+      newEncryptedFolder: 'Nuova cartella crittografata',
       rename: 'Rinomina',
       tags: 'Etichette',
       sort: 'Ordina',

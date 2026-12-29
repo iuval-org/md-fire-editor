@@ -1,6 +1,7 @@
 import * as Y from 'yjs'
 import { FirestoreAwareness, type CollabUser } from './awareness'
 import { FirestoreYjsProvider, type SyncStats } from './provider'
+import type { NoteCipher } from '../encryptedNotes'
 import { YCanvas } from '../canvas/yCanvas'
 import { proxyEnabled, type CollabMode } from '../proxy'
 
@@ -112,7 +113,8 @@ export function acquireNoteSession(
    * editor instead of a textarea.
    */
   local = false,
-  mode: CollabMode = currentMode
+  mode: CollabMode = currentMode,
+  cipher?: NoteCipher
 ): NoteSession {
   const key = keyOf(uid, noteId)
   const existing = entries.get(key)
@@ -128,7 +130,8 @@ export function acquireNoteSession(
     local ? null : undefined,
     undefined,
     undefined,
-    mode
+    mode,
+    cipher
   )
   const awareness = new FirestoreAwareness(noteId, uid, user, doc, local ? null : undefined, mode)
   let seedAvailable = true

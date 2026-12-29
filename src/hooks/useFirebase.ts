@@ -3,6 +3,7 @@ import { onAuthStateChanged, type User } from 'firebase/auth'
 import { auth, isFirebaseReady, signInWithGoogle, signOutUser, warmSignIn } from '../firebase'
 import { clearAllCachedDeviceKeys } from '../lib/encryption'
 import {
+  createEncryptedNote,
   createFolder,
   createNote,
   deleteFolder,
@@ -26,6 +27,7 @@ import { subscribeMyAgents, type Agent } from '../lib/agents'
 import { subscribeTeam, type Team } from '../lib/team'
 import { fetchIsAdmin } from '../lib/admin'
 import { isLocalMode, LOCAL_UID } from '../lib/localStore'
+import { encryptedFoldersEnabled, isEncryptedFolder } from '../lib/encryptedNotes'
 import { t } from '../i18n/index.ts'
 
 export function useAuth() {
@@ -245,8 +247,15 @@ export function useWorkspace(uid: string | undefined) {
   }, [uid])
 
   const addNote = useCallback(
-    async (folder?: Folder, id?: string, kind: NoteKind = 'note') => {
+    async (folder?: Folder, id?: string, kind: NoteKind = 'note', fk?: CryptoKey) => {
       if (!uid) return null
+      if (folder && isEncryptedFolder(folder)) {
+        if (!encryptedFoldersEnabled() || !fk) {
+          throw new Error('encryption key is required to create a note in an encrypted folder')
+        }
+        const { note } = await createEncryptedNote(uid, folder, fk, id, kind)
+        return note
+      }
       return createNote(uid, folder, id, kind)
     },
     [uid]

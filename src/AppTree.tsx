@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Activity, ArrowDown, ArrowDownWideNarrow, ArrowUp, Bot, Download, FileDown, FilePlus, FolderPlus, HardDrive, Hash, Languages, Link2, LogIn, LogOut, Move, Palette, Pencil, Trash2, Upload, User } from 'lucide-react'
+import { Activity, ArrowDown, ArrowDownWideNarrow, ArrowUp, Bot, Download, FileDown, FilePlus, FolderLock, FolderPlus, HardDrive, Hash, Languages, Link2, LogIn, LogOut, Move, Palette, Pencil, Trash2, Upload, User } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
 import { SidebarRail } from './components/SidebarRail'
 import { PaneBar } from './components/PaneBar'
@@ -39,8 +39,19 @@ import { SettingsDialog, type SettingsTab } from './components/SettingsDialog'
 import { PrivateText } from './components/PrivateText'
 import { useAgents, useAuth, useIsAdmin, useWorkspace } from './hooks/useFirebase'
 import { loadCachedDeviceKey } from './lib/encryption'
+import {
+  createNoteCipher,
+  decryptFolder,
+  decryptNoteMeta,
+  encryptedFoldersEnabled,
+  isEncryptedFolder,
+  openFolderKey,
+  openNoteBody,
+  openNoteKey,
+  type NoteCipher,
+} from './lib/encryptedNotes'
 import type { AwarenessUser } from './lib/collab/awareness'
-import { download, noteToMarkdown, safeFileName } from './lib/export'
+import { decryptForExport, download, noteToMarkdown, safeFileName } from './lib/export'
 import {
   buildVault,
   planVault,
@@ -162,18 +173,22 @@ import {
 import { localeTag, plural, useT } from './i18n/index.ts'
 import type { ProviderStatus, SyncStats } from './lib/collab/provider'
 import {
+  createEncryptedFolder,
   createFolder,
   createNote,
   fetchNoteBodies,
   importNotes,
   migrateNoteBodies,
   isAclOwner,
+  isEncryptedNote,
   optimisticFolder,
   moveFolder,
   moveNoteTo,
   noteCanEdit,
+  renameEncryptedFolder,
   renameFolder,
   reserveNoteId,
+  saveEncryptedNoteContent,
   saveNoteContent,
   subscribeNote,
   newNoteDraft,
@@ -340,10 +355,25 @@ function AppTree() {
    * The fallback keeps the signed-in branches from reading `null`.
    */
   const viewer = user ?? { uid: LOCAL_UID, displayName: null, email: null, photoURL: null }
+  const encEnabled = encryptedFoldersEnabled()
   const [encryptionKey, setEncryptionKey] = useState<CryptoKey | null>(null)
+  const [folderKeys, setFolderKeys] = useState<Record<string, CryptoKey>>({})
+  const [decryptedFolderNames, setDecryptedFolderNames] = useState<Record<string, string>>({})
+  const [noteKeys, setNoteKeys] = useState<Record<string, CryptoKey>>({})
+  const [noteCiphers, setNoteCiphers] = useState<Record<string, NoteCipher>>({})
+  const [decryptedNotesMeta, setDecryptedNotesMeta] = useState<
+    Record<string, { title: string; tags: string[] }>
+  >({})
+  const [decryptedBodies, setDecryptedBodies] = useState<Record<string, string>>({})
   useEffect(() => {
     if (!user?.uid) {
       setEncryptionKey(null)
+      setFolderKeys({})
+      setDecryptedFolderNames({})
+      setNoteKeys({})
+      setNoteCiphers({})
+      setDecryptedNotesMeta({})
+      setDecryptedBodies({})
       return
     }
     let active = true
@@ -356,7 +386,7 @@ function AppTree() {
   }, [user?.uid])
   const {
     notes: allNotes,
-    folders,
+    folders: rawFolders,
     loading: dataLoading,
     listed: listLoaded,
     addNote,
@@ -369,6 +399,47 @@ function AppTree() {
     removeNote,
     removeFolder,
   } = useWorkspace(workspaceUid)
+  useEffect(() => {
+    if (!encEnabled || !encryptionKey) return
+    const encrypted = rawFolders.filter(
+      (f) => isEncryptedFolder(f) && f.encryptedKey && f.encryptedName
+    )
+    if (encrypted.length === 0) return
+    let active = true
+    void (async () => {
+      const nextKeys: Record<string, CryptoKey> = {}
+      const nextNames: Record<string, string> = {}
+      for (const folder of encrypted) {
+        try {
+          const fk = await openFolderKey(encryptionKey, folder.id, folder.encryptedKey!)
+          const dec = await decryptFolder(folder, encryptionKey)
+          nextKeys[folder.id] = fk
+          nextNames[folder.id] = dec.name
+        } catch {
+          // Locked or wrong-key folder keeps its empty/placeholder name.
+        }
+      }
+      if (!active) return
+      if (Object.keys(nextKeys).length > 0) {
+        setFolderKeys((prev) => ({ ...prev, ...nextKeys }))
+      }
+      if (Object.keys(nextNames).length > 0) {
+        setDecryptedFolderNames((prev) => ({ ...prev, ...nextNames }))
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [encEnabled, encryptionKey, rawFolders])
+  const folders = useMemo(
+    () =>
+      rawFolders.map((folder) =>
+        isEncryptedFolder(folder) && folder.id in decryptedFolderNames
+          ? { ...folder, name: decryptedFolderNames[folder.id] }
+          : folder
+      ),
+    [rawFolders, decryptedFolderNames]
+  )
   const notes = useMemo(() => allNotes.filter((note) => !isTrashed(note)), [allNotes])
   // Trash is the owner's own: a shared note trashed by its owner leaves every
   // member's list, but only the owner may restore or delete it (firestore.rules).
@@ -430,20 +501,31 @@ function AppTree() {
   const noteFor = useCallback(
     (noteId: string | null): Note | null => {
       if (!noteId) return null
-      const meta = notesByIdFromList.get(noteId) ?? notesById[noteId]
-      if (!meta) return null
+      const rawMeta = notesByIdFromList.get(noteId) ?? notesById[noteId]
+      if (!rawMeta) return null
+      if (isEncryptedNote(rawMeta)) {
+        const decMeta = decryptedNotesMeta[noteId]
+        const decBody = decryptedBodies[noteId]
+        if (!decMeta || decBody === undefined) return rawMeta
+        return {
+          ...rawMeta,
+          title: decMeta.title,
+          tags: decMeta.tags,
+          markdown: decBody,
+        }
+      }
       const body = bodies[noteId]
-      const inline = meta.markdown ?? ''
+      const inline = rawMeta.markdown ?? ''
       // A note from before the split still carries its text on the document, so
       // it renders without waiting for (or being able to read) its body.
-      if (body === undefined) return inline ? meta : null
+      if (body === undefined) return inline ? rawMeta : null
       // An empty body document never wins over inline text: that is a note whose
       // migration has not run yet, or whose body read was rejected. Showing it
       // empty would look like the note lost its content.
-      if (body === '' && inline) return meta
-      return body === inline ? meta : { ...meta, markdown: body }
+      if (body === '' && inline) return rawMeta
+      return body === inline ? rawMeta : { ...rawMeta, markdown: body }
     },
-    [bodies, notesById, notesByIdFromList]
+    [bodies, decryptedBodies, decryptedNotesMeta, notesById, notesByIdFromList]
   )
   const foldersById = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders])
   /**
@@ -860,6 +942,62 @@ function AppTree() {
     return () => offs.forEach((off) => off())
   }, [openIdsKey, allOpenIdsKey, sessionUid, noteErrorMessage])
 
+  useEffect(() => {
+    if (!encEnabled || !encryptionKey) return
+    const ids = openIdsKey ? openIdsKey.split('|') : []
+    if (ids.length === 0) return
+    let active = true
+    void (async () => {
+      for (const id of ids) {
+        const meta = notesByIdFromList.get(id) ?? notesById[id]
+        if (!meta || !isEncryptedNote(meta) || !meta.encryptedKey || !meta.folderId) continue
+        try {
+          let fk = folderKeys[meta.folderId]
+          if (!fk) {
+            const folder = rawFolders.find((f) => f.id === meta.folderId)
+            if (!folder?.encryptedKey) continue
+            fk = await openFolderKey(encryptionKey, folder.id, folder.encryptedKey)
+            if (active) setFolderKeys((prev) => ({ ...prev, [folder.id]: fk }))
+          }
+          const ck = noteKeys[id] ?? (await openNoteKey(fk, id, meta.encryptedKey))
+          const decrypted = await decryptNoteMeta(meta, ck)
+          const rawBody = bodies[id]
+          const plainBody = rawBody ? await openNoteBody(ck, id, rawBody) : ''
+          if (!active) return
+          if (!noteKeys[id]) {
+            setNoteKeys((prev) => ({ ...prev, [id]: ck }))
+          }
+          if (!noteCiphers[id]) {
+            setNoteCiphers((prev) => ({ ...prev, [id]: createNoteCipher(ck, id) }))
+          }
+          setDecryptedNotesMeta((prev) => ({
+            ...prev,
+            [id]: { title: decrypted.title, tags: decrypted.tags },
+          }))
+          if (rawBody !== undefined) {
+            setDecryptedBodies((prev) => ({ ...prev, [id]: plainBody }))
+          }
+        } catch {
+          // Locked or corrupt note stays behind the unavailable placeholder.
+        }
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [
+    bodies,
+    encEnabled,
+    encryptionKey,
+    folderKeys,
+    noteCiphers,
+    noteKeys,
+    notesById,
+    notesByIdFromList,
+    openIdsKey,
+    rawFolders,
+  ])
+
   /**
    * A note the list has never seen — a `?note=` deep link, or one just created
    * in another tab — still needs its metadata. This is the only place a whole
@@ -1078,26 +1216,33 @@ function AppTree() {
         ...note,
         markdown: bodies.get(note.id) ?? note.markdown ?? '',
       }))
-      const exported = proxyEnabled ? await collectExportAttachments(complete) : null
+      const {
+        notes: decryptedNotes,
+        folders: decryptedFolders,
+        skippedEncrypted,
+      } = await decryptForExport(complete, folders, encryptionKey)
+      const exported = proxyEnabled ? await collectExportAttachments(decryptedNotes) : null
       const withBodies = exported
-        ? complete.map((note) => ({
+        ? decryptedNotes.map((note) => ({
             ...note,
             markdown: rewriteAttachmentLinks(note.markdown, exported.links),
           }))
-        : complete
-      const vault = buildVault(withBodies, folders, new Date(), exported?.attachments)
+        : decryptedNotes
+      const vault = buildVault(withBodies, decryptedFolders, new Date(), exported?.attachments)
       download(vault.blob, vault.fileName, 'application/zip')
       const summary = { count: vault.notes, file: vault.fileName }
       setNotice(
         exported && exported.missing > 0
           ? t('notice.exportDoneMissing', { ...summary, missing: exported.missing })
-          : t('notice.exportDone', summary)
+          : skippedEncrypted > 0
+            ? t('notice.exportDoneSkippedEncrypted', { ...summary, skipped: skippedEncrypted })
+            : t('notice.exportDone', summary)
       )
       track('export', user?.uid, { kind: 'vault' })
     } catch {
       setNotice(t('notice.exportFailed'))
     }
-  }, [notes, folders, t, user, allowImportExport])
+  }, [notes, folders, encryptionKey, t, user, allowImportExport])
 
   const handleExportNote = useCallback(
     async (note: Note) => {
@@ -1170,7 +1315,7 @@ function AppTree() {
       const flush = async () => {
         if (queue.length === 0) return
         const pending = queue.splice(0, queue.length)
-        const { created, failed } = await importNotes(uid, pending)
+        const { created, failed } = await importNotes(uid, pending, { umk: encryptionKey })
         imported += created.length
         if (failed > 0) failedNotes += failed
         if (!first && created.length > 0) first = created[0]
@@ -1260,9 +1405,11 @@ function AppTree() {
               // An attachment hangs from a note that already exists, so this one
               // is written on its own instead of waiting in the queue.
               const folder = await resolveImportFolder(entry.folder)
-              const { created, failed } = await importNotes(uid, [
-                toNewNoteInput(entry.title, entry.markdown, folder, kind),
-              ])
+              const { created, failed } = await importNotes(
+                uid,
+                [toNewNoteInput(entry.title, entry.markdown, folder, kind)],
+                { umk: encryptionKey }
+              )
               imported += created.length
               failedNotes += failed
               if (!first && created.length > 0) first = created[0]
@@ -1348,7 +1495,7 @@ function AppTree() {
       setNotice(wall ? `${summary} ${wall}` : summary)
       if (first) selectNote(first)
     },
-    [addFolder, allowImportExport, folders, foldersById, importProgress, rootSort, selectNote, t, uid]
+    [addFolder, allowImportExport, encryptionKey, folders, foldersById, importProgress, rootSort, selectNote, t, uid]
   )
 
   const focusPane = useCallback((paneId: string) => {
@@ -1648,8 +1795,42 @@ function AppTree() {
    */
   const handleNewNote = useCallback(
     async (folder?: Folder, paneId?: string, kind: NoteKind = 'note') => {
-      const noteId = reserveNoteId()
       const target = paneId && findPane(layout, paneId) ? paneId : focusedPaneId
+      if (folder && isEncryptedFolder(folder)) {
+        if (!encEnabled || !uid || !encryptionKey || !folder.encryptedKey) {
+          setNotice(t('note.encryptedUnavailable'))
+          return
+        }
+        try {
+          const fk =
+            folderKeys[folder.id] ??
+            (await openFolderKey(encryptionKey, folder.id, folder.encryptedKey))
+          const note = await addNote(folder, undefined, kind, fk)
+          if (!note || !note.encryptedKey) throw new Error('no note')
+          const ck = await openNoteKey(fk, note.id, note.encryptedKey)
+          setFolderKeys((prev) => ({ ...prev, [folder.id]: fk }))
+          setNoteKeys((prev) => ({ ...prev, [note.id]: ck }))
+          setNoteCiphers((prev) => ({ ...prev, [note.id]: createNoteCipher(ck, note.id) }))
+          setDecryptedNotesMeta((prev) => ({ ...prev, [note.id]: { title: '', tags: [] } }))
+          setDecryptedBodies((prev) => ({
+            ...prev,
+            [note.id]: kind === 'canvas' ? EMPTY_CANVAS_JSON : '',
+          }))
+          setNotesById((prev) => ({ ...prev, [note.id]: note }))
+          setExpanded((prev) => new Set(prev).add(folder.id))
+          track('note_created', user?.uid, { folder: 'yes', kind, encrypted: 'yes' })
+          setWorkspace((ws) => ({
+            layout: openTab(ws.layout, target, note.id, newId('tab')),
+            focusedPaneId: target,
+          }))
+          if (isMobile) setSidebarOpen(false)
+        } catch {
+          setNotice(t('notice.noteCreateFailed'))
+        }
+        return
+      }
+
+      const noteId = reserveNoteId()
 
       if (!noteId) {
         // Firebase unavailable: fall back to the blocking path.
@@ -1721,7 +1902,7 @@ function AppTree() {
         })
       }
     },
-    [addNote, focusedPaneId, isMobile, layout, t, uid, user?.uid]
+    [addNote, encEnabled, encryptionKey, focusedPaneId, folderKeys, isMobile, layout, t, uid, user?.uid]
   )
 
   /** Obsidian's "New canvas": an empty JSON Canvas document in a new tab. */
@@ -1860,6 +2041,68 @@ function AppTree() {
     ]
   )
 
+  const handleNewEncryptedFolder = useCallback(
+    async (parentId: string | null = null) => {
+      if (!encEnabled || !uid || !encryptionKey) {
+        setNotice(t('note.encryptedUnavailable'))
+        return null
+      }
+      if (!isMobile && collapsed) {
+        setCollapsed(false)
+        try {
+          localStorage.setItem(SIDEBAR_KEY, 'expanded')
+        } catch {
+          /* ignore */
+        }
+      }
+      const inherited = parentId ? resolveSort(parentId, foldersById, rootSort) : rootSort
+      const siblings = folders.filter((f) => (f.parentId ?? null) === parentId)
+      const options = { sort: inherited, order: nextOrder(siblings) }
+      const id = reserveFolderId()
+      try {
+        const folder = await createEncryptedFolder(
+          uid,
+          '',
+          encryptionKey,
+          parentId,
+          [],
+          options,
+          id ?? undefined
+        )
+        const fk = await openFolderKey(encryptionKey, folder.id, folder.encryptedKey!)
+        setFolderKeys((prev) => ({ ...prev, [folder.id]: fk }))
+        setDecryptedFolderNames((prev) => ({ ...prev, [folder.id]: folder.name }))
+        setNewFolderId(folder.id)
+        setTargetFolderId(folder.id)
+        if (parentId) setExpanded((prev) => new Set(prev).add(parentId))
+        setExpanded((prev) => new Set(prev).add(folder.id))
+        return folder
+      } catch {
+        setNotice(t('notice.folderCreateFailed'))
+        return null
+      }
+    },
+    [collapsed, encEnabled, encryptionKey, folders, foldersById, isMobile, reserveFolderId, rootSort, t, uid]
+  )
+
+  const handleRenameFolder = useCallback(
+    async (folderId: string, name: string) => {
+      const folder = rawFolders.find((candidate) => candidate.id === folderId)
+      if (folder && isEncryptedFolder(folder)) {
+        if (!encryptionKey || !folder.encryptedKey) return
+        const fk =
+          folderKeys[folderId] ??
+          (await openFolderKey(encryptionKey, folderId, folder.encryptedKey))
+        setFolderKeys((prev) => ({ ...prev, [folderId]: fk }))
+        await renameEncryptedFolder(folderId, name, fk)
+        setDecryptedFolderNames((prev) => ({ ...prev, [folderId]: name.trim() || t('app.folderName') }))
+        return
+      }
+      await renameFolder(folderId, name)
+    },
+    [encryptionKey, folderKeys, rawFolders, t]
+  )
+
   /** The new folder's row closed: keep the typed name, or the placeholder. */
   const commitNewFolderName = useCallback(
     (folderId: string, name: string) => {
@@ -1869,9 +2112,9 @@ function AppTree() {
       // Shown right away: the rename is a round trip and the row would otherwise
       // fall back to the placeholder name it was created with.
       setTypedFolderNames((prev) => ({ ...prev, [folderId]: clean }))
-      void renameFolder(folderId, clean)
+      void handleRenameFolder(folderId, clean)
     },
-    []
+    [handleRenameFolder]
   )
 
   const cancelNewFolderName = useCallback((folderId: string) => {
@@ -2117,6 +2360,15 @@ function AppTree() {
             icon: <FolderPlus size={14} />,
             onSelect: () => void handleNewFolder(folder.id),
           },
+          ...(encEnabled && !guest && encryptionKey
+            ? [
+                {
+                  label: t('menu.folder.newEncryptedFolder'),
+                  icon: <FolderLock size={14} />,
+                  onSelect: () => void handleNewEncryptedFolder(folder.id),
+                },
+              ]
+            : []),
           {
             label: t('menu.folder.rename'),
             icon: <Pencil size={14} />,
@@ -2152,7 +2404,7 @@ function AppTree() {
         // folders of this browser (LOCAL_UID), so the row can go. Sharing needs
         // a cloud account, so a visitor is not offered it at all.
         if (isAclOwner(folder, viewer.uid)) {
-          if (!guest) {
+          if (!guest && !isEncryptedFolder(folder)) {
             items.push({
               label: t('menu.folder.share'),
               icon: <Link2 size={14} />,
@@ -2272,11 +2524,28 @@ function AppTree() {
         setNotice(t('notice.noteRenameForbidden'))
         return
       }
+      if (isEncryptedNote(note)) {
+        const ck = noteKeys[noteId]
+        if (!ck) {
+          setNotice(t('note.encryptedUnavailable'))
+          return
+        }
+        const currentMeta = decryptedNotesMeta[noteId] ?? { title: note.title, tags: note.tags }
+        void saveEncryptedNoteContent(noteId, ck, { title: next, currentMeta })
+          .then(() =>
+            setDecryptedNotesMeta((prev) => ({
+              ...prev,
+              [noteId]: { ...currentMeta, title: next },
+            }))
+          )
+          .catch(() => setNotice(t('notice.noteRenameFailed')))
+        return
+      }
       void saveNoteContent(noteId, { title: next }).catch(() =>
         setNotice(t('notice.noteRenameFailed'))
       )
     },
-    [folders, notesById, notesByIdFromList, pendingNotes, t, user?.uid]
+    [decryptedNotesMeta, folders, noteKeys, notesById, notesByIdFromList, pendingNotes, t, user?.uid]
   )
 
   /**
@@ -2771,6 +3040,11 @@ function AppTree() {
         }}
         onNewNote={() => void handleNewNote(targetFolder ?? undefined)}
         onNewFolder={() => void handleNewFolder(targetFolder?.id ?? null)}
+        onNewEncryptedFolder={
+          encEnabled && !guest && encryptionKey
+            ? () => void handleNewEncryptedFolder(targetFolder?.id ?? null)
+            : undefined
+        }
         onNewCanvas={() => handleNewCanvas(targetFolder ?? undefined)}
         onSearch={() => setSwitcherOpen(true)}
         onNoteMenu={(note, pos) => setNoteMenu({ note, ...pos })}
@@ -2938,6 +3212,8 @@ function AppTree() {
                 onPresence={setPresence}
                 onStatus={setStatus}
                 onStats={handleStats}
+                noteKey={noteId ? noteKeys[noteId] : undefined}
+                noteCipher={noteId ? noteCiphers[noteId] : undefined}
               />
             )
           }}
@@ -3171,7 +3447,7 @@ function AppTree() {
           title={t('folder.renameTitle')}
           label={t('folder.nameLabel')}
           initialValue={folders.find((f) => f.id === dialog.folderId)?.name ?? ''}
-          onConfirm={(name) => void renameFolder(dialog.folderId, name)}
+          onConfirm={(name) => void handleRenameFolder(dialog.folderId, name)}
           onClose={() => setDialog({ kind: 'none' })}
         />
       )}
