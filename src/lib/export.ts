@@ -1,5 +1,13 @@
 import type { Folder, Note } from './notes'
 import { t } from '../i18n/index.ts'
+import {
+  isEncryptedFolder,
+  openFolderKey,
+  openFolderName,
+  openNoteBody,
+  openNoteKey,
+  openNoteMeta,
+} from './encryptedNotes'
 
 /**
  * Export/import in plain markdown — no dependencies.
@@ -188,6 +196,70 @@ export function notesToFiles(notes: Note[], folders: Folder[]): ExportedFile[] {
 export function suggestExportName(now = new Date()): string {
   const stamp = now.toISOString().slice(0, 10)
   return `firemd-${stamp}.zip`
+}
+
+/**
+ * Decrypts encrypted folders and notes on the client before passing them to
+ * `notesToFiles`. Locked encrypted notes are omitted (with a count) so raw
+ * `fmd1` ciphertext is never exported as `.md`.
+ */
+export async function decryptForExport(
+  notes: Note[],
+  folders: Folder[],
+  umk: CryptoKey | null
+): Promise<{ notes: Note[]; folders: Folder[]; skippedEncrypted: number }> {
+  const folderById = new Map(folders.map((f) => [f.id, f]))
+  const folderKeys = new Map<string, CryptoKey>()
+  const outFolders: Folder[] = []
+
+  for (const folder of folders) {
+    if (!isEncryptedFolder(folder) || !folder.encryptedKey || !folder.encryptedName) {
+      outFolders.push(folder)
+      continue
+    }
+    if (!umk) {
+      outFolders.push(folder)
+      continue
+    }
+    const fk = await openFolderKey(umk, folder.id, folder.encryptedKey)
+    folderKeys.set(folder.id, fk)
+    const name = await openFolderName(fk, folder.id, folder.encryptedName)
+    outFolders.push({ ...folder, name })
+  }
+
+  const outNotes: Note[] = []
+  let skippedEncrypted = 0
+
+  for (const note of notes) {
+    if (note.encryption?.v !== 1) {
+      outNotes.push(note)
+      continue
+    }
+    if (!umk || !note.folderId || !note.encryptedKey) {
+      skippedEncrypted++
+      continue
+    }
+    let fk = folderKeys.get(note.folderId)
+    if (!fk) {
+      const folder = folderById.get(note.folderId)
+      if (!folder?.encryptedKey) {
+        skippedEncrypted++
+        continue
+      }
+      fk = await openFolderKey(umk, folder.id, folder.encryptedKey)
+      folderKeys.set(folder.id, fk)
+    }
+    const ck = await openNoteKey(fk, note.id, note.encryptedKey)
+    const meta = note.encryptedMeta
+      ? await openNoteMeta(ck, note.id, note.encryptedMeta)
+      : { title: note.title, tags: note.tags }
+    const markdown = note.markdown
+      ? await openNoteBody(ck, note.id, note.markdown)
+      : ''
+    outNotes.push({ ...note, title: meta.title, tags: meta.tags, markdown })
+  }
+
+  return { notes: outNotes, folders: outFolders, skippedEncrypted }
 }
 
 /** Triggers a browser download. No-op outside a document (tests, SSR). */

@@ -162,7 +162,14 @@ export function postBlock(
 
 export function postBody(
   noteId: string,
-  body: { markdown: string; title?: string; tags?: string[]; version?: number; maxChars?: number },
+  body: {
+    markdown: string
+    title?: string
+    tags?: string[]
+    encryptedMeta?: string
+    version?: number
+    maxChars?: number
+  },
   opId: string
 ): Promise<Receipt> {
   return call<Receipt>(`/v1/notes/${encodeURIComponent(noteId)}/body`, {

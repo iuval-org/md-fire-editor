@@ -40,7 +40,7 @@ import { PrivateText } from './components/PrivateText'
 import { useAgents, useAuth, useIsAdmin, useWorkspace } from './hooks/useFirebase'
 import { loadCachedDeviceKey } from './lib/encryption'
 import type { AwarenessUser } from './lib/collab/awareness'
-import { download, noteToMarkdown, safeFileName } from './lib/export'
+import { decryptForExport, download, noteToMarkdown, safeFileName } from './lib/export'
 import {
   buildVault,
   planVault,
@@ -1078,14 +1078,19 @@ function AppTree() {
         ...note,
         markdown: bodies.get(note.id) ?? note.markdown ?? '',
       }))
-      const exported = proxyEnabled ? await collectExportAttachments(complete) : null
+      const { notes: decryptedNotes, folders: decryptedFolders } = await decryptForExport(
+        complete,
+        folders,
+        encryptionKey
+      )
+      const exported = proxyEnabled ? await collectExportAttachments(decryptedNotes) : null
       const withBodies = exported
-        ? complete.map((note) => ({
+        ? decryptedNotes.map((note) => ({
             ...note,
             markdown: rewriteAttachmentLinks(note.markdown, exported.links),
           }))
-        : complete
-      const vault = buildVault(withBodies, folders, new Date(), exported?.attachments)
+        : decryptedNotes
+      const vault = buildVault(withBodies, decryptedFolders, new Date(), exported?.attachments)
       download(vault.blob, vault.fileName, 'application/zip')
       const summary = { count: vault.notes, file: vault.fileName }
       setNotice(
@@ -1097,7 +1102,7 @@ function AppTree() {
     } catch {
       setNotice(t('notice.exportFailed'))
     }
-  }, [notes, folders, t, user, allowImportExport])
+  }, [notes, folders, encryptionKey, t, user, allowImportExport])
 
   const handleExportNote = useCallback(
     async (note: Note) => {
@@ -1170,7 +1175,7 @@ function AppTree() {
       const flush = async () => {
         if (queue.length === 0) return
         const pending = queue.splice(0, queue.length)
-        const { created, failed } = await importNotes(uid, pending)
+        const { created, failed } = await importNotes(uid, pending, { umk: encryptionKey })
         imported += created.length
         if (failed > 0) failedNotes += failed
         if (!first && created.length > 0) first = created[0]
@@ -1260,9 +1265,11 @@ function AppTree() {
               // An attachment hangs from a note that already exists, so this one
               // is written on its own instead of waiting in the queue.
               const folder = await resolveImportFolder(entry.folder)
-              const { created, failed } = await importNotes(uid, [
-                toNewNoteInput(entry.title, entry.markdown, folder, kind),
-              ])
+              const { created, failed } = await importNotes(
+                uid,
+                [toNewNoteInput(entry.title, entry.markdown, folder, kind)],
+                { umk: encryptionKey }
+              )
               imported += created.length
               failedNotes += failed
               if (!first && created.length > 0) first = created[0]
@@ -1348,7 +1355,7 @@ function AppTree() {
       setNotice(wall ? `${summary} ${wall}` : summary)
       if (first) selectNote(first)
     },
-    [addFolder, allowImportExport, folders, foldersById, importProgress, rootSort, selectNote, t, uid]
+    [addFolder, allowImportExport, encryptionKey, folders, foldersById, importProgress, rootSort, selectNote, t, uid]
   )
 
   const focusPane = useCallback((paneId: string) => {

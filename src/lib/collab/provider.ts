@@ -20,6 +20,7 @@ import type { QuotaState } from '../quotaWall'
 import { base64ToBytes, bytesToBase64, sha256Hex } from './encoding'
 import { openLocalChannel, type LocalChannel, type LocalChannelFactory } from './localChannel'
 import { openPendingQueue, type PendingQueue, type PendingRecord } from './pendingQueue'
+import type { NoteCipher } from '../encryptedNotes'
 import { backoffDelay, isRetryable, msUntilUtcMidnight } from './retry'
 import { classifyTransportError } from './transportError'
 import { isLocalMode } from '../localStore'
@@ -235,6 +236,8 @@ export class FirestoreYjsProvider {
 
   /** Test seam: the same-browser lane, defaulting to `BroadcastChannel`. */
   private readonly channelFactory?: LocalChannelFactory
+  /** Optional fmd1 cipher for end-to-end encrypted notes. */
+  private readonly cipher?: NoteCipher
 
   constructor(
     noteId: string,
@@ -243,7 +246,8 @@ export class FirestoreYjsProvider {
     channelFactory?: LocalChannelFactory,
     pending: PendingQueue | null = openPendingQueue(),
     // Fail-closed (D1): live is what the account has to earn.
-    mode: CollabMode = 'free'
+    mode: CollabMode = 'free',
+    cipher?: NoteCipher
   ) {
     this.noteId = noteId
     this.doc = doc
@@ -251,6 +255,7 @@ export class FirestoreYjsProvider {
     this.channelFactory = channelFactory
     this.pending = pending
     this.mode = mode
+    this.cipher = cipher
     this.pendingOnDisk = pending?.has(noteId) ?? false
     this.whenLocalStateReady = new Promise<void>((resolve) => {
       this.resolveLocalState = resolve
@@ -376,7 +381,7 @@ export class FirestoreYjsProvider {
           }
           if (typeof data?.snapshot === 'string' && data.snapshot) {
             // The snapshot is additive: applying it over local edits converges.
-            this.applySnapshot(base64ToBytes(data.snapshot))
+            void this.applySnapshot(base64ToBytes(data.snapshot))
           }
         },
         (err) => this.setTransportError(err)
@@ -458,10 +463,24 @@ export class FirestoreYjsProvider {
     }
     if (this.destroyed) return
     if (record) {
-      Y.applyUpdate(this.doc, record.state, REMOTE_ORIGIN)
-      if (record.queue.byteLength > 0) {
-        this.queued.push(record.queue)
-        this.queuedBytes += record.queue.byteLength
+      let state = record.state
+      let queue = record.queue
+      if (this.cipher) {
+        try {
+          state = await this.cipher.openPendingState(state)
+          queue = queue.byteLength > 0 ? await this.cipher.openPendingQueue(queue) : queue
+        } catch {
+          // A sealed draft that cannot be opened with the current key must not
+          // be applied as raw bytes or block the note from opening.
+          this.resolveLocalState()
+          return
+        }
+      }
+      if (this.destroyed) return
+      Y.applyUpdate(this.doc, state, REMOTE_ORIGIN)
+      if (queue.byteLength > 0) {
+        this.queued.push(queue)
+        this.queuedBytes += queue.byteLength
         this.syncPendingWrites()
         this.scheduleFlush(this.flushMs())
       }
@@ -485,7 +504,14 @@ export class FirestoreYjsProvider {
       if (!this.destroyed) this.setStatus({ storagePersisted: answer === 'granted' })
     })
     try {
-      await this.pending.write(this.noteId, { state, queue, savedAt: Date.now() })
+      const sealedState = this.cipher ? await this.cipher.sealPendingState(state) : state
+      const sealedQueue =
+        this.cipher && queue.byteLength > 0 ? await this.cipher.sealPendingQueue(queue) : queue
+      await this.pending.write(this.noteId, {
+        state: sealedState,
+        queue: sealedQueue,
+        savedAt: Date.now(),
+      })
     } catch {
       // Private mode, a full quota, a blocked upgrade: the queue still lives in
       // memory and the flush is still armed.
@@ -635,14 +661,15 @@ export class FirestoreYjsProvider {
   private async takeQueuedBatch(): Promise<OutgoingBatch | null> {
     if (this.queued.length === 0) return null
     const merged = this.queued.length === 1 ? this.queued[0] : Y.mergeUpdates(this.queued)
-    const data = bytesToBase64(merged)
+    const payload = this.cipher ? await this.cipher.sealUpdate(merged) : merged
+    const data = bytesToBase64(payload)
     this.queued = []
     this.queuedBytes = 0
 
     if (data.length > MAX_BLOCK_CHARS) {
       // Cannot split a Yjs update; surface it instead of silently losing text.
       this.setStatus({
-        error: t('error.updateTooLarge', { kb: Math.round(merged.byteLength / 1024) }),
+        error: t('error.updateTooLarge', { kb: Math.round(payload.byteLength / 1024) }),
       })
       // Nothing can ever send it: keeping it on disk would replay the failure
       // on every open.
@@ -654,8 +681,9 @@ export class FirestoreYjsProvider {
     return {
       opId: newOpId(),
       jid: this.nextJid++,
-      hash: await sha256Hex(merged),
-      bytes: merged,
+      // For encrypted notes `payload` is ciphertext, so the hash never reveals plaintext.
+      hash: await sha256Hex(payload),
+      bytes: payload,
       data,
     }
   }
@@ -773,7 +801,18 @@ export class FirestoreYjsProvider {
 
     // Already applied by another path (own write, manifest snapshot).
     if (this.appliedIds.has(block.id)) return
-    Y.applyUpdate(this.doc, bytes, REMOTE_ORIGIN)
+    let update = bytes
+    if (this.cipher) {
+      try {
+        update = await this.cipher.openUpdate(bytes)
+      } catch {
+        this.stats.rejectedBlocks++
+        this.setStatus({ error: t('error.corruptBlockFromPeer') })
+        return
+      }
+    }
+    if (this.appliedIds.has(block.id)) return
+    Y.applyUpdate(this.doc, update, REMOTE_ORIGIN)
     this.appliedIds.add(block.id)
     this.logBytes += block.data.length
     this.stats.blocksApplied++
@@ -781,8 +820,19 @@ export class FirestoreYjsProvider {
     this.setStatus({ updateCount: this.appliedIds.size })
   }
 
-  private applySnapshot(update: Uint8Array) {
-    Y.applyUpdate(this.doc, update, REMOTE_ORIGIN)
+  private async applySnapshot(update: Uint8Array): Promise<void> {
+    let plain = update
+    if (this.cipher) {
+      try {
+        plain = await this.cipher.openSnapshot(update)
+      } catch {
+        this.stats.rejectedBlocks++
+        this.setStatus({ error: t('error.corruptBlockFromPeer') })
+        return
+      }
+    }
+    if (this.destroyed) return
+    Y.applyUpdate(this.doc, plain, REMOTE_ORIGIN)
     this.stats.bytesApplied += update.byteLength
   }
 
@@ -813,11 +863,13 @@ export class FirestoreYjsProvider {
 
     this.compacting = true
     const prune = [...this.appliedIds]
-    const snapshot = Y.encodeStateAsUpdate(this.doc)
+    const rawSnapshot = Y.encodeStateAsUpdate(this.doc)
+    const snapshot = this.cipher ? await this.cipher.sealSnapshot(rawSnapshot) : rawSnapshot
     const manifest = {
       epoch: BLOCK_VERSION,
       snapshot: bytesToBase64(snapshot),
-      stateVector: bytesToBase64(Y.encodeStateVector(this.doc)),
+      // Encrypted notes send an empty stateVector so edit counts stay hidden.
+      stateVector: this.cipher ? '' : bytesToBase64(Y.encodeStateVector(this.doc)),
       jid: this.maxJid,
       bytes: snapshot.byteLength,
       clientId: this.doc.clientID,

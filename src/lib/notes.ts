@@ -1,5 +1,14 @@
 import { t } from '../i18n/index.ts'
 import {
+  createFolderKey,
+  createNoteKey,
+  isEncryptedFolder,
+  openFolderKey,
+  sealFolderName,
+  sealNoteBody,
+  sealNoteMeta,
+} from './encryptedNotes'
+import {
   collection,
   deleteField,
   deleteDoc,
@@ -87,6 +96,8 @@ export interface Note extends Acl {
   encryption?: { v: 1 }
   /** Base64 fmd1 envelope holding the encrypted title and tags. */
   encryptedMeta?: string
+  /** Base64 fmd1 envelope holding the note key wrapped by its folder key. */
+  encryptedKey?: string
   /** When set, the note is in Trash and scheduled for permanent purge after 30 days. */
   deletedAt?: Timestampish | null
   createdAt?: Timestampish | null
@@ -103,6 +114,12 @@ export interface Folder extends Acl {
   /** Position inside its parent when the parent sorts manually. */
   order: number
   tags: string[]
+  /** Present when the folder is end-to-end encrypted (`{ v: 1 }`). */
+  encryption?: { v: 1 }
+  /** Base64 fmd1 envelope holding the encrypted folder name. */
+  encryptedName?: string
+  /** Base64 fmd1 envelope holding the folder key wrapped by the UMK. */
+  encryptedKey?: string
   createdAt?: Timestampish | null
   updatedAt?: Timestampish | null
 }
@@ -173,6 +190,7 @@ export function toNote(id: string, data: Record<string, unknown>): Note {
     version: (data.version as number) ?? 0,
     ...(encryption ? { encryption } : {}),
     ...(typeof data.encryptedMeta === 'string' ? { encryptedMeta: data.encryptedMeta } : {}),
+    ...(typeof data.encryptedKey === 'string' ? { encryptedKey: data.encryptedKey } : {}),
     deletedAt: (data.deletedAt as Timestampish | null) ?? null,
     createdAt: (data.createdAt as Timestampish) ?? null,
     updatedAt: (data.updatedAt as Timestampish) ?? null,
@@ -180,6 +198,12 @@ export function toNote(id: string, data: Record<string, unknown>): Note {
 }
 
 export function toFolder(id: string, data: Record<string, unknown>): Folder {
+  const encryption =
+    data.encryption &&
+    typeof data.encryption === 'object' &&
+    (data.encryption as { v?: unknown }).v === 1
+      ? ({ v: 1 } as const)
+      : undefined
   return {
     id,
     ownerId: (data.ownerId as string) ?? '',
@@ -188,6 +212,9 @@ export function toFolder(id: string, data: Record<string, unknown>): Folder {
     sort: (data.sort as SortMode | undefined) ?? undefined,
     order: (data.order as number) ?? 0,
     tags: (data.tags as string[]) ?? [],
+    ...(encryption ? { encryption } : {}),
+    ...(typeof data.encryptedName === 'string' ? { encryptedName: data.encryptedName } : {}),
+    ...(typeof data.encryptedKey === 'string' ? { encryptedKey: data.encryptedKey } : {}),
     ...aclFrom(data),
     createdAt: (data.createdAt as Timestampish) ?? null,
     updatedAt: (data.updatedAt as Timestampish) ?? null,
@@ -256,11 +283,8 @@ export function subscribeMyFolders(
 ): () => void {
   if (isLocalMode()) return subscribeLocalFolders(uid, onChange)
   if (!db) return () => undefined
-  const q = query(
-    collection(db, 'folders'),
-    where('memberIds', 'array-contains', uid),
-    orderBy('name', 'asc')
-  )
+  // No orderBy('name'): encrypted folders store an empty `name` and clients sort in memory.
+  const q = query(collection(db, 'folders'), where('memberIds', 'array-contains', uid))
   return onSnapshot(
     q,
     (snap) => onChange(snap.docs.map((d) => toFolder(d.id, d.data()))),
@@ -501,15 +525,125 @@ export function mergeDeferred(
  * Metadata patch for a note. Only the fields present end up in the write; the
  * body never travels in this document (see `bodyDocument`).
  */
+export async function createEncryptedNote(
+  uid: string,
+  folder: Folder,
+  fk: CryptoKey,
+  id?: string,
+  kind: NoteKind = 'note'
+): Promise<{ note: Note; ck: CryptoKey }> {
+  if (!db) throw new Error(t('error.firebaseNotConfigured'))
+  const ref = id ? doc(db, 'notes', id) : doc(collection(db, 'notes'))
+  const now = serverTimestamp()
+  const acl: Acl = { memberIds: folder.memberIds, roles: folder.roles, access: folder.access }
+  const body = kind === 'canvas' ? EMPTY_CANVAS_JSON : ''
+  const { ck, encryptedKey } = await createNoteKey(fk, folder.id, ref.id)
+  const encryptedMeta = await sealNoteMeta(ck, ref.id, { title: '', tags: [] })
+  const sealedBody = await sealNoteBody(ck, ref.id, body)
+  const batch = writeBatch(db)
+  batch.set(ref, {
+    ownerId: uid,
+    folderId: folder.id,
+    aclSource: 'folder',
+    ...(kind === 'canvas' ? { kind } : {}),
+    ...acl,
+    title: '',
+    markdownBytes: sealedBody.length,
+    tags: [],
+    version: 1,
+    encryption: { v: 1 },
+    encryptedKey,
+    encryptedMeta,
+    createdAt: now,
+    updatedAt: now,
+  })
+  batch.set(doc(ref, 'body', 'main'), {
+    markdown: sealedBody,
+    bytes: sealedBody.length,
+    version: 1,
+    updatedAt: serverTimestamp(),
+  })
+  await batch.commit()
+  const note: Note = {
+    ...newNoteDraft(uid, folder, ref.id, kind),
+    encryption: { v: 1 },
+    encryptedKey,
+    encryptedMeta,
+  }
+  return { note, ck }
+}
+
+export async function saveEncryptedNoteContent(
+  noteId: string,
+  ck: CryptoKey,
+  patch: {
+    title?: string
+    markdown?: string
+    tags?: string[]
+    version?: number
+    /** Used when only title or tags changed so `encryptedMeta` stays complete. */
+    currentMeta?: { title: string; tags: string[] }
+  }
+): Promise<void> {
+  const encryptedMeta =
+    patch.title !== undefined || patch.tags !== undefined
+      ? await sealNoteMeta(ck, noteId, {
+          title: patch.title ?? patch.currentMeta?.title ?? '',
+          tags: patch.tags ?? patch.currentMeta?.tags ?? [],
+        })
+      : undefined
+  const sealedBody =
+    patch.markdown !== undefined ? await sealNoteBody(ck, noteId, patch.markdown) : undefined
+
+  if (proxyEnabled && sealedBody !== undefined) {
+    await postBody(
+      noteId,
+      {
+        markdown: sealedBody,
+        ...(encryptedMeta !== undefined ? { encryptedMeta } : {}),
+        ...(patch.version !== undefined ? { version: patch.version } : {}),
+      },
+      newOpId()
+    )
+    return
+  }
+  if (!db) return
+  const batch = writeBatch(db)
+  const metadata: Record<string, unknown> = {
+    ...buildNoteUpdate({
+      encryptedMeta,
+      version: patch.version,
+      markdownBytes: sealedBody?.length,
+    }),
+    updatedAt: serverTimestamp(),
+  }
+  if (sealedBody !== undefined) {
+    batch.set(
+      bodyRef(noteId),
+      {
+        markdown: sealedBody,
+        bytes: sealedBody.length,
+        version: patch.version ?? 0,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    )
+  }
+  batch.update(doc(db, 'notes', noteId), metadata)
+  await batch.commit()
+}
+
 export function buildNoteUpdate(patch: {
   title?: string
   tags?: string[]
+  encryptedMeta?: string
   version?: number
   markdownBytes?: number
 }): Record<string, unknown> {
   const update: Record<string, unknown> = {}
   if (patch.title !== undefined) update.title = patch.title.slice(0, MAX_TITLE_LENGTH)
   if (patch.tags !== undefined) update.tags = patch.tags
+  if (patch.encryptedMeta !== undefined) update.encryptedMeta = patch.encryptedMeta
   if (patch.version !== undefined) update.version = patch.version
   if (patch.markdownBytes !== undefined) update.markdownBytes = patch.markdownBytes
   return update
@@ -589,26 +723,85 @@ const IMPORT_CHUNK = 50
 export async function importNotes(
   uid: string,
   notes: NewNoteInput[],
-  { onProgress }: { onProgress?: (written: number) => void } = {}
+  {
+    onProgress,
+    umk,
+  }: { onProgress?: (written: number) => void; umk?: CryptoKey | null } = {}
 ): Promise<{ created: string[]; failed: number }> {
   if (isLocalMode()) return importLocalNotes(uid, notes)
   if (!db) throw new Error(t('error.firebaseNotConfigured'))
   const database = db
   const created: string[] = []
   let failed = 0
+  const folderKeys = new Map<string, CryptoKey>()
+
+  const prepareWrite = async (
+    refId: string,
+    input: NewNoteInput
+  ): Promise<{ noteDoc: Record<string, unknown>; bodyDoc: Record<string, unknown> }> => {
+    if (isEncryptedFolder(input.folder) && input.folder?.encryptedKey) {
+      if (!umk) throw new Error('encryption key is required to import into an encrypted folder')
+      let fk = folderKeys.get(input.folder.id)
+      if (!fk) {
+        fk = await openFolderKey(umk, input.folder.id, input.folder.encryptedKey)
+        folderKeys.set(input.folder.id, fk)
+      }
+      const { ck, encryptedKey } = await createNoteKey(fk, input.folder.id, refId)
+      const encryptedMeta = await sealNoteMeta(ck, refId, {
+        title: input.title.slice(0, MAX_TITLE_LENGTH),
+        tags: input.tags,
+      })
+      const sealedBody = await sealNoteBody(ck, refId, input.markdown)
+      const now = serverTimestamp()
+      return {
+        noteDoc: {
+          ownerId: uid,
+          folderId: input.folder.id,
+          aclSource: 'folder',
+          memberIds: input.folder.memberIds,
+          roles: input.folder.roles,
+          access: input.folder.access,
+          title: '',
+          ...(input.kind === 'canvas' ? { kind: 'canvas' as const } : {}),
+          markdownBytes: sealedBody.length,
+          tags: [],
+          order: input.order ?? 0,
+          version: 1,
+          encryption: { v: 1 },
+          encryptedKey,
+          encryptedMeta,
+          createdAt: now,
+          updatedAt: now,
+        },
+        bodyDoc: {
+          markdown: sealedBody,
+          bytes: sealedBody.length,
+          version: 1,
+          updatedAt: serverTimestamp(),
+        },
+      }
+    }
+    return {
+      noteDoc: buildNoteDocument(uid, input, serverTimestamp()),
+      bodyDoc: bodyDocument(
+        input.markdown,
+        1,
+        input.kind === 'canvas' ? MAX_CANVAS_CHARS : MAX_MARKDOWN_BYTES
+      ),
+    }
+  }
 
   for (let start = 0; start < notes.length; start += IMPORT_CHUNK) {
     const chunk = notes.slice(start, start + IMPORT_CHUNK)
     const batch = writeBatch(database)
-    const refs = chunk.map((input) => {
+    const refs: ReturnType<typeof doc>[] = []
+    for (const input of chunk) {
       const ref = doc(collection(database, 'notes'))
-      batch.set(ref, buildNoteDocument(uid, input, serverTimestamp()))
-      batch.set(
-        doc(ref, 'body', 'main'),
-        bodyDocument(input.markdown, 1, input.kind === 'canvas' ? MAX_CANVAS_CHARS : MAX_MARKDOWN_BYTES)
-      )
-      return ref
-    })
+      const { noteDoc, bodyDoc } = await prepareWrite(ref.id, input)
+      batch.set(ref, noteDoc)
+      batch.set(doc(ref, 'body', 'main'), bodyDoc)
+      refs.push(ref)
+    }
 
     try {
       await batch.commit()
@@ -619,15 +812,9 @@ export async function importNotes(
       for (let i = 0; i < chunk.length; i++) {
         try {
           const noteBatch = writeBatch(database)
-          noteBatch.set(refs[i], buildNoteDocument(uid, chunk[i], serverTimestamp()))
-          noteBatch.set(
-            doc(refs[i], 'body', 'main'),
-            bodyDocument(
-              chunk[i].markdown,
-              1,
-              chunk[i].kind === 'canvas' ? MAX_CANVAS_CHARS : MAX_MARKDOWN_BYTES
-            )
-          )
+          const { noteDoc, bodyDoc } = await prepareWrite(refs[i].id, chunk[i])
+          noteBatch.set(refs[i], noteDoc)
+          noteBatch.set(doc(refs[i], 'body', 'main'), bodyDoc)
           await noteBatch.commit()
           created.push(refs[i].id)
         } catch {
@@ -955,6 +1142,68 @@ export async function updateFolderTags(folderId: string, tags: string[]): Promis
   if (isLocalMode()) return updateLocalFolderTags(folderId, tags)
   if (!db) return
   await updateDoc(doc(db, 'folders', folderId), { tags, updatedAt: serverTimestamp() })
+}
+
+export async function createEncryptedFolder(
+  uid: string,
+  name: string,
+  umk: CryptoKey,
+  parentId: string | null = null,
+  tags: string[] = [],
+  options: { sort?: SortMode; order?: number } = {},
+  id?: string
+): Promise<Folder> {
+  if (!db) throw new Error(t('error.firebaseNotConfigured'))
+  const ref = id ? doc(db, 'folders', id) : doc(collection(db, 'folders'))
+  const now = serverTimestamp()
+  const clean = cleanFolderName(name)
+  const { fk, encryptedKey } = await createFolderKey(umk, ref.id)
+  const encryptedName = await sealFolderName(fk, ref.id, clean)
+  await setDoc(ref, {
+    ownerId: uid,
+    name: '',
+    encryption: { v: 1 },
+    encryptedKey,
+    encryptedName,
+    parentId,
+    sort: options.sort ?? DEFAULT_SORT,
+    order: options.order ?? 0,
+    tags,
+    memberIds: [uid],
+    roles: { [uid]: 'owner' },
+    access: 'restricted',
+    createdAt: now,
+    updatedAt: now,
+  })
+  return {
+    id: ref.id,
+    ownerId: uid,
+    name: clean,
+    encryption: { v: 1 },
+    encryptedKey,
+    encryptedName,
+    parentId,
+    sort: options.sort ?? DEFAULT_SORT,
+    order: options.order ?? 0,
+    tags,
+    memberIds: [uid],
+    roles: { [uid]: 'owner' },
+    access: 'restricted',
+  }
+}
+
+export async function renameEncryptedFolder(
+  folderId: string,
+  name: string,
+  fk: CryptoKey
+): Promise<void> {
+  if (!db) return
+  const encryptedName = await sealFolderName(fk, folderId, cleanFolderName(name))
+  await updateDoc(doc(db, 'folders', folderId), {
+    name: '',
+    encryptedName,
+    updatedAt: serverTimestamp(),
+  })
 }
 
 export async function renameFolder(folderId: string, name: string): Promise<void> {
