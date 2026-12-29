@@ -733,6 +733,7 @@ export const de: Messages = {
       countedOps: 'Gezählte Vorgänge',
       ownEdits: 'Eigene Bearbeitungen',
       agentRuns: 'Agentenläufe',
+      syncEvents: 'Echtzeit-Ereignisse',
     },
     tabs: {
       usage: 'Nutzung',

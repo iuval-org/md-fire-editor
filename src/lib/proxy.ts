@@ -82,6 +82,8 @@ export interface Account {
   state: AccountState
   /** Equipo del que esta cuenta es dueña y pagadora, si tiene plan (D14). */
   teamId?: string | null
+  /** Eventos SSE realtime entregados hoy por el proxy (D19). */
+  syncEvents?: number
 }
 
 /**

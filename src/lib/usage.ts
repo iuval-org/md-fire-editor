@@ -31,6 +31,8 @@ export interface UsageTotals {
   humanOps: number
   /** Tool calls / commands run by CLI or MCP agents today. */
   agentOps: number
+  /** Realtime SSE note events delivered by the proxy today (D19). */
+  syncEvents?: number
 }
 
 export interface UsageDelta {
@@ -154,6 +156,7 @@ function toTotals(data: Record<string, unknown>, day: string): UsageTotals {
     storageBytes: Number(data.storageBytes ?? 0),
     humanOps: Number(data.humanOps ?? 0),
     agentOps: Number(data.agentOps ?? 0),
+    syncEvents: Math.max(0, Number(data.syncEvents ?? 0)),
   }
 }
 

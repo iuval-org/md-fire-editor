@@ -207,7 +207,7 @@ pesada y se ofrece export. **Nunca se borra.**
 | Escritura de un miembro del equipo en un doc del dueño | **la cuota/saldo del dueño**, atribuida al equipo (D14) |
 | Agentes CLI/MCP | el saldo del que corre el agente (su uid), por operación real, **con o sin plan** |
 | Sync de escritorio en modo pull/push | cuota/saldo del dueño, batcheado |
-| Sync de escritorio realtime | saldo, **con o sin plan** (D1 + D4 + D16) |
+| Sync de escritorio realtime | saldo, **con o sin plan** (D1 + D4 + D16 + D19): `PRICES.read` ($0,30 / 100k eventos entregados); con saldo 0 responde `402` y el polling de respaldo sigue gratis (D9) |
 
 Tope por documento: **5 personas, dueño incluido** (dueño + 4 invitados), para que un dueño
 no hospede 50 personas gratis. Es el mismo número, contado igual, que los seats del plan
@@ -409,7 +409,7 @@ Un WebSocket por cliente, mensajes con `opId` (idempotencia), `kind` y `bytes`:
 | `body` | Guarda markdown + metadatos de la nota (el batch que hoy hace `notes.ts:516`) | 2 escrituras |
 | `presence` | Difunde sin persistir | 1 mensaje (lectura entregada por suscriptor) |
 | `agent` | Ejecuta en nombre del uid del agente | operaciones reales |
-| `sync-pull` / `sync-push` | Diff batcheado para el escritorio | 1 evento + ops del lote |
+| `sync-pull` / `sync-push` | Diff batcheado para el escritorio | 1 evento a `PRICES.read` + ops del lote (D19) |
 
 Cada mensaje lleva `uid` del pagador resuelto por el ACL del documento (D7), no por el
 remitente.
@@ -512,19 +512,27 @@ nota, con su `id` y su `etag`, no un borrador suelto) ni la cola CRDT.
 ### 5.2 Sync de escritorio (D4)
 
 - Deja de hacer `pull` + `push` cada 15 s contra Firestore: se suscribe al mismo canal.
-- Cada mensaje lo debita el proxy → se termina el uso ilimitado y gratis.
-- Con saldo 0: **sigue escribiendo archivos**, deja de subir, el ícono de bandeja dice «sin
-  saldo» y los pendientes quedan en `.firemd/manifest.json`. Los conflictos
-  (`.conflicto-AAAA…`) ya funcionan y se reusan tal cual.
+- Cada evento `note` entregado por el canal SSE (`GET /v1/sync/events`) se debita a
+  `PRICES.read` ($0,30 / 100k eventos) del saldo del dueño, con o sin plan (D19). Los
+  heartbeats, `retry` y reconexiones cuentan 0. El débito se vuelca batcheado por conexión
+  (cada 100 eventos, cada 5 min o al cerrar); `usage/{uid}/days/{YYYY-MM-DD}` suma
+  `syncEvents` para transparencia.
+- Con saldo 0: `GET /v1/sync/events` responde `402` y el escritorio vuelve al polling de
+  respaldo de 15 s, que sigue siendo gratis (D9). El push mantiene su comportamiento: **sigue
+  escribiendo archivos**, deja de subir, el ícono de bandeja dice «sin saldo» y los pendientes
+  quedan en `.firemd/manifest.json`. Los conflictos (`.conflicto-AAAA…`) ya funcionan y se
+  reusan tal cual.
 - Efecto bueno: un pull pasa de N lecturas de Firestore a 1 evento del proxy → el realtime se
   vuelve **más barato** que el polling actual.
 
-> **Estado (ticket #18).** La fase 1 está hecha: el push escribe por
+> **Estado (ticket #18 / #54).** La fase 1 está hecha: el push escribe por
 > `POST /v1/notes/{id}/body` con `opId` y `expectedVersion`, así que funciona con
 > `config/proxy.enforced` y se mide (cuota o saldo del dueño, D16). Un `402` no toca el
 > archivo local: lo deja `pending` en `.firemd/manifest.json` y la bandeja dice «sin cuota /
-> saldo» hasta que se renueve o llegue el saldo. La fase 2 (canal realtime) **no existe
-> todavía en el proxy**: el pull sigue leyendo Firestore cada 15 s, que no se cobra (D9).
+> saldo» hasta que se renueve o llegue el saldo. La fase 2 (#54) agrega el canal SSE
+> `GET /v1/sync/events` con la tarifa D19 (`PRICES.read` por evento entregado, volcado
+> batcheado) y fallback automático al polling de 15 s (gratis, D9) ante `402`, `404` o error
+> de red.
 
 ### 5.3 CLI / MCP
 

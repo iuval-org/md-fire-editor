@@ -2,6 +2,7 @@
 //! congele la ventana, y expone su estado por un `Mutex<Status>` que la UI lee.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -13,7 +14,9 @@ use crate::auth;
 use crate::backend::FirestoreBackend;
 use crate::error::{QuotaWall, Result};
 use crate::i18n;
-use crate::sync::{cycle, SyncReport};
+use crate::proxy;
+use crate::sse::{run_sync_stream, stream_sync_events, StreamOutcome};
+use crate::sync::{cycle, pull_note, SyncReport};
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Status {
@@ -36,11 +39,15 @@ pub struct Status {
     pub paused: Option<QuotaWall>,
     /// Archivos con cambios locales esperando subir.
     pub pending: usize,
+    /// `true` mientras el canal SSE (`GET /v1/sync/events`) está conectado.
+    pub realtime: bool,
     pub last_report: Option<SyncReport>,
 }
 
 enum Command {
     Sync,
+    NoteChanged(String),
+    Realtime(bool),
     SetAuto(bool),
     SetInterval(u64),
     SetVault(Option<PathBuf>),
@@ -66,9 +73,10 @@ impl Engine {
         refresh_identity(&status);
 
         let worker_status = Arc::clone(&status);
+        let worker_tx = tx.clone();
         let handle = thread::Builder::new()
             .name("firemd-sync".into())
-            .spawn(move || worker(rx, worker_status, vault, auto, interval_secs))
+            .spawn(move || worker(rx, worker_tx, worker_status, vault, auto, interval_secs))
             .ok();
 
         Self { tx, status, handle }
@@ -142,13 +150,81 @@ fn refresh_identity(status: &Arc<Mutex<Status>>) {
     });
 }
 
+fn spawn_sse_listener(tx: Sender<Command>, stop: Arc<AtomicBool>) -> Option<thread::JoinHandle<()>> {
+    thread::Builder::new()
+        .name("firemd-sse".into())
+        .spawn(move || {
+            let status_tx = tx.clone();
+            let event_tx = tx;
+            let sleep_stop = Arc::clone(&stop);
+            run_sync_stream(
+                stop,
+                |stop| {
+                    let token = match auth::id_token(false) {
+                        Ok((token, _)) => token,
+                        Err(error) => {
+                            return StreamOutcome::Fallback {
+                                status: None,
+                                reason: error.to_string(),
+                            };
+                        }
+                    };
+                    let _ = event_tx.send(Command::Realtime(true));
+                    stream_sync_events(&proxy::base_url(), &token, stop, |event| {
+                        let _ = event_tx.send(Command::NoteChanged(event.id));
+                    })
+                },
+                |active| {
+                    let _ = status_tx.send(Command::Realtime(active));
+                },
+                |duration| {
+                    sleep_until_stopped(&sleep_stop, duration);
+                },
+            );
+        })
+        .ok()
+}
+
+fn sleep_until_stopped(stop: &AtomicBool, duration: Duration) {
+    let step = Duration::from_millis(250);
+    let mut remaining = duration;
+    while !remaining.is_zero() && !stop.load(Ordering::Relaxed) {
+        let wait = remaining.min(step);
+        thread::sleep(wait);
+        remaining = remaining.saturating_sub(wait);
+    }
+}
+
 fn worker(
     rx: Receiver<Command>,
+    tx: Sender<Command>,
     status: Arc<Mutex<Status>>,
     mut vault: Option<PathBuf>,
     mut auto: bool,
     mut interval: u64,
 ) {
+    let mut sse_stop: Option<Arc<AtomicBool>> = None;
+    let mut sse_handle: Option<thread::JoinHandle<()>> = None;
+
+    let sync_sse = |enabled: bool,
+                    sse_stop: &mut Option<Arc<AtomicBool>>,
+                    sse_handle: &mut Option<thread::JoinHandle<()>>| {
+        if enabled && sse_handle.is_none() {
+            let stop = Arc::new(AtomicBool::new(false));
+            *sse_handle = spawn_sse_listener(tx.clone(), Arc::clone(&stop));
+            *sse_stop = Some(stop);
+        } else if !enabled {
+            if let Some(stop) = sse_stop.take() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            if let Some(handle) = sse_handle.take() {
+                let _ = handle.join();
+            }
+        }
+    };
+
+    sync_sse(auto && vault.is_some(), &mut sse_stop, &mut sse_handle);
+
     loop {
         let command = if auto && vault.is_some() {
             match rx.recv_timeout(Duration::from_secs(interval.max(2))) {
@@ -166,9 +242,14 @@ fn worker(
         match command {
             None | Some(Command::Stop) => break,
             Some(Command::Sync) => run_sync(&status, vault.as_deref()),
+            Some(Command::NoteChanged(note_id)) => run_pull_note(&status, vault.as_deref(), &note_id),
+            Some(Command::Realtime(active)) => {
+                update(&status, |current| current.realtime = active);
+            }
             Some(Command::SetAuto(enabled)) => {
                 auto = enabled;
                 update(&status, |current| current.auto = enabled);
+                sync_sse(auto && vault.is_some(), &mut sse_stop, &mut sse_handle);
             }
             Some(Command::SetInterval(seconds)) => {
                 interval = seconds.max(2);
@@ -178,14 +259,35 @@ fn worker(
                 let shown = directory.as_ref().map(|path| path.display().to_string());
                 vault = directory;
                 update(&status, |current| current.vault = shown);
+                sync_sse(auto && vault.is_some(), &mut sse_stop, &mut sse_handle);
             }
         }
     }
 
+    sync_sse(false, &mut sse_stop, &mut sse_handle);
+
     update(&status, |current| {
         current.running = false;
         current.syncing = false;
+        current.realtime = false;
     });
+}
+
+fn run_pull_note(status: &Arc<Mutex<Status>>, vault: Option<&Path>, note_id: &str) {
+    let Some(directory) = vault else {
+        return;
+    };
+    if let Ok(backend) = FirestoreBackend::open() {
+        if let Err(error) = pull_note(&backend, directory, note_id) {
+            update(status, |current| {
+                current.last_error = Some(error.to_string());
+            });
+        } else {
+            update(status, |current| {
+                current.last_sync = Some(now_ms());
+            });
+        }
+    }
 }
 
 fn run_sync(status: &Arc<Mutex<Status>>, vault: Option<&Path>) {

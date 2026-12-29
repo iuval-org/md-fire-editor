@@ -112,6 +112,7 @@ export const docPath = {
   admin: (uid) => `admins/${uid}`,
   allowance: (uid) => `allowance/${uid}`,
   allowanceDay: (uid, day) => `allowance/${uid}/days/${day}`,
+  usageDay: (uid, day) => `usage/${uid}/days/${day}`,
   credits: (uid) => `credits/${uid}`,
   ledger: (uid, entryId) => `credits/${uid}/ledger/${entryId}`,
   topup: (uid, id) => `credits/${uid}/topups/${id}`,
@@ -1384,8 +1385,9 @@ export async function describeAccount(
   { now = new Date(), quota = FREE_HUMAN_OPS, agentQuota = FREE_AGENT_OPS, emailVerified = true } = {}
 ) {
   const day = dayKey(now)
-  const [dayDoc, credits, allowance, adminDoc, profile] = await Promise.all([
+  const [dayDoc, usageDoc, credits, allowance, adminDoc, profile] = await Promise.all([
     store.readDoc(docPath.allowanceDay(uid, day)),
+    store.readDoc(docPath.usageDay(uid, day)),
     store.readDoc(docPath.credits(uid)),
     store.readDoc(docPath.allowance(uid)),
     store.readDoc(docPath.admin(uid)),
@@ -1393,6 +1395,7 @@ export async function describeAccount(
   ])
   const humanOps = humanOpsOf(dayDoc)
   const agentOps = agentOpsOf(dayDoc)
+  const syncEvents = Math.max(0, Number(usageDoc?.syncEvents ?? 0))
   // D3: un saldo vencido se reporta como 0 — no se puede gastar.
   const expired = creditsExpired(credits, now)
   const balanceUsd = roundUsd(spendableUsd(credits, now))
@@ -1406,6 +1409,7 @@ export async function describeAccount(
     // Alias histórico del mismo contador, para bundles cacheados.
     opsUsed: humanOps,
     agentOps,
+    syncEvents,
     writes: Math.max(0, Number(dayDoc?.writes ?? humanOps)),
     deletes: Math.max(0, Number(dayDoc?.deletes ?? 0)),
     quota: effectiveQuota,

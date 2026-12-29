@@ -594,6 +594,11 @@ export function UsagePanel({
             <Stat label={t('usage.stat.deletes')} value={totals.deletes.toLocaleString(localeTag())} icon={<Trash2 size={14} />} />
             <Stat label={t('usage.stat.sent')} value={formatBytes(totals.bytesWritten)} icon={<Upload size={14} />} />
             <Stat label={t('usage.stat.received')} value={formatBytes(totals.bytesRead)} icon={<Download size={14} />} />
+            <Stat
+              label={t('usage.stat.syncEvents')}
+              value={(totals.syncEvents ?? 0).toLocaleString(localeTag())}
+              icon={<RefreshCw size={14} />}
+            />
           </div>
           {serverAllowance && (
             <>
