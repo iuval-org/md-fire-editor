@@ -491,7 +491,7 @@ export const de: Messages = {
     alreadyHasAccess: 'Diese Person hat bereits Zugriff.',
     noEncryptionKey: 'Diese Person hat die Verschlüsselung noch nicht eingerichtet.',
     keyChangedTitle: 'Öffentlicher Schlüssel von {name} geändert',
-    keyChangedBody: 'Fixiert: {oldKey} — Neu: {newKey}. Vor der Freigabe prüfen.',
+    keyChangedBody: 'Fixiert: {oldKey} – Neu: {newKey}. Vor der Freigabe prüfen.',
     cancel: 'Abbrechen',
     trustAndGrant: 'Neuem Schlüssel vertrauen & teilen',
     heading: '{kind} „{name}“ teilen',

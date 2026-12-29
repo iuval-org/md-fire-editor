@@ -489,7 +489,7 @@ export const fr: Messages = {
     alreadyHasAccess: 'Cette personne a déjà accès.',
     noEncryptionKey: 'Cette personne n’a pas encore configuré le chiffrement.',
     keyChangedTitle: 'La clé publique de {name} a changé',
-    keyChangedBody: 'Épinglée : {oldKey} — Nouvelle : {newKey}. Vérifiez avant d’accorder l’accès.',
+    keyChangedBody: 'Épinglée\u00a0: {oldKey} — Nouvelle\u00a0: {newKey}. Vérifiez avant d’accorder l’accès.',
     cancel: 'Annuler',
     trustAndGrant: 'Faire confiance et accorder',
     // `{kind}` carries its article, so the sentence agrees with either noun.
