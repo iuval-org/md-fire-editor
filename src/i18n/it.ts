@@ -414,6 +414,9 @@ export const it: Messages = {
       newNote: 'Nuova nota',
       newFolder: 'Nuova cartella',
       newEncryptedFolder: 'Nuova cartella crittografata',
+      encrypt: 'Crittografa cartella…',
+      resumeEncrypt: 'Riprendi crittografia…',
+      decrypt: 'Decrittografa cartella…',
       rename: 'Rinomina',
       tags: 'Etichette',
       sort: 'Ordina',
@@ -1041,5 +1044,23 @@ export const it: Messages = {
     emptyAction: 'Svuota cestino',
     emptying: 'Svuotamento…',
     close: 'Chiudi',
+  },
+  convertFolder: {
+    encryptTitle: 'Crittografa “{name}”',
+    resumeTitle: 'Riprendi crittografia di “{name}”',
+    decryptTitle: 'Decrittografa “{name}”',
+    encryptBody:
+      'Crittografa le note una per volta ed elimina i vecchi formati in chiaro. Puoi interrompere e riprendere in qualsiasi momento. Con {days} giorni di PITR e backup, la cartella sarà completamente crittografata a partire da {date}.',
+    decryptBody:
+      'Decrittografa le note una per volta e rimuove la crittografia dalla cartella.',
+    encryptAction: 'Crittografa cartella',
+    resumeAction: 'Riprendi crittografia',
+    decryptAction: 'Decrittografa cartella',
+    stop: 'Ferma',
+    done: 'Fatto',
+    progress: 'Conversione nota {done} di {total}…',
+    paused: 'In pausa dopo {count} note convertite. Nessun dato perso.',
+    encryptDone: '{count} note convertite. Completamente crittografata a partire da {date}.',
+    decryptDone: '{count} note riconvertite in chiaro.',
   },
 }

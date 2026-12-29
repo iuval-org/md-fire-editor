@@ -416,6 +416,9 @@ export const de: Messages = {
       newNote: 'Neue Notiz',
       newFolder: 'Neuer Ordner',
       newEncryptedFolder: 'Verschl. Ordner',
+      encrypt: 'Ordner verschl.…',
+      resumeEncrypt: 'Verschl. weiter…',
+      decrypt: 'Ordner entschl.…',
       rename: 'Umbenennen',
       tags: 'Tags',
       sort: 'Sortierung',
@@ -1050,5 +1053,23 @@ export const de: Messages = {
     emptyAction: 'Papierkorb leeren',
     emptying: 'Wird geleert…',
     close: 'Schließen',
+  },
+  convertFolder: {
+    encryptTitle: '„{name}“ verschlüsseln',
+    resumeTitle: 'Verschlüsselung von „{name}“ fortsetzen',
+    decryptTitle: '„{name}“ entschlüsseln',
+    encryptBody:
+      'Verschlüsselt Notizen einzeln und löscht ältere Klartext-Layouts. Du kannst jederzeit pausieren und fortsetzen. Mit {days} Tagen PITR und Backups ist dieser Ordner ab {date} vollständig verschlüsselt.',
+    decryptBody:
+      'Entschlüsselt Notizen einzeln zurück in Klartext und entfernt die Verschlüsselung vom Ordner.',
+    encryptAction: 'Ordner verschlüsseln',
+    resumeAction: 'Verschlüsselung fortsetzen',
+    decryptAction: 'Ordner entschlüsseln',
+    stop: 'Stopp',
+    done: 'Fertig',
+    progress: 'Konvertiere Notiz {done} von {total}…',
+    paused: 'Nach {count} Notizen pausiert. Keine Daten verloren.',
+    encryptDone: '{count} Notizen konvertiert. Vollständig verschlüsselt ab {date}.',
+    decryptDone: '{count} Notizen wieder in Klartext konvertiert.',
   },
 }

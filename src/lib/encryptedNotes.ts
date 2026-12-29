@@ -29,6 +29,48 @@ export function encryptedFoldersEnabled(): boolean {
   return import.meta.env.VITE_ENCRYPTED_FOLDERS === 'true'
 }
 
+/**
+ * Plaintext retention windows from docs/encryption-plan.md §8.2.
+ * Both run concurrently after plaintext is deleted, so the folder is fully
+ * encrypted once the longer window elapses.
+ */
+export const PITR_RETENTION_DAYS = 7
+export const BACKUP_RETENTION_DAYS = 7
+
+/**
+ * Compute the date from which a converted folder contains no surviving plaintext
+ * in either PITR (7 days) or daily backups (7 days).
+ */
+export function fullEncryptionDate(convertedAt: Date | { seconds: number } | number): Date {
+  const ms =
+    convertedAt instanceof Date
+      ? convertedAt.getTime()
+      : typeof convertedAt === 'number'
+        ? convertedAt
+        : convertedAt.seconds * 1000
+  const days = Math.max(PITR_RETENTION_DAYS, BACKUP_RETENTION_DAYS)
+  return new Date(ms + days * 86_400_000)
+}
+
+/** ISO calendar date (`YYYY-MM-DD`) when a folder is fully encrypted. */
+export function formatFullEncryptionDate(convertedAt: Date | { seconds: number } | number): string {
+  const d = fullEncryptionDate(convertedAt)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`
+}
+
+/**
+ * Structural check matching `isFmd1()` in `firestore.rules`.
+ * Used to distinguish encrypted blobs from leftover plaintext layout entries.
+ */
+export function isFmd1String(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= 44 &&
+    /^AQ[A-H][A-Za-z0-9+/]+={0,2}$/.test(value)
+  )
+}
+
 export function isEncryptedFolder(
   folder: Pick<Folder, 'encryption'> | null | undefined
 ): boolean {

@@ -133,6 +133,8 @@ export interface Folder extends Acl {
   encryptedKey?: string
   /** Current folder key epoch (defaults to 1). Incremented when a member is removed. */
   epoch?: number
+  /** Timestamp when folder encryption finished (used to compute full-encryption date). */
+  encryptedAt?: Timestampish | null
   createdAt?: Timestampish | null
   updatedAt?: Timestampish | null
 }
@@ -229,6 +231,7 @@ export function toFolder(id: string, data: Record<string, unknown>): Folder {
     ...(typeof data.encryptedName === 'string' ? { encryptedName: data.encryptedName } : {}),
     ...(typeof data.encryptedKey === 'string' ? { encryptedKey: data.encryptedKey } : {}),
     ...(typeof data.epoch === 'number' && data.epoch >= 1 ? { epoch: data.epoch } : {}),
+    ...(data.encryptedAt ? { encryptedAt: data.encryptedAt as Timestampish } : {}),
     ...aclFrom(data),
     createdAt: (data.createdAt as Timestampish) ?? null,
     updatedAt: (data.updatedAt as Timestampish) ?? null,
@@ -1210,6 +1213,7 @@ export async function createEncryptedFolder(
     memberIds: [uid],
     roles: { [uid]: 'owner' },
     access: 'restricted',
+    encryptedAt: now,
     createdAt: now,
     updatedAt: now,
   })

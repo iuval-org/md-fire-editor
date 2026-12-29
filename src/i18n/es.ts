@@ -395,6 +395,9 @@ export const es: Messages = {
       newNote: 'Nueva nota',
       newFolder: 'Nueva carpeta',
       newEncryptedFolder: 'Nueva carpeta cifrada',
+      encrypt: 'Cifrar carpeta…',
+      resumeEncrypt: 'Reanudar cifrado…',
+      decrypt: 'Descifrar carpeta…',
       rename: 'Renombrar',
       tags: 'Etiquetas',
       sort: 'Orden',
@@ -1027,5 +1030,23 @@ export const es: Messages = {
     emptyAction: 'Vaciar papelera',
     emptying: 'Vaciando…',
     close: 'Cerrar',
+  },
+  convertFolder: {
+    encryptTitle: 'Cifrar «{name}»',
+    resumeTitle: 'Reanudar cifrado de «{name}»',
+    decryptTitle: 'Descifrar «{name}»',
+    encryptBody:
+      'Cifra las notas una por una y elimina los formatos antiguos en texto plano. Puedes detener y reanudar en cualquier momento. Con {days} días de PITR y copias, quedará cifrada por completo desde {date}.',
+    decryptBody:
+      'Descifra las notas una por una y quita el cifrado de la carpeta.',
+    encryptAction: 'Cifrar carpeta',
+    resumeAction: 'Reanudar cifrado',
+    decryptAction: 'Descifrar carpeta',
+    stop: 'Detener',
+    done: 'Listo',
+    progress: 'Convirtiendo nota {done} de {total}…',
+    paused: 'En pausa tras convertir {count} notas. No se perdió ningún dato.',
+    encryptDone: 'Convertidas {count} notas. Cifrada por completo desde {date}.',
+    decryptDone: 'Convertidas {count} notas a texto plano.',
   },
 }
