@@ -5,6 +5,7 @@ import { TabStrip } from './TabStrip'
 import { PaneDropTarget } from './PaneDropTarget'
 import type { DropZone, TabDragSource } from '../lib/tabDrag'
 import {
+  isEncryptedNote,
   mergeDeferred,
   noteCanEdit,
   noteStamp,
@@ -591,8 +592,18 @@ export function NotePane({
           </p>
         )}
 
+        {/* Clients without decryption support must not mount the editor on ciphertext. */}
+        {hasTab && note && isEncryptedNote(note) && (
+          <div className="empty" style={{ minHeight: '50vh' }}>
+            <p className="empty-title">{t('note.encryptedTitle')}</p>
+            <p className="hint" style={{ maxWidth: 340, textAlign: 'center' }}>
+              {t('note.encryptedUnavailable')}
+            </p>
+          </div>
+        )}
+
         {/* Only the focused pane owns the sync indicator in the top bar. */}
-        {hasTab && note && (
+        {hasTab && note && !isEncryptedNote(note) && (
           <NoteDocument
             key={note.id}
             note={note}

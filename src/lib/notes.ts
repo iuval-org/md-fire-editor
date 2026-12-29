@@ -81,7 +81,12 @@ export interface Note extends Acl {
   tags: string[]
   /** Position inside its folder when the folder sorts manually. */
   order: number
+  /** Version of the note document. */
   version: number
+  /** Present when the note is end-to-end encrypted (`{ v: 1 }`). */
+  encryption?: { v: 1 }
+  /** Base64 fmd1 envelope holding the encrypted title and tags. */
+  encryptedMeta?: string
   /** When set, the note is in Trash and scheduled for permanent purge after 30 days. */
   deletedAt?: Timestampish | null
   createdAt?: Timestampish | null
@@ -142,7 +147,17 @@ function aclFrom(data: Record<string, unknown>): Acl {
   }
 }
 
+export function isEncryptedNote(note: Pick<Note, 'encryption'> | null | undefined): boolean {
+  return note?.encryption?.v === 1
+}
+
 export function toNote(id: string, data: Record<string, unknown>): Note {
+  const encryption =
+    data.encryption &&
+    typeof data.encryption === 'object' &&
+    (data.encryption as { v?: unknown }).v === 1
+      ? ({ v: 1 } as const)
+      : undefined
   return {
     id,
     ownerId: (data.ownerId as string) ?? '',
@@ -156,6 +171,8 @@ export function toNote(id: string, data: Record<string, unknown>): Note {
     tags: (data.tags as string[]) ?? [],
     order: (data.order as number) ?? 0,
     version: (data.version as number) ?? 0,
+    ...(encryption ? { encryption } : {}),
+    ...(typeof data.encryptedMeta === 'string' ? { encryptedMeta: data.encryptedMeta } : {}),
     deletedAt: (data.deletedAt as Timestampish | null) ?? null,
     createdAt: (data.createdAt as Timestampish) ?? null,
     updatedAt: (data.updatedAt as Timestampish) ?? null,
