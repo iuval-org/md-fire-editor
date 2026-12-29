@@ -412,7 +412,7 @@ export const pt: Messages = {
       newFolder: 'Nova pasta',
       newEncryptedFolder: 'Pasta cifrada',
       encrypt: 'Cifrar pasta…',
-      resumeEncrypt: 'Retomar cifragem…',
+      resumeEncrypt: 'Retomar cifra…',
       decrypt: 'Decifrar pasta…',
       rename: 'Renomear',
       tags: 'Etiquetas',

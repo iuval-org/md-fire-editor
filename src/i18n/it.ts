@@ -1043,9 +1043,9 @@ export const it: Messages = {
     resumeTitle: 'Riprendi crittografia di “{name}”',
     decryptTitle: 'Decrittografa “{name}”',
     encryptBody:
-      'Crittografa le note una alla volta ed elimina i vecchi formati in chiaro. Puoi interrompere e riprendere in qualsiasi momento. Con {days} giorni di PITR e backup, la cartella sarà completamente crittografata dal {date}.',
+      'Crittografa le note una per volta ed elimina i vecchi formati in chiaro. Puoi interrompere e riprendere in qualsiasi momento. Con {days} giorni di PITR e backup, la cartella sarà completamente crittografata a partire da {date}.',
     decryptBody:
-      'Decrittografa le note una alla volta e rimuove la crittografia dalla cartella.',
+      'Decrittografa le note una per volta e rimuove la crittografia dalla cartella.',
     encryptAction: 'Crittografa cartella',
     resumeAction: 'Riprendi crittografia',
     decryptAction: 'Decrittografa cartella',
@@ -1053,7 +1053,7 @@ export const it: Messages = {
     done: 'Fatto',
     progress: 'Conversione nota {done} di {total}…',
     paused: 'In pausa dopo {count} note convertite. Nessun dato perso.',
-    encryptDone: '{count} note convertite. Completamente crittografata dal {date}.',
+    encryptDone: '{count} note convertite. Completamente crittografata a partire da {date}.',
     decryptDone: '{count} note riconvertite in chiaro.',
   },
 }

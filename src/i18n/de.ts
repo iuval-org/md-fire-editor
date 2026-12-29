@@ -417,7 +417,7 @@ export const de: Messages = {
       newFolder: 'Neuer Ordner',
       newEncryptedFolder: 'Verschl. Ordner',
       encrypt: 'Ordner verschl.…',
-      resumeEncrypt: 'Verschl. fortsetzen…',
+      resumeEncrypt: 'Verschl. weiter…',
       decrypt: 'Ordner entschl.…',
       rename: 'Umbenennen',
       tags: 'Tags',

@@ -1052,9 +1052,9 @@ export const fr: Messages = {
     close: 'Fermer',
   },
   convertFolder: {
-    encryptTitle: 'Chiffrer « {name} »',
-    resumeTitle: 'Reprendre le chiffrement de « {name} »',
-    decryptTitle: 'Déchiffrer « {name} »',
+    encryptTitle: 'Chiffrer «\u00a0{name}\u00a0»',
+    resumeTitle: 'Reprendre le chiffrement de «\u00a0{name}\u00a0»',
+    decryptTitle: 'Déchiffrer «\u00a0{name}\u00a0»',
     encryptBody:
       'Chiffre les notes une par une et supprime les anciens formats en clair. Vous pouvez arrêter et reprendre à tout moment. Avec {days} jours de PITR et sauvegardes, ce dossier sera entièrement chiffré à partir du {date}.',
     decryptBody:
