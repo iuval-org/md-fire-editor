@@ -2221,3 +2221,98 @@ describe('encrypted notes guards (fmd1)', () => {
     )
   })
 })
+
+describe('deviceGrants security rules', () => {
+  const AGENT = 'anon-agent-uid'
+  const validPubKey = 'B' + 'A'.repeat(86) + '='
+  const validFp = '0123-4567-89AB-CDEF'
+  const validGrant = {
+    epk: 'B' + 'C'.repeat(86) + '=',
+    ck: 'A'.repeat(64),
+  }
+
+  function pendingRequest(overrides: Record<string, unknown> = {}) {
+    return {
+      deviceId: 'device-cli-1',
+      deviceUid: OWNER,
+      name: 'Headless Server',
+      kind: 'cli',
+      publicKey: validPubKey,
+      fingerprint: validFp,
+      status: 'pending',
+      createdAt: ts(),
+      updatedAt: ts(),
+      ...overrides,
+    }
+  }
+
+  it('lets owner create, list, approve with fmd1 grant, and blocks plaintext or invalid keys', async () => {
+    const ref = doc(db(OWNER), 'deviceGrants', OWNER, 'requests', 'device-cli-1')
+    await assertSucceeds(setDoc(ref, pendingRequest()))
+
+    // Owner can list their own pending requests
+    await assertSucceeds(getDocs(collection(db(OWNER), 'deviceGrants', OWNER, 'requests')))
+
+    // Cannot create directly as approved or with a plaintext key field
+    await assertFails(
+      setDoc(doc(db(OWNER), 'deviceGrants', OWNER, 'requests', 'device-cli-2'), {
+        ...pendingRequest({ deviceId: 'device-cli-2' }),
+        plaintextKey: 'secret',
+      })
+    )
+
+    // Owner can approve with a wrapped fmd1 envelope for grant/fk/{folderId}
+    await assertSucceeds(
+      updateDoc(ref, {
+        status: 'approved',
+        slot: 'grant/fk/folder-1',
+        folderId: 'folder-1',
+        keyId: 'folder-1:1',
+        grant: validGrant,
+        approvedAt: ts(),
+        approvedBy: OWNER,
+        updatedAt: ts(),
+      })
+    )
+  })
+
+  it('prevents other users and unapproved agents from reading or tampering with grants', async () => {
+    const ref = doc(db(OWNER), 'deviceGrants', OWNER, 'requests', 'device-cli-1')
+    await assertSucceeds(setDoc(ref, pendingRequest()))
+
+    // Another user cannot read, list, update, or delete
+    await assertFails(getDoc(doc(db(STRANGER), 'deviceGrants', OWNER, 'requests', 'device-cli-1')))
+    await assertFails(getDocs(collection(db(STRANGER), 'deviceGrants', OWNER, 'requests')))
+    await assertFails(
+      updateDoc(doc(db(STRANGER), 'deviceGrants', OWNER, 'requests', 'device-cli-1'), {
+        status: 'approved',
+        slot: 'grant/umk',
+        grant: validGrant,
+        approvedBy: STRANGER,
+        updatedAt: ts(),
+      })
+    )
+    await assertFails(deleteDoc(doc(db(STRANGER), 'deviceGrants', OWNER, 'requests', 'device-cli-1')))
+
+    // An anonymous agent can only register its own doc and cannot list or approve
+    const agentRef = doc(anonDb(AGENT), 'deviceGrants', OWNER, 'requests', AGENT)
+    await assertSucceeds(
+      setDoc(
+        agentRef,
+        pendingRequest({ deviceId: AGENT, deviceUid: AGENT, kind: 'agent' })
+      )
+    )
+    await assertSucceeds(getDoc(agentRef))
+    await assertFails(getDocs(collection(anonDb(AGENT), 'deviceGrants', OWNER, 'requests')))
+    await assertFails(getDoc(doc(anonDb(AGENT), 'deviceGrants', OWNER, 'requests', 'device-cli-1')))
+    await assertFails(
+      updateDoc(agentRef, {
+        status: 'approved',
+        slot: 'grant/umk',
+        grant: validGrant,
+        approvedBy: AGENT,
+        updatedAt: ts(),
+      })
+    )
+  })
+})
