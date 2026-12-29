@@ -487,6 +487,11 @@ export const fr: Messages = {
     copyFailed: 'Impossible de copier le lien',
     inheritsPermission: 'Cette note hérite des autorisations de son dossier.',
     alreadyHasAccess: 'Cette personne a déjà accès.',
+    noEncryptionKey: 'Cette personne n’a pas encore configuré le chiffrement.',
+    keyChangedTitle: 'La clé publique de {name} a changé',
+    keyChangedBody: 'Épinglée : {oldKey} — Nouvelle : {newKey}. Vérifiez avant d’accorder l’accès.',
+    cancel: 'Annuler',
+    trustAndGrant: 'Faire confiance et accorder',
     // `{kind}` carries its article, so the sentence agrees with either noun.
     heading: 'Partager {kind} « {name} »',
     folder: 'le dossier',

@@ -3298,6 +3298,7 @@ function AppTree() {
               access: shareFolderTarget.access,
             },
             ownerId: shareFolderTarget.ownerId,
+            encrypted: shareFolderTarget.encryption?.v === 1,
           }}
           currentUid={viewer.uid}
           onClose={() => setDialog({ kind: 'none' })}
