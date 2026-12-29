@@ -8,7 +8,14 @@ import {
   type Acl,
   type Role,
 } from '../lib/notes'
-import { getProfileName, lookupByEmail } from '../lib/directory'
+import { getProfileName, getProfilePublicKey, lookupByEmail } from '../lib/directory'
+import {
+  defaultPinStore,
+  encodeShareLink,
+  verifyMemberPublicKey,
+  type KeyVerification,
+  type PinStore,
+} from '../lib/encryptedSharing'
 import { Modal } from './Modal'
 import { useT } from '../i18n/index.ts'
 
@@ -20,15 +27,23 @@ export interface ShareTarget {
   ownerId: string
   /** Set when a note inherits its ACL from a folder. */
   inheritedFrom?: { id: string; name: string } | null
+  /** True when the target folder or note is end-to-end encrypted. */
+  encrypted?: boolean
+  /** Optional raw 32-byte note key embedded in the URL fragment for encrypted share links. */
+  shareKey?: Uint8Array | null
 }
 
 interface ShareDialogProps {
   target: ShareTarget
   onChangeAccess: (access: Access) => Promise<void>
-  onAddMember: (uid: string, role: Role) => Promise<void>
+  onAddMember: (uid: string, role: Role, opts?: { acceptChangedKey?: boolean; publicKey?: string }) => Promise<void>
   onSetRole: (uid: string, role: Role) => Promise<void>
   onRemoveMember: (uid: string) => Promise<void>
   onOpenFolder?: (folderId: string) => void
+  /** Optional override for verifying a member's public key (used by tests/callers). */
+  verifyKey?: (uid: string) => Promise<KeyVerification>
+  /** Optional pin store override (defaults to localStorage TOFU store). */
+  pinStore?: PinStore
   currentUid: string
   onClose: () => void
 }
@@ -40,6 +55,8 @@ export function ShareDialog({
   onSetRole,
   onRemoveMember,
   onOpenFolder,
+  verifyKey,
+  pinStore = defaultPinStore,
   currentUid,
   onClose,
 }: ShareDialogProps) {
@@ -50,9 +67,20 @@ export function ShareDialog({
   const [email, setEmail] = useState('')
   const [newRole, setNewRole] = useState<Role>('editor')
   const [names, setNames] = useState<Record<string, string>>({})
+  const [pendingKeyChange, setPendingKeyChange] = useState<{
+    uid: string
+    name: string
+    role: Role
+    publicKey: string
+    pinnedFingerprint: string
+    fingerprint: string
+  } | null>(null)
 
   const inherited = target.kind === 'note' && !!target.inheritedFrom
-  const link = `${window.location.origin}/?note=${target.id}`
+  const link =
+    target.kind === 'note' && target.shareKey && target.shareKey.length === 32
+      ? encodeShareLink(window.location.origin, target.id, target.shareKey)
+      : `${window.location.origin}/?note=${target.id}`
 
   const members = useMemo(() => aclMembers(target.acl), [target.acl])
 
@@ -122,7 +150,54 @@ export function ShareDialog({
         return
       }
       setNames((prev) => ({ ...prev, [entry.uid]: entry.name }))
-      await onAddMember(entry.uid, newRole)
+      if (target.encrypted && target.kind === 'folder') {
+        const check = verifyKey
+          ? await verifyKey(entry.uid)
+          : await verifyMemberPublicKey(entry.uid, await getProfilePublicKey(entry.uid), pinStore)
+        if (check.status === 'missing') {
+          setError(t('share.noEncryptionKey'))
+          return
+        }
+        if (check.status === 'changed') {
+          setPendingKeyChange({
+            uid: entry.uid,
+            name: entry.name,
+            role: newRole,
+            publicKey: check.publicKey,
+            pinnedFingerprint: check.pinnedFingerprint,
+            fingerprint: check.fingerprint,
+          })
+          return
+        }
+        await onAddMember(entry.uid, newRole, { publicKey: check.publicKey })
+        // Pin only after the grant and ACL update succeed so a failed write cannot poison TOFU.
+        if (check.status === 'trusted-first-use') {
+          pinStore.set(entry.uid, check.publicKey)
+        }
+      } else {
+        await onAddMember(entry.uid, newRole)
+      }
+      setEmail('')
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const confirmChangedKeyGrant = async () => {
+    if (!pendingKeyChange) return
+    const pending = pendingKeyChange
+    setBusy(true)
+    setError(null)
+    try {
+      await onAddMember(pending.uid, pending.role, {
+        acceptChangedKey: true,
+        publicKey: pending.publicKey,
+      })
+      // Pin only after the grant succeeds so a failed write preserves the key-change warning.
+      pinStore.set(pending.uid, pending.publicKey)
+      setPendingKeyChange(null)
       setEmail('')
     } catch (e) {
       setError((e as Error).message)
@@ -286,6 +361,36 @@ export function ShareDialog({
               {t('share.rolesHelp')}
             </p>
           </>
+        )}
+
+        {pendingKeyChange && (
+          <div className="share-hint-box" role="alert">
+            <p className="tone-danger" style={{ fontWeight: 600, marginBottom: 4 }}>
+              {t('share.keyChangedTitle', { name: pendingKeyChange.name })}
+            </p>
+            <p className="hint" style={{ marginBottom: 4 }}>
+              {t('share.keyChangedBody', {
+                oldKey: pendingKeyChange.pinnedFingerprint,
+                newKey: pendingKeyChange.fingerprint,
+              })}
+            </p>
+            <div className="row" style={{ gap: 8 }}>
+              <button
+                className="btn ghost"
+                disabled={busy}
+                onClick={() => setPendingKeyChange(null)}
+              >
+                {t('share.cancel')}
+              </button>
+              <button
+                className="btn"
+                disabled={busy}
+                onClick={() => void confirmChangedKeyGrant()}
+              >
+                {t('share.trustAndGrant')}
+              </button>
+            </div>
+          </div>
         )}
 
         {error && <p className="hint tone-danger">{error}</p>}

@@ -175,7 +175,7 @@ service cloud.firestore {
     function validFolder(d, folderId) {
       return d.keys().hasOnly([
           'ownerId', 'name', 'parentId', 'sort', 'order', 'tags', 'memberIds', 'roles', 'access',
-          'encryption', 'encryptedName', 'encryptedKey', 'encryptedAt', 'createdAt', 'updatedAt'
+          'encryption', 'encryptedName', 'encryptedKey', 'epoch', 'encryptedAt', 'createdAt', 'updatedAt'
         ])
         && isString(d.ownerId)
         && isString(d.name)
@@ -183,15 +183,11 @@ service cloud.firestore {
         && validEncryption(d)
         && validEncryptedName(d)
         && validEncryptedKey(d)
+        && (!d.keys().hasAny(['epoch']) || (d.epoch is int && d.epoch >= 1))
         && (!d.keys().hasAny(['encryptedAt']) || d.encryptedAt == null || isTimestamp(d.encryptedAt))
-        // Private encrypted folders keep the name and key sealed and disallow sharing.
+        // Encrypted folders keep the name and key sealed.
         && (!isEncrypted(d) || (
           d.name == ''
-          && d.access == 'restricted'
-          && d.memberIds.size() == 1
-          && d.memberIds[0] == d.ownerId
-          && d.roles.keys().hasOnly([d.ownerId])
-          && d.roles[d.ownerId] == 'owner'
           && d.keys().hasAny(['encryptedKey'])
           && d.keys().hasAny(['encryptedName'])
         ))
@@ -225,9 +221,7 @@ service cloud.firestore {
       allow update: if resource != null
         && validFolder(request.resource.data, folderId)
         && folderEncryptionUpdateAllowed(resource.data, request.resource.data)
-        && (!isEncrypted(resource.data)
-          || !isEncrypted(request.resource.data)
-          || request.resource.data.encryptedKey == resource.data.encryptedKey)
+        && epochValid(resource.data, request.resource.data)
         && memberCapHolds(resource.data, request.resource.data)
         && (
           (isRoleOwner(resource.data)
@@ -236,6 +230,44 @@ service cloud.firestore {
         );
 
       allow delete: if resource != null && isRoleOwner(resource.data);
+
+      // ---------- encrypted folder key grants (per-epoch ECDH P-256 wraps) ----------
+      match /keyGrants/{grantId} {
+        allow get, list: if signedIn() && (
+          isRoleOwner(folderDoc(folderId))
+          || (resource != null && resource.data.memberId == uid() && canRead(folderDoc(folderId)))
+        );
+
+        allow create, update: if signedIn()
+          && isRoleOwner(folderDoc(folderId))
+          && validKeyGrant(request.resource.data);
+
+        allow delete: if signedIn() && isRoleOwner(folderDoc(folderId));
+      }
+    }
+
+    function validKeyGrant(d) {
+      return d.keys().hasOnly(['memberId', 'epoch', 'epk', 'ck', 'createdAt'])
+        && isString(d.memberId)
+        && d.epoch is int && d.epoch >= 1
+        && isString(d.epk) && d.epk.size() >= 80 && d.epk.size() <= 128
+        && isFmd1(d.ck) && d.ck.size() <= 2048;
+    }
+
+    // Folders written before rotation existed carry no epoch: that is epoch 1.
+    function epochOf(folder) {
+      return folder.keys().hasAny(['epoch']) ? folder.epoch : 1;
+    }
+
+    // The epoch never goes back, and replacing the folder key always advances
+    // it: of two rotations started from the same key, the second is refused
+    // instead of overwriting the key the first one wrapped every note under.
+    function epochValid(current, next) {
+      return epochOf(next) >= epochOf(current)
+        && (!isEncrypted(current)
+          || !isEncrypted(next)
+          || next.encryptedKey == current.encryptedKey
+          || epochOf(next) > epochOf(current));
     }
 
     // Owner may change sharing and members but not the identity of the folder.
@@ -294,15 +326,17 @@ service cloud.firestore {
         || (isEncrypted(next) && next.encryption == current.encryption);
     }
 
-    // Folder owners may convert a folder between plaintext and encrypted.
+    function isPrivate(folder) {
+      return folder.access == 'restricted' && folder.memberIds == [folder.ownerId];
+    }
+
+    // Folder owners may convert a folder between plaintext and encrypted. It is
+    // encrypted while private: members of a shared one would have no key grant.
     function folderEncryptionUpdateAllowed(current, next) {
-      return encryptionUnchanged(current, next)
-        || (isRoleOwner(current)
-          && (
-            (!isEncrypted(current) && isEncrypted(next))
-            || (isEncrypted(current)
-              && !next.keys().hasAny(['encryption', 'encryptedKey', 'encryptedName', 'encryptedAt']))
-          ));
+      return (isEncrypted(current) || !isEncrypted(next) || isPrivate(next))
+        && (encryptionUnchanged(current, next)
+          || (isRoleOwner(current)
+            && !next.keys().hasAny(['encryption', 'encryptedKey', 'encryptedName', 'encryptedAt'])));
     }
 
     // Note owners may convert a note between plaintext and encrypted.
@@ -378,6 +412,18 @@ service cloud.firestore {
         .hasOnly(['title', 'markdown', 'markdownBytes', 'tags', 'encryptedMeta', 'order', 'updatedAt', 'version']);
     }
 
+    // Rotating a folder key re-wraps the key of every note in it, whoever wrote
+    // them. Only the wrap changes, so only the wrap is validated.
+    function noteKeyRewrap(current, next) {
+      return next.diff(current).affectedKeys().hasOnly(['encryptedKey', 'updatedAt'])
+        && isEncrypted(current)
+        && next.keys().hasAny(['encryptedKey'])
+        && validEncryptedKey(next)
+        && isTimestamp(next.updatedAt)
+        && current.aclSource == 'folder'
+        && isRoleOwner(folderDoc(current.folderId));
+    }
+
     // In Trash a note is read-only until it is restored: anything written there
     // would be deleted with it 30 days later, unseen.
     function inTrash(note) {
@@ -435,6 +481,13 @@ service cloud.firestore {
             && canWrite(folderDoc(request.resource.data.folderId))
             && mirrorsFolder(request.resource.data.folderId, request.resource.data))
         );
+
+      // Its own statement, ahead of the general one: a rotation commits one of
+      // these per note, and the full note validation on top of it runs into the
+      // 1000-expression limit of a request.
+      allow update: if resource != null
+        && signedIn()
+        && noteKeyRewrap(resource.data, request.resource.data);
 
       allow update: if resource != null
         && validNote(request.resource.data)
@@ -685,10 +738,15 @@ service cloud.firestore {
 
       allow create, update: if signedIn()
         && profileId == uid()
-        && request.resource.data.keys().hasOnly(['name', 'updatedAt', 'subscription'])
+        && request.resource.data.keys().hasOnly(['name', 'updatedAt', 'subscription', 'encryptionPublicKey'])
         && isString(request.resource.data.name)
         && request.resource.data.name.size() <= 120
         && isTimestamp(request.resource.data.updatedAt)
+        && (!request.resource.data.keys().hasAny(['encryptionPublicKey'])
+          || (isString(request.resource.data.encryptionPublicKey)
+            && request.resource.data.encryptionPublicKey.size() >= 80
+            && request.resource.data.encryptionPublicKey.size() <= 128
+            && request.resource.data.encryptionPublicKey.matches('^B[A-Za-z0-9+/]+={0,2}$')))
         // Crear con `subscription` sería regalarse un plan: solo el proxy lo crea.
         && (!request.resource.data.keys().hasAny(['subscription']) || resource != null)
         && (!(resource != null && resource.data.keys().hasAny(['subscription']))

@@ -44,7 +44,7 @@ import { LanguagePanel } from './components/LanguagePanel'
 import { SettingsDialog, type SettingsTab } from './components/SettingsDialog'
 import { PrivateText } from './components/PrivateText'
 import { useAgents, useAuth, useIsAdmin, useWorkspace } from './hooks/useFirebase'
-import { loadCachedDeviceKey } from './lib/encryption'
+import { ensureAccountKeyPair, loadCachedDeviceKey } from './lib/encryption'
 import {
   createNoteCipher,
   decryptFolder,
@@ -52,10 +52,14 @@ import {
   encryptedFoldersEnabled,
   isEncryptedFolder,
   openFolderKey,
+  openFolderName,
   openNoteBody,
   openNoteKey,
+  openRawNoteKey,
   type NoteCipher,
 } from './lib/encryptedNotes'
+import { openFolderGrant } from './lib/encryptedSharing'
+import type { P256KeyPair } from './lib/fmd1'
 import type { AwarenessUser } from './lib/collab/awareness'
 import { decryptForExport, download, noteToMarkdown, safeFileName } from './lib/export'
 import {
@@ -183,7 +187,9 @@ import {
   createFolder,
   createNote,
   fetchNoteBodies,
+  grantEncryptedFolderMember,
   importNotes,
+  loadMyFolderKeyGrants,
   migrateNoteBodies,
   isAclOwner,
   isEncryptedNote,
@@ -194,6 +200,7 @@ import {
   renameEncryptedFolder,
   renameFolder,
   reserveNoteId,
+  rotateAndRemoveEncryptedFolderMember,
   saveEncryptedNoteContent,
   saveNoteContent,
   subscribeNote,
@@ -364,6 +371,7 @@ function AppTree() {
   const viewer = user ?? { uid: LOCAL_UID, displayName: null, email: null, photoURL: null }
   const encEnabled = encryptedFoldersEnabled()
   const [encryptionKey, setEncryptionKey] = useState<CryptoKey | null>(null)
+  const [accountKeyPair, setAccountKeyPair] = useState<P256KeyPair | null>(null)
   const [folderKeys, setFolderKeys] = useState<Record<string, CryptoKey>>({})
   const [decryptedFolderNames, setDecryptedFolderNames] = useState<Record<string, string>>({})
   const [noteKeys, setNoteKeys] = useState<Record<string, CryptoKey>>({})
@@ -372,9 +380,11 @@ function AppTree() {
     Record<string, { title: string; tags: string[] }>
   >({})
   const [decryptedBodies, setDecryptedBodies] = useState<Record<string, string>>({})
+  const [shareNoteKey, setShareNoteKey] = useState<Uint8Array | null>(null)
   useEffect(() => {
     if (!user?.uid) {
       setEncryptionKey(null)
+      setAccountKeyPair(null)
       setFolderKeys({})
       setDecryptedFolderNames({})
       setNoteKeys({})
@@ -391,6 +401,23 @@ function AppTree() {
       active = false
     }
   }, [user?.uid])
+  useEffect(() => {
+    if (!encEnabled || !user?.uid || !encryptionKey) {
+      setAccountKeyPair(null)
+      return
+    }
+    let active = true
+    void ensureAccountKeyPair(user.uid, encryptionKey)
+      .then((pair) => {
+        if (active) setAccountKeyPair(pair)
+      })
+      .catch(() => {
+        // Offline or keyring not initialized yet; sharing will retry once unlocked.
+      })
+    return () => {
+      active = false
+    }
+  }, [encEnabled, encryptionKey, user?.uid])
   const {
     notes: allNotes,
     folders: rawFolders,
@@ -418,10 +445,21 @@ function AppTree() {
       const nextNames: Record<string, string> = {}
       for (const folder of encrypted) {
         try {
-          const fk = await openFolderKey(encryptionKey, folder.id, folder.encryptedKey!)
-          const dec = await decryptFolder(folder, encryptionKey)
-          nextKeys[folder.id] = fk
-          nextNames[folder.id] = dec.name
+          if (folder.ownerId === user?.uid) {
+            const fk = await openFolderKey(encryptionKey, folder.id, folder.encryptedKey!)
+            const dec = await decryptFolder(folder, encryptionKey)
+            nextKeys[folder.id] = fk
+            nextNames[folder.id] = dec.name
+          } else if (accountKeyPair && user?.uid) {
+            const grants = await loadMyFolderKeyGrants(folder.id, user.uid)
+            if (grants.length === 0) continue
+            const latest = grants.reduce((best, g) => (g.epoch > best.epoch ? g : best))
+            const opened = await openFolderGrant(accountKeyPair, folder.id, latest)
+            opened.fkRaw.fill(0)
+            const name = await openFolderName(opened.fk, folder.id, folder.encryptedName!)
+            nextKeys[folder.id] = opened.fk
+            nextNames[folder.id] = name
+          }
         } catch {
           // Locked or wrong-key folder keeps its empty/placeholder name.
         }
@@ -437,7 +475,7 @@ function AppTree() {
     return () => {
       active = false
     }
-  }, [encEnabled, encryptionKey, rawFolders])
+  }, [accountKeyPair, encEnabled, encryptionKey, rawFolders, user?.uid])
   const folders = useMemo(
     () =>
       rawFolders.map((folder) =>
@@ -1688,6 +1726,10 @@ function AppTree() {
       if (source.kind === 'note') {
         const note = notes.find((candidate) => candidate.id === source.id)
         if (!note || (note.folderId ?? null) === targetFolderId) return
+        if (isEncryptedNote(note)) {
+          setNotice(t('notice.moveEncrypted'))
+          return
+        }
         // Opening the landing folder is the point: otherwise the note vanishes
         // into a row that looks exactly as it did before the drop.
         if (targetFolderId) setExpanded((prev) => new Set(prev).add(targetFolderId))
@@ -2101,7 +2143,7 @@ function AppTree() {
           folderKeys[folderId] ??
           (await openFolderKey(encryptionKey, folderId, folder.encryptedKey))
         setFolderKeys((prev) => ({ ...prev, [folderId]: fk }))
-        await renameEncryptedFolder(folderId, name, fk)
+        await renameEncryptedFolder(folder, name, fk)
         setDecryptedFolderNames((prev) => ({ ...prev, [folderId]: name.trim() || t('app.folderName') }))
         return
       }
@@ -2274,6 +2316,43 @@ function AppTree() {
       : undefined
   const shareNote = dialog.kind === 'share-note' ? noteFor(dialog.noteId) : null
   const shareNoteFolder = shareNote ? sharedFolderOf(shareNote, folders) : null
+  useEffect(() => {
+    if (
+      dialog.kind !== 'share-note' ||
+      !shareNote ||
+      !isEncryptedNote(shareNote) ||
+      !shareNote.encryptedKey ||
+      !shareNote.folderId
+    ) {
+      setShareNoteKey((prev) => {
+        prev?.fill(0)
+        return null
+      })
+      return
+    }
+    const fk = folderKeys[shareNote.folderId]
+    if (!fk) return
+    let active = true
+    void openRawNoteKey(fk, shareNote.id, shareNote.encryptedKey)
+      .then((bytes) => {
+        if (!active) {
+          bytes.fill(0)
+          return
+        }
+        setShareNoteKey((prev) => {
+          prev?.fill(0)
+          return bytes
+        })
+      })
+      .catch(() => {
+        if (active) setShareNoteKey(null)
+      })
+    // The bytes stay in state until the next key replaces them: zeroing them here
+    // would hand the open dialog an all-zero key while the new one is derived.
+    return () => {
+      active = false
+    }
+  }, [dialog.kind, folderKeys, shareNote])
   const moveNote = dialog.kind === 'move' ? noteFor(dialog.noteId) : null
   const deleteNote = dialog.kind === 'delete-note' ? noteFor(dialog.noteId) : null
   const deleteFolder =
@@ -3308,6 +3387,8 @@ function AppTree() {
             inheritedFrom: shareNoteFolder
               ? { id: shareNoteFolder.id, name: shareNoteFolder.name }
               : null,
+            encrypted: isEncryptedNote(shareNote),
+            shareKey: shareNoteKey,
           }}
           currentUid={viewer.uid}
           onClose={() => setDialog({ kind: 'none' })}
@@ -3338,6 +3419,7 @@ function AppTree() {
               access: shareFolderTarget.access,
             },
             ownerId: shareFolderTarget.ownerId,
+            encrypted: shareFolderTarget.encryption?.v === 1,
           }}
           currentUid={viewer.uid}
           onClose={() => setDialog({ kind: 'none' })}
@@ -3345,15 +3427,45 @@ function AppTree() {
             track('note_shared', viewer.uid, { kind: 'folder', access })
             return updateFolderSharing(shareFolderTarget, { access })
           }}
-          onAddMember={(uid: string, role: Role) =>
-            updateFolderSharing(shareFolderTarget, { addMember: { uid, role } })
-          }
+          onAddMember={(
+            uid: string,
+            role: Role,
+            opts?: { acceptChangedKey?: boolean; publicKey?: string }
+          ) => {
+            if (shareFolderTarget.encryption?.v === 1) {
+              if (!encryptionKey) {
+                return Promise.reject(new Error('unlock encryption before sharing this folder'))
+              }
+              if (!opts?.publicKey) {
+                return Promise.reject(new Error(t('share.noEncryptionKey')))
+              }
+              return grantEncryptedFolderMember({
+                folder: shareFolderTarget,
+                umk: encryptionKey,
+                memberId: uid,
+                role,
+                recipientPublicKey: opts.publicKey,
+                allowChangedKey: opts.acceptChangedKey,
+              })
+            }
+            return updateFolderSharing(shareFolderTarget, { addMember: { uid, role } })
+          }}
           onSetRole={(uid: string, role: Role) =>
             updateFolderSharing(shareFolderTarget, { setRole: { uid, role } })
           }
-          onRemoveMember={(uid: string) =>
-            updateFolderSharing(shareFolderTarget, { removeMember: uid })
-          }
+          onRemoveMember={(uid: string) => {
+            if (shareFolderTarget.encryption?.v === 1) {
+              if (!encryptionKey) {
+                return Promise.reject(new Error('unlock encryption before removing a member'))
+              }
+              return rotateAndRemoveEncryptedFolderMember({
+                folder: shareFolderTarget,
+                umk: encryptionKey,
+                removedMemberId: uid,
+              }).then(() => undefined)
+            }
+            return updateFolderSharing(shareFolderTarget, { removeMember: uid })
+          }}
         />
       )}
 
@@ -3365,7 +3477,13 @@ function AppTree() {
             name: `${'\u00a0\u00a0'.repeat(node.depth)}${node.folder.name}`,
           }))}
           currentFolderId={moveNote.folderId}
-          onMove={(folder) => void moveNoteTo(moveNote, folder)}
+          onMove={(folder) => {
+            if (isEncryptedNote(moveNote) && (folder?.id ?? null) !== moveNote.folderId) {
+              setNotice(t('notice.moveEncrypted'))
+              return
+            }
+            void moveNoteTo(moveNote, folder)
+          }}
           onClose={() => setDialog({ kind: 'none' })}
         />
       )}

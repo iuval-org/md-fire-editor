@@ -124,6 +124,7 @@ export const fr: Messages = {
     noteRenameForbidden: 'Vous n’avez pas l’autorisation de renommer cette note.',
     noteRenameFailed: 'Impossible de renommer la note. Vérifiez la connexion.',
     moveFailed: 'Déplacement impossible. Vérifiez la connexion.',
+    moveEncrypted: 'Les notes chiffrées ne peuvent pas encore être déplacées vers un autre dossier.',
     moveInvalid:
       'Un dossier ne peut pas être déplacé dans lui-même ni dépasser {max} niveaux d’imbrication.',
     importProgress: 'Importation des notes : {done} sur {total}',
@@ -490,6 +491,13 @@ export const fr: Messages = {
     copyFailed: 'Impossible de copier le lien',
     inheritsPermission: 'Cette note hérite des autorisations de son dossier.',
     alreadyHasAccess: 'Cette personne a déjà accès.',
+    noEncryptionKey: 'Cette personne n’a pas encore configuré le chiffrement.',
+    memberKeyMissing:
+      'Impossible de changer la clé du dossier\u00a0: {name} n’a pas publié de clé de chiffrement. Personne n’a été retiré.',
+    keyChangedTitle: 'La clé publique de {name} a changé',
+    keyChangedBody: 'Épinglée\u00a0: {oldKey} — Nouvelle\u00a0: {newKey}. Vérifiez avant d’accorder l’accès.',
+    cancel: 'Annuler',
+    trustAndGrant: 'Faire confiance et accorder',
     // `{kind}` carries its article, so the sentence agrees with either noun.
     heading: 'Partager {kind} « {name} »',
     folder: 'le dossier',

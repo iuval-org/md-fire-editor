@@ -102,15 +102,24 @@ export async function createFolderKey(
   }
 }
 
+export async function openRawFolderKey(
+  umk: CryptoKey,
+  folderId: string,
+  encryptedKey: string
+): Promise<Uint8Array> {
+  const { plaintext } = await open(umk, fromB64(encryptedKey), {
+    slot: `wrap/fk/${folderId}`,
+    noteVersion: 0,
+  })
+  return plaintext
+}
+
 export async function openFolderKey(
   umk: CryptoKey,
   folderId: string,
   encryptedKey: string
 ): Promise<CryptoKey> {
-  const { plaintext } = await open(umk, fromB64(encryptedKey), {
-    slot: `wrap/fk/${folderId}`,
-    noteVersion: 0,
-  })
+  const plaintext = await openRawFolderKey(umk, folderId, encryptedKey)
   try {
     return await aesKey(plaintext)
   } finally {
@@ -121,10 +130,11 @@ export async function openFolderKey(
 export async function sealFolderName(
   fk: CryptoKey,
   folderId: string,
-  name: string
+  name: string,
+  epoch = 1
 ): Promise<string> {
   const sealed = await seal(fk, utf8.encode(name), {
-    keyId: folderKeyId(folderId),
+    keyId: folderKeyId(folderId, epoch),
     slot: `${folderId}/name`,
     noteVersion: 0,
   })
@@ -146,12 +156,13 @@ export async function openFolderName(
 export async function createNoteKey(
   fk: CryptoKey,
   folderId: string,
-  noteId: string
+  noteId: string,
+  folderEpoch = 1
 ): Promise<{ ck: CryptoKey; encryptedKey: string }> {
   const raw = randomKey()
   try {
     const wrapped = await seal(fk, raw, {
-      keyId: folderKeyId(folderId),
+      keyId: folderKeyId(folderId, folderEpoch),
       slot: `wrap/ck/${noteId}`,
       noteVersion: 0,
     })
@@ -161,19 +172,50 @@ export async function createNoteKey(
   }
 }
 
+export async function openRawNoteKey(
+  fk: CryptoKey,
+  noteId: string,
+  encryptedKey: string
+): Promise<Uint8Array> {
+  const { plaintext } = await open(fk, fromB64(encryptedKey), {
+    slot: `wrap/ck/${noteId}`,
+    noteVersion: 0,
+  })
+  return plaintext
+}
+
 export async function openNoteKey(
   fk: CryptoKey,
   noteId: string,
   encryptedKey: string
 ): Promise<CryptoKey> {
-  const { plaintext } = await open(fk, fromB64(encryptedKey), {
-    slot: `wrap/ck/${noteId}`,
-    noteVersion: 0,
-  })
+  const plaintext = await openRawNoteKey(fk, noteId, encryptedKey)
   try {
     return await aesKey(plaintext)
   } finally {
     plaintext.fill(0)
+  }
+}
+
+/** Re-wrap an existing note's raw CK under a rotated folder key without changing note contents. */
+export async function rewrapNoteKey(
+  oldFk: CryptoKey,
+  newFk: CryptoKey,
+  folderId: string,
+  newEpoch: number,
+  noteId: string,
+  encryptedKey: string
+): Promise<string> {
+  const ckRaw = await openRawNoteKey(oldFk, noteId, encryptedKey)
+  try {
+    const wrapped = await seal(newFk, ckRaw, {
+      keyId: folderKeyId(folderId, newEpoch),
+      slot: `wrap/ck/${noteId}`,
+      noteVersion: 0,
+    })
+    return toB64(wrapped)
+  } finally {
+    ckRaw.fill(0)
   }
 }
 
@@ -185,10 +227,11 @@ export interface NoteMetaPayload {
 export async function sealNoteMeta(
   ck: CryptoKey,
   noteId: string,
-  meta: NoteMetaPayload
+  meta: NoteMetaPayload,
+  epoch = 1
 ): Promise<string> {
   const sealed = await seal(ck, utf8.encode(JSON.stringify(meta)), {
-    keyId: noteKeyId(noteId),
+    keyId: noteKeyId(noteId, epoch),
     slot: `${noteId}/meta`,
     noteVersion: 0,
   })
@@ -216,11 +259,12 @@ export async function openNoteMeta(
 export async function sealNoteBody(
   ck: CryptoKey,
   noteId: string,
-  markdown: string
+  markdown: string,
+  epoch = 1
 ): Promise<string> {
   const plain = utf8.encode(markdown)
   const sealed = await seal(ck, plain, {
-    keyId: noteKeyId(noteId),
+    keyId: noteKeyId(noteId, epoch),
     slot: `${noteId}/body`,
     noteVersion: 0,
     gzip: plain.byteLength > GZIP_THRESHOLD_BYTES,
@@ -255,8 +299,8 @@ export interface NoteCipher {
   openPendingQueue(sealed: Uint8Array): Promise<Uint8Array>
 }
 
-export function createNoteCipher(ck: CryptoKey, noteId: string): NoteCipher {
-  const keyId = noteKeyId(noteId)
+export function createNoteCipher(ck: CryptoKey, noteId: string, epoch = 1): NoteCipher {
+  const keyId = noteKeyId(noteId, epoch)
   return {
     sealUpdate: (plain) =>
       seal(ck, plain, {

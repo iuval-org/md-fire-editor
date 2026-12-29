@@ -132,6 +132,7 @@ export const de: Messages = {
     noteRenameForbidden: 'Du hast keine Berechtigung, diese Notiz umzubenennen.',
     noteRenameFailed: 'Die Notiz konnte nicht umbenannt werden. Prüfe die Verbindung.',
     moveFailed: 'Das Verschieben hat nicht geklappt. Prüfe die Verbindung.',
+    moveEncrypted: 'Verschlüsselte Notizen lassen sich noch nicht in einen anderen Ordner verschieben.',
     moveInvalid:
       'Ein Ordner kann nicht in sich selbst verschoben und nicht tiefer als {max} Ebenen verschachtelt werden.',
     importProgress: 'Notizen werden importiert: {done} von {total}',
@@ -492,6 +493,13 @@ export const de: Messages = {
     copyFailed: 'Der Link konnte nicht kopiert werden',
     inheritsPermission: 'Diese Notiz erbt die Berechtigungen ihres Ordners.',
     alreadyHasAccess: 'Diese Person hat bereits Zugriff.',
+    noEncryptionKey: 'Diese Person hat die Verschlüsselung noch nicht eingerichtet.',
+    memberKeyMissing:
+      'Der Ordnerschlüssel kann nicht geändert werden: {name} hat keinen Verschlüsselungsschlüssel veröffentlicht. Es wurde niemand entfernt.',
+    keyChangedTitle: 'Öffentlicher Schlüssel von {name} geändert',
+    keyChangedBody: 'Fixiert: {oldKey} – Neu: {newKey}. Vor der Freigabe prüfen.',
+    cancel: 'Abbrechen',
+    trustAndGrant: 'Neuem Schlüssel vertrauen & teilen',
     heading: '{kind} „{name}“ teilen',
     folder: 'Ordner',
     note: 'Notiz',

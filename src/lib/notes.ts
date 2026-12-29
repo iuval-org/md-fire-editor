@@ -4,10 +4,22 @@ import {
   createNoteKey,
   isEncryptedFolder,
   openFolderKey,
+  openFolderName,
+  openRawFolderKey,
+  rewrapNoteKey,
   sealFolderName,
   sealNoteBody,
   sealNoteMeta,
 } from './encryptedNotes'
+import {
+  defaultPinStore,
+  folderGrantId,
+  grantFolderKey,
+  rotateFolderKey,
+  type PinStore,
+  type RotationMember,
+} from './encryptedSharing'
+import { getProfileName, getProfilePublicKey } from './directory'
 import {
   collection,
   deleteField,
@@ -15,9 +27,11 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -25,6 +39,8 @@ import {
   writeBatch,
   type DocumentReference,
   type Firestore,
+  type Transaction,
+  type WriteBatch,
 } from 'firebase/firestore'
 import { auth, db } from '../firebase'
 import { deleteRemoteNote, newOpId, postBody, proxyEnabled, purgeRemoteNote } from './proxy'
@@ -120,6 +136,8 @@ export interface Folder extends Acl {
   encryptedName?: string
   /** Base64 fmd1 envelope holding the folder key wrapped by the UMK. */
   encryptedKey?: string
+  /** Current folder key epoch (defaults to 1). Incremented when a member is removed. */
+  epoch?: number
   /** Timestamp when folder encryption finished (used to compute full-encryption date). */
   encryptedAt?: Timestampish | null
   createdAt?: Timestampish | null
@@ -217,6 +235,7 @@ export function toFolder(id: string, data: Record<string, unknown>): Folder {
     ...(encryption ? { encryption } : {}),
     ...(typeof data.encryptedName === 'string' ? { encryptedName: data.encryptedName } : {}),
     ...(typeof data.encryptedKey === 'string' ? { encryptedKey: data.encryptedKey } : {}),
+    ...(typeof data.epoch === 'number' && data.epoch >= 1 ? { epoch: data.epoch } : {}),
     ...(data.encryptedAt ? { encryptedAt: data.encryptedAt as Timestampish } : {}),
     ...aclFrom(data),
     createdAt: (data.createdAt as Timestampish) ?? null,
@@ -518,6 +537,38 @@ export function mergeDeferred(
 }
 
 /**
+ * Commits writes sealed with folder keys, only while each key is still the
+ * folder's current one.
+ *
+ * A client can hold the folder key from before a rotation for a moment (or for
+ * longer, if fetching its new grant failed). Anything it sealed then would be
+ * readable by the member that rotation removed, and by nobody else. The folder
+ * name is always sealed with the current key, so a key that does not open it is
+ * stale and the commit is refused.
+ *
+ * Touching the folder makes a rotation running at the same time start over and
+ * see these writes (see `rotateAndRemoveEncryptedFolderMember`).
+ */
+async function commitUnderFolderKeys(
+  database: Firestore,
+  keys: Map<string, CryptoKey>,
+  write: (tx: Transaction) => void
+): Promise<void> {
+  await runTransaction(database, async (tx) => {
+    const refs: DocumentReference[] = []
+    for (const [folderId, fk] of keys) {
+      const ref = doc(database, 'folders', folderId)
+      const encryptedName = (await tx.get(ref)).data()?.encryptedName
+      if (typeof encryptedName !== 'string') throw new Error('folder is not encrypted')
+      await openFolderName(fk, folderId, encryptedName)
+      refs.push(ref)
+    }
+    write(tx)
+    refs.forEach((ref) => tx.update(ref, { updatedAt: serverTimestamp() }))
+  })
+}
+
+/**
  * Partial update: only the fields present in the patch are written.
  *
  * This used to always write `title`, defaulting to an empty string, so saving
@@ -540,33 +591,33 @@ export async function createEncryptedNote(
   const now = serverTimestamp()
   const acl: Acl = { memberIds: folder.memberIds, roles: folder.roles, access: folder.access }
   const body = kind === 'canvas' ? EMPTY_CANVAS_JSON : ''
-  const { ck, encryptedKey } = await createNoteKey(fk, folder.id, ref.id)
+  const { ck, encryptedKey } = await createNoteKey(fk, folder.id, ref.id, folder.epoch)
   const encryptedMeta = await sealNoteMeta(ck, ref.id, { title: '', tags: [] })
   const sealedBody = await sealNoteBody(ck, ref.id, body)
-  const batch = writeBatch(db)
-  batch.set(ref, {
-    ownerId: uid,
-    folderId: folder.id,
-    aclSource: 'folder',
-    ...(kind === 'canvas' ? { kind } : {}),
-    ...acl,
-    title: '',
-    markdownBytes: sealedBody.length,
-    tags: [],
-    version: 1,
-    encryption: { v: 1 },
-    encryptedKey,
-    encryptedMeta,
-    createdAt: now,
-    updatedAt: now,
+  await commitUnderFolderKeys(db, new Map([[folder.id, fk]]), (tx) => {
+    tx.set(ref, {
+      ownerId: uid,
+      folderId: folder.id,
+      aclSource: 'folder',
+      ...(kind === 'canvas' ? { kind } : {}),
+      ...acl,
+      title: '',
+      markdownBytes: sealedBody.length,
+      tags: [],
+      version: 1,
+      encryption: { v: 1 },
+      encryptedKey,
+      encryptedMeta,
+      createdAt: now,
+      updatedAt: now,
+    })
+    tx.set(doc(ref, 'body', 'main'), {
+      markdown: sealedBody,
+      bytes: sealedBody.length,
+      version: 1,
+      updatedAt: serverTimestamp(),
+    })
   })
-  batch.set(doc(ref, 'body', 'main'), {
-    markdown: sealedBody,
-    bytes: sealedBody.length,
-    version: 1,
-    updatedAt: serverTimestamp(),
-  })
-  await batch.commit()
   const note: Note = {
     ...newNoteDraft(uid, folder, ref.id, kind),
     encryption: { v: 1 },
@@ -749,7 +800,12 @@ export async function importNotes(
         fk = await openFolderKey(umk, input.folder.id, input.folder.encryptedKey)
         folderKeys.set(input.folder.id, fk)
       }
-      const { ck, encryptedKey } = await createNoteKey(fk, input.folder.id, refId)
+      const { ck, encryptedKey } = await createNoteKey(
+        fk,
+        input.folder.id,
+        refId,
+        input.folder.epoch
+      )
       const encryptedMeta = await sealNoteMeta(ck, refId, {
         title: input.title.slice(0, MAX_TITLE_LENGTH),
         tags: input.tags,
@@ -794,32 +850,45 @@ export async function importNotes(
     }
   }
 
-  for (let start = 0; start < notes.length; start += IMPORT_CHUNK) {
-    const chunk = notes.slice(start, start + IMPORT_CHUNK)
-    const batch = writeBatch(database)
-    const refs: ReturnType<typeof doc>[] = []
-    for (const input of chunk) {
-      const ref = doc(collection(database, 'notes'))
-      const { noteDoc, bodyDoc } = await prepareWrite(ref.id, input)
-      batch.set(ref, noteDoc)
-      batch.set(doc(ref, 'body', 'main'), bodyDoc)
-      refs.push(ref)
+  const commitNotes = async (items: Array<{ id: string; input: NewNoteInput }>) => {
+    const prepared = await Promise.all(
+      items.map(async ({ id, input }) => ({ id, ...(await prepareWrite(id, input)) }))
+    )
+    const write = (target: WriteBatch | Transaction) => {
+      for (const { id, noteDoc, bodyDoc } of prepared) {
+        const ref = doc(database, 'notes', id)
+        // The two `set` signatures match but do not unify as a union.
+        const set = target.set.bind(target) as WriteBatch['set']
+        set(ref, noteDoc)
+        set(doc(ref, 'body', 'main'), bodyDoc)
+      }
     }
+    const keys = new Map<string, CryptoKey>()
+    for (const { input } of items) {
+      const fk = input.folder && folderKeys.get(input.folder.id)
+      if (input.folder && fk) keys.set(input.folder.id, fk)
+    }
+    if (keys.size > 0) return commitUnderFolderKeys(database, keys, write)
+    const batch = writeBatch(database)
+    write(batch)
+    await batch.commit()
+  }
+
+  for (let start = 0; start < notes.length; start += IMPORT_CHUNK) {
+    const items = notes
+      .slice(start, start + IMPORT_CHUNK)
+      .map((input) => ({ id: doc(collection(database, 'notes')).id, input }))
 
     try {
-      await batch.commit()
-      created.push(...refs.map((ref) => ref.id))
+      await commitNotes(items)
+      created.push(...items.map((item) => item.id))
     } catch {
       // One bad note fails the whole batch: retry them one at a time to keep the
       // rest of the chunk.
-      for (let i = 0; i < chunk.length; i++) {
+      for (const item of items) {
         try {
-          const noteBatch = writeBatch(database)
-          const { noteDoc, bodyDoc } = await prepareWrite(refs[i].id, chunk[i])
-          noteBatch.set(refs[i], noteDoc)
-          noteBatch.set(doc(refs[i], 'body', 'main'), bodyDoc)
-          await noteBatch.commit()
-          created.push(refs[i].id)
+          await commitNotes([item])
+          created.push(item.id)
         } catch {
           failed++
         }
@@ -886,20 +955,50 @@ export async function saveNoteContent(
 /**
  * Move a note into a folder (inheriting its ACL) or back to the root, where it
  * becomes private to its owner again.
+ *
+ * An encrypted note's key is wrapped with its folder's key, so changing folder
+ * without `rekey` (a fresh note key and re-encrypted body) would leave a note
+ * nobody can open: that move is refused.
  */
-export async function moveNoteTo(note: Note, target: Folder | null): Promise<void> {
+export async function moveNoteTo(
+  note: Note,
+  target: Folder | null,
+  rekey?: { encryptedKey: string; encryptedMeta: string; encryptedBody?: string }
+): Promise<void> {
   if (isLocalMode()) return moveLocalNoteTo(note, target)
   if (!db) return
+  if (isEncryptedNote(note) && !rekey && (target?.id ?? null) !== note.folderId) {
+    throw new Error('an encrypted note cannot change folder without a new key')
+  }
   const acl: Acl = target
     ? { memberIds: target.memberIds, roles: target.roles, access: target.access }
     : { memberIds: [note.ownerId], roles: { [note.ownerId]: 'owner' }, access: 'restricted' }
 
-  await updateDoc(doc(db, 'notes', note.id), {
+  const patch: Record<string, unknown> = {
     folderId: target ? target.id : null,
     aclSource: target ? 'folder' : 'own',
     ...acl,
     updatedAt: serverTimestamp(),
-  })
+  }
+  if (rekey) {
+    patch.encryptedKey = rekey.encryptedKey
+    patch.encryptedMeta = rekey.encryptedMeta
+  }
+
+  if (rekey?.encryptedBody !== undefined) {
+    const batch = writeBatch(db)
+    batch.update(doc(db, 'notes', note.id), patch)
+    batch.set(doc(db, 'notes', note.id, 'body', 'main'), {
+      markdown: rekey.encryptedBody,
+      bytes: rekey.encryptedBody.length,
+      version: (note.version ?? 0) + 1,
+      updatedAt: serverTimestamp(),
+    })
+    await batch.commit()
+    return
+  }
+
+  await updateDoc(doc(db, 'notes', note.id), patch)
 }
 
 export const TRASH_RETENTION_DAYS = 30
@@ -1197,16 +1296,15 @@ export async function createEncryptedFolder(
 }
 
 export async function renameEncryptedFolder(
-  folderId: string,
+  folder: Pick<Folder, 'id' | 'epoch'>,
   name: string,
   fk: CryptoKey
 ): Promise<void> {
   if (!db) return
-  const encryptedName = await sealFolderName(fk, folderId, cleanFolderName(name))
-  await updateDoc(doc(db, 'folders', folderId), {
-    name: '',
-    encryptedName,
-    updatedAt: serverTimestamp(),
+  const ref = doc(db, 'folders', folder.id)
+  const encryptedName = await sealFolderName(fk, folder.id, cleanFolderName(name), folder.epoch)
+  await commitUnderFolderKeys(db, new Map([[folder.id, fk]]), (tx) => {
+    tx.update(ref, { name: '', encryptedName })
   })
 }
 
@@ -1397,6 +1495,205 @@ export async function updateFolderSharing(
   // Security already follows the folder document (rules resolve inherited ACLs
   // live). This only refreshes the copies used by the sidebar query.
   await propagateFolderAcl(folder.id, next)
+}
+
+/** Store a per-epoch encrypted folder key grant in `folders/{folderId}/keyGrants/{epoch}_{memberId}`. */
+export async function writeFolderKeyGrant(
+  folderId: string,
+  grant: { memberId: string; epoch: number; epk: string; ck: string }
+): Promise<void> {
+  if (!db) return
+  const grantId = `${grant.epoch}_${grant.memberId}`
+  await setDoc(doc(db, 'folders', folderId, 'keyGrants', grantId), {
+    memberId: grant.memberId,
+    epoch: grant.epoch,
+    epk: grant.epk,
+    ck: grant.ck,
+    createdAt: serverTimestamp(),
+  })
+}
+
+/** Load all per-epoch key grants issued to `memberId` for an encrypted folder. */
+export async function loadMyFolderKeyGrants(
+  folderId: string,
+  memberId: string
+): Promise<Array<{ memberId: string; epoch: number; epk: string; ck: string }>> {
+  if (!db) return []
+  const q = query(
+    collection(db, 'folders', folderId, 'keyGrants'),
+    where('memberId', '==', memberId)
+  )
+  const snap = await getDocs(q)
+  return snap.docs.map((d) => {
+    const data = d.data()
+    return {
+      memberId: data.memberId as string,
+      epoch: data.epoch as number,
+      epk: data.epk as string,
+      ck: data.ck as string,
+    }
+  })
+}
+
+/**
+ * Grant an encrypted folder's key to a new member, persist the grant and ACL,
+ * and pin the recipient's public key only after both writes succeed.
+ */
+export async function grantEncryptedFolderMember(params: {
+  folder: Folder
+  umk: CryptoKey
+  memberId: string
+  role: Role
+  recipientPublicKey: string
+  allowChangedKey?: boolean
+  pinStore?: PinStore
+}): Promise<void> {
+  const {
+    folder,
+    umk,
+    memberId,
+    role,
+    recipientPublicKey,
+    allowChangedKey,
+    pinStore = defaultPinStore,
+  } = params
+  if (!folder.encryptedKey) {
+    throw new Error('encrypted folder is missing encryptedKey')
+  }
+  const epoch = folder.epoch ?? 1
+  const fkRaw = await openRawFolderKey(umk, folder.id, folder.encryptedKey)
+  try {
+    const grant = await grantFolderKey(
+      fkRaw,
+      folder.id,
+      epoch,
+      memberId,
+      recipientPublicKey,
+      pinStore,
+      { allowChangedKey, deferPin: true }
+    )
+    await writeFolderKeyGrant(folder.id, grant)
+    await updateFolderSharing(folder, { addMember: { uid: memberId, role } })
+    pinStore.set(memberId, recipientPublicKey)
+  } finally {
+    fkRaw.fill(0)
+  }
+}
+
+/**
+ * Remove a member from an encrypted folder and rotate its key to `epoch + 1`.
+ *
+ * One atomic commit carries the new folder key, the ACL without the member, the
+ * grants for everyone who stays, the deletion of the removed member's grants and
+ * the re-wrapped key of every note. The old folder key is overwritten here, so a
+ * partial write would leave notes nobody can open: either all of it lands or the
+ * folder stays exactly as it was and the removal can be retried.
+ *
+ * It is a transaction on the folder because every write sealed with the folder
+ * key touches it too (`commitUnderFolderKeys`): a note created after the notes
+ * were listed makes this start over instead of being left under the old key.
+ */
+export async function rotateAndRemoveEncryptedFolderMember(params: {
+  folder: Folder
+  umk: CryptoKey
+  removedMemberId: string
+  pinStore?: PinStore
+  getPublicKey?: (uid: string) => Promise<string | null>
+}): Promise<number> {
+  const {
+    folder,
+    umk,
+    removedMemberId,
+    pinStore = defaultPinStore,
+    getPublicKey = getProfilePublicKey,
+  } = params
+  const uid = auth?.currentUser?.uid
+  if (!db || !uid) throw new Error(t('error.firebaseNotConfigured'))
+  const database = db
+  if (!folder.encryptedKey) {
+    throw new Error('encrypted folder is missing encryptedKey')
+  }
+  const oldFk = await openFolderKey(umk, folder.id, folder.encryptedKey)
+  const rotationMembers: RotationMember[] = []
+  for (const memberId of folder.memberIds) {
+    if (memberId === removedMemberId || memberId === folder.ownerId) continue
+    const publicKey = await getPublicKey(memberId)
+    // Without a key there is no grant: they would lose the folder in silence.
+    if (!publicKey) {
+      const name = (await getProfileName(memberId)) ?? memberId
+      throw new Error(t('share.memberKeyMissing', { name }))
+    }
+    rotationMembers.push({ uid: memberId, publicKey })
+  }
+
+  const rotation = await rotateFolderKey(
+    folder.id,
+    folder.epoch ?? 1,
+    folder.name,
+    umk,
+    rotationMembers,
+    pinStore
+  )
+  try {
+    const acl = withoutMember(
+      { memberIds: folder.memberIds, roles: folder.roles, access: folder.access },
+      removedMemberId,
+      folder.ownerId
+    )
+    const grantsRef = collection(database, 'folders', folder.id, 'keyGrants')
+    const revoked = await getDocs(query(grantsRef, where('memberId', '==', removedMemberId)))
+    const folderRef = doc(database, 'folders', folder.id)
+    await runTransaction(database, async (tx) => {
+      await tx.get(folderRef)
+      const notes = await getDocsFromServer(myDocs(database, 'notes', uid))
+      tx.update(folderRef, {
+        ...acl,
+        epoch: rotation.epoch,
+        encryptedKey: rotation.encryptedKey,
+        encryptedName: rotation.encryptedName,
+        updatedAt: serverTimestamp(),
+      })
+      for (const grant of rotation.grants) {
+        tx.set(doc(grantsRef, folderGrantId(grant.epoch, grant.memberId)), {
+          ...grant,
+          createdAt: serverTimestamp(),
+        })
+      }
+      revoked.docs.forEach((grant) => tx.delete(grant.ref))
+      for (const note of notes.docs) {
+        const data = note.data()
+        if (
+          data.folderId !== folder.id ||
+          data.aclSource !== 'folder' ||
+          data.encryption?.v !== 1 ||
+          typeof data.encryptedKey !== 'string'
+        ) {
+          continue
+        }
+        let encryptedKey: string
+        try {
+          encryptedKey = await rewrapNoteKey(
+            oldFk,
+            rotation.fk,
+            folder.id,
+            rotation.epoch,
+            note.id,
+            data.encryptedKey
+          )
+        } catch {
+          // Not a late write: those cannot commit under an old key. This key was
+          // corrupted on purpose, nobody in the folder can open it, and failing
+          // here would let a member block their own removal by writing one.
+          continue
+        }
+        tx.update(note.ref, { encryptedKey, updatedAt: serverTimestamp() })
+      }
+    })
+    await propagateFolderAcl(folder.id, acl)
+    return rotation.epoch
+  } finally {
+    rotation.fkRaw.fill(0)
+  }
 }
 
 async function propagateFolderAcl(folderId: string, acl: Acl): Promise<void> {

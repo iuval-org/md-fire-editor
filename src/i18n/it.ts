@@ -132,6 +132,7 @@ export const it: Messages = {
     noteRenameForbidden: 'Non hai il permesso di rinominare questa nota.',
     noteRenameFailed: 'Impossibile rinominare la nota. Controlla la connessione.',
     moveFailed: 'Spostamento non riuscito. Controlla la connessione.',
+    moveEncrypted: 'Le note cifrate non si possono ancora spostare in un’altra cartella.',
     moveInvalid:
       'Una cartella non può essere spostata dentro sé stessa né superare {max} livelli di profondità.',
     importProgress: 'Importazione delle note: {done} di {total}',
@@ -489,6 +490,13 @@ export const it: Messages = {
     copyFailed: 'Impossibile copiare il link',
     inheritsPermission: 'Questa nota eredita i permessi della cartella.',
     alreadyHasAccess: 'Questa persona ha già accesso.',
+    noEncryptionKey: 'Questa persona non ha ancora configurato la crittografia.',
+    memberKeyMissing:
+      'Impossibile cambiare la chiave della cartella: {name} non ha una chiave di crittografia pubblicata. Nessuno è stato rimosso.',
+    keyChangedTitle: 'Chiave pubblica di {name} cambiata',
+    keyChangedBody: 'Salvata: {oldKey} — Ora: {newKey}. Verifica prima di concedere accesso.',
+    cancel: 'Annulla',
+    trustAndGrant: 'Fidati e concedi',
     heading: 'Condividi la {kind} “{name}”',
     folder: 'cartella',
     note: 'nota',
