@@ -16,6 +16,7 @@ pub mod i18n;
 pub mod link;
 pub mod model;
 pub mod proxy;
+pub mod sse;
 pub mod sync;
 pub mod tags;
 pub mod vault;

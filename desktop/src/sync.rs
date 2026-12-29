@@ -135,6 +135,67 @@ fn collect_referenced_keys(markdown: &str) -> BTreeSet<String> {
     keys
 }
 
+/// Baja una sola nota disparada por un evento SSE (`GET /v1/sync/events`).
+/// Respeta la misma regla que `pull`: no pisa archivos con cambios locales sin
+/// subir. Devuelve `Ok(true)` si escribió el archivo en disco.
+pub fn pull_note(backend: &dyn Backend, dir: &Path, note_id: &str) -> Result<bool> {
+    let Some(note) = backend.note(note_id)? else {
+        return Ok(false);
+    };
+    fs::create_dir_all(dir)?;
+
+    let folders = backend.folders()?;
+    let folder_paths: BTreeMap<String, String> = folders
+        .iter()
+        .map(|folder| (folder.id.clone(), folder.path(&folders)))
+        .collect();
+    let folder_path = note
+        .folder_id
+        .as_ref()
+        .and_then(|id| folder_paths.get(id))
+        .map(|path| path.trim_matches('/').to_string())
+        .unwrap_or_default();
+    let title = safe_name(note.title.trim(), "sin-titulo");
+    let file = format!("{title}{}", note.kind.extension());
+    let path = if folder_path.is_empty() {
+        file
+    } else {
+        format!("{folder_path}/{file}")
+    };
+
+    let mut manifest = read_manifest(dir);
+    let full = dir.join(from_slash(&path));
+
+    if let Some(entry) = manifest.get(&path) {
+        if let Ok(local) = fs::read_to_string(&full) {
+            let changed = match &entry.sha {
+                Some(sha) => *sha != content_hash(&local),
+                None => file_mtime_ms(&full).unwrap_or(0.0) > entry.mtime.unwrap_or(0.0) + 1.0,
+            };
+            if changed {
+                return Ok(false);
+            }
+        }
+    }
+
+    let body = backend.read_body(&note)?;
+    if let Some(parent) = full.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&full, &body.markdown)?;
+    let mtime = file_mtime_ms(&full);
+    let entry = ManifestEntry::new(
+        note.id.clone(),
+        Some(etag_of(&body.markdown, body.version)),
+        &path,
+        mtime,
+    )
+    .with_sha(Some(content_hash(&body.markdown)));
+    manifest.insert(&path, entry);
+    write_manifest(dir, &manifest)?;
+    Ok(true)
+}
+
 /// Nube → disco. No toca archivos con cambios locales sin subir.
 pub fn pull(backend: &dyn Backend, dir: &Path, prune: bool) -> Result<PullReport> {
     fs::create_dir_all(dir)?;
@@ -1434,6 +1495,27 @@ mod tests {
         // La nube no se tocó y el original vuelve a lo remoto.
         assert_eq!(backend.body(&id), "remoto\n");
         assert_eq!(read(&dir.join("Trabajo/Ideas.md")), "remoto\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pull_note_baja_un_cambio_remoto_inmediato_y_respeta_cambios_locales() {
+        let dir = temp_dir("pull-note");
+        let mut backend = FakeBackend::new();
+        backend.add_folder("f1", "Trabajo", None);
+        let id = backend.add_note(Some("f1"), "Ideas", "v1\n");
+        pull(&backend, &dir, false).unwrap();
+
+        // Cambio remoto en la nube → pull_note lo trae sin esperar al ciclo completo.
+        backend.edit_remotely(&id, "v2 remoto\n");
+        assert!(pull_note(&backend, &dir, &id).unwrap());
+        assert_eq!(read(&dir.join("Trabajo/Ideas.md")), "v2 remoto\n");
+
+        // Con cambio local sin subir → pull_note no lo pisa.
+        fs::write(dir.join("Trabajo/Ideas.md"), "local sin subir\n").unwrap();
+        backend.edit_remotely(&id, "v3 remoto\n");
+        assert!(!pull_note(&backend, &dir, &id).unwrap());
+        assert_eq!(read(&dir.join("Trabajo/Ideas.md")), "local sin subir\n");
         let _ = fs::remove_dir_all(&dir);
     }
 }
