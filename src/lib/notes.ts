@@ -120,6 +120,8 @@ export interface Folder extends Acl {
   encryptedName?: string
   /** Base64 fmd1 envelope holding the folder key wrapped by the UMK. */
   encryptedKey?: string
+  /** Current folder key epoch (defaults to 1). Incremented when a member is removed. */
+  epoch?: number
   createdAt?: Timestampish | null
   updatedAt?: Timestampish | null
 }
@@ -215,6 +217,7 @@ export function toFolder(id: string, data: Record<string, unknown>): Folder {
     ...(encryption ? { encryption } : {}),
     ...(typeof data.encryptedName === 'string' ? { encryptedName: data.encryptedName } : {}),
     ...(typeof data.encryptedKey === 'string' ? { encryptedKey: data.encryptedKey } : {}),
+    ...(typeof data.epoch === 'number' && data.epoch >= 1 ? { epoch: data.epoch } : {}),
     ...aclFrom(data),
     createdAt: (data.createdAt as Timestampish) ?? null,
     updatedAt: (data.updatedAt as Timestampish) ?? null,
@@ -882,21 +885,45 @@ export async function saveNoteContent(
 
 /**
  * Move a note into a folder (inheriting its ACL) or back to the root, where it
- * becomes private to its owner again.
+ * becomes private to its owner again. When moving an encrypted note out of a
+ * shared folder, callers pass `rekey` with a fresh note key and re-encrypted body.
  */
-export async function moveNoteTo(note: Note, target: Folder | null): Promise<void> {
+export async function moveNoteTo(
+  note: Note,
+  target: Folder | null,
+  rekey?: { encryptedKey: string; encryptedMeta: string; encryptedBody?: string }
+): Promise<void> {
   if (isLocalMode()) return moveLocalNoteTo(note, target)
   if (!db) return
   const acl: Acl = target
     ? { memberIds: target.memberIds, roles: target.roles, access: target.access }
     : { memberIds: [note.ownerId], roles: { [note.ownerId]: 'owner' }, access: 'restricted' }
 
-  await updateDoc(doc(db, 'notes', note.id), {
+  const patch: Record<string, unknown> = {
     folderId: target ? target.id : null,
     aclSource: target ? 'folder' : 'own',
     ...acl,
     updatedAt: serverTimestamp(),
-  })
+  }
+  if (rekey) {
+    patch.encryptedKey = rekey.encryptedKey
+    patch.encryptedMeta = rekey.encryptedMeta
+  }
+
+  if (rekey?.encryptedBody !== undefined) {
+    const batch = writeBatch(db)
+    batch.update(doc(db, 'notes', note.id), patch)
+    batch.set(doc(db, 'notes', note.id, 'body', 'main'), {
+      markdown: rekey.encryptedBody,
+      bytes: rekey.encryptedBody.length,
+      version: (note.version ?? 0) + 1,
+      updatedAt: serverTimestamp(),
+    })
+    await batch.commit()
+    return
+  }
+
+  await updateDoc(doc(db, 'notes', note.id), patch)
 }
 
 export const TRASH_RETENTION_DAYS = 30
@@ -1393,6 +1420,95 @@ export async function updateFolderSharing(
   // Security already follows the folder document (rules resolve inherited ACLs
   // live). This only refreshes the copies used by the sidebar query.
   await propagateFolderAcl(folder.id, next)
+}
+
+/** Store a per-epoch encrypted folder key grant in `folders/{folderId}/keyGrants/{epoch}_{memberId}`. */
+export async function writeFolderKeyGrant(
+  folderId: string,
+  grant: { memberId: string; epoch: number; epk: string; ck: string }
+): Promise<void> {
+  if (!db) return
+  const grantId = `${grant.epoch}_${grant.memberId}`
+  await setDoc(doc(db, 'folders', folderId, 'keyGrants', grantId), {
+    memberId: grant.memberId,
+    epoch: grant.epoch,
+    epk: grant.epk,
+    ck: grant.ck,
+    createdAt: serverTimestamp(),
+  })
+}
+
+/** Remove every key grant belonging to `memberId` on a folder. */
+export async function deleteFolderKeyGrantsForMember(
+  folderId: string,
+  memberId: string
+): Promise<void> {
+  if (!db) return
+  const q = query(
+    collection(db, 'folders', folderId, 'keyGrants'),
+    where('memberId', '==', memberId)
+  )
+  const snap = await getDocs(q)
+  if (snap.empty) return
+  const batch = writeBatch(db)
+  snap.docs.forEach((d) => batch.delete(d.ref))
+  await batch.commit()
+}
+
+/** Load all per-epoch key grants issued to `memberId` for an encrypted folder. */
+export async function loadMyFolderKeyGrants(
+  folderId: string,
+  memberId: string
+): Promise<Array<{ memberId: string; epoch: number; epk: string; ck: string }>> {
+  if (!db) return []
+  const q = query(
+    collection(db, 'folders', folderId, 'keyGrants'),
+    where('memberId', '==', memberId)
+  )
+  const snap = await getDocs(q)
+  return snap.docs.map((d) => {
+    const data = d.data()
+    return {
+      memberId: data.memberId as string,
+      epoch: data.epoch as number,
+      epk: data.epk as string,
+      ck: data.ck as string,
+    }
+  })
+}
+
+/** Persist a rotated encrypted folder key epoch and grants for remaining members. */
+export async function commitFolderKeyRotation(
+  folderId: string,
+  rotation: {
+    epoch: number
+    encryptedKey: string
+    encryptedName: string
+    grants: Array<{ memberId: string; epoch: number; epk: string; ck: string }>
+  },
+  removedMemberId?: string
+): Promise<void> {
+  if (!db) return
+  const batch = writeBatch(db)
+  batch.update(doc(db, 'folders', folderId), {
+    epoch: rotation.epoch,
+    encryptedKey: rotation.encryptedKey,
+    encryptedName: rotation.encryptedName,
+    updatedAt: serverTimestamp(),
+  })
+  for (const grant of rotation.grants) {
+    batch.set(doc(db, 'folders', folderId, 'keyGrants', `${grant.epoch}_${grant.memberId}`), {
+      memberId: grant.memberId,
+      epoch: grant.epoch,
+      epk: grant.epk,
+      ck: grant.ck,
+      createdAt: serverTimestamp(),
+    })
+  }
+  await batch.commit()
+  if (removedMemberId) {
+    await deleteFolderKeyGrantsForMember(folderId, removedMemberId)
+  }
 }
 
 async function propagateFolderAcl(folderId: string, acl: Acl): Promise<void> {

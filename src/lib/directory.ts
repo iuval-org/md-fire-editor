@@ -56,6 +56,36 @@ export async function getProfileName(uid: string): Promise<string | null> {
   return name
 }
 
+/**
+ * Publish this account's base64-encoded uncompressed P-256 public key on
+ * `profiles/{uid}` so collaborators can grant encrypted folder keys.
+ */
+export async function publishPublicKey(
+  uid: string,
+  publicKeyB64: string,
+  fallbackName?: string
+): Promise<void> {
+  if (!db) return
+  const ref = doc(db, 'profiles', uid)
+  const snap = await getDoc(ref)
+  const existingName = snap.exists() ? ((snap.data().name as string) ?? '') : ''
+  const name = (existingName || fallbackName || t('app.unnamedPerson')).slice(0, 120)
+  await setDoc(
+    ref,
+    { name, encryptionPublicKey: publicKeyB64, updatedAt: serverTimestamp() },
+    { merge: true }
+  )
+}
+
+/** Read a collaborator's published account public key (or null if encryption is not set up). */
+export async function getProfilePublicKey(uid: string): Promise<string | null> {
+  if (!db) return null
+  const snap = await getDoc(doc(db, 'profiles', uid))
+  if (!snap.exists()) return null
+  const key = snap.data().encryptionPublicKey
+  return typeof key === 'string' && key.length > 0 ? key : null
+}
+
 export interface DirectoryEntry {
   uid: string
   name: string
