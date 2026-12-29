@@ -490,6 +490,8 @@ export const de: Messages = {
     inheritsPermission: 'Diese Notiz erbt die Berechtigungen ihres Ordners.',
     alreadyHasAccess: 'Diese Person hat bereits Zugriff.',
     noEncryptionKey: 'Diese Person hat die Verschlüsselung noch nicht eingerichtet.',
+    memberKeyMissing:
+      'Der Ordnerschlüssel kann nicht geändert werden: {name} hat keinen Verschlüsselungsschlüssel veröffentlicht. Es wurde niemand entfernt.',
     keyChangedTitle: 'Öffentlicher Schlüssel von {name} geändert',
     keyChangedBody: 'Fixiert: {oldKey} – Neu: {newKey}. Vor der Freigabe prüfen.',
     cancel: 'Abbrechen',

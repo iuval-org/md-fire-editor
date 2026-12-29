@@ -469,6 +469,8 @@ export const es: Messages = {
     inheritsPermission: 'Esta nota hereda los permisos de su carpeta.',
     alreadyHasAccess: 'Ya tiene acceso.',
     noEncryptionKey: 'Esta persona aún no configuró el cifrado.',
+    memberKeyMissing:
+      'No se puede cambiar la clave de la carpeta: {name} no tiene una clave de cifrado publicada. No se quitó a nadie.',
     keyChangedTitle: 'La clave pública de {name} cambió',
     keyChangedBody: 'Fijada: {oldKey} — Ahora: {newKey}. Verifícala antes de dar acceso.',
     cancel: 'Cancelar',

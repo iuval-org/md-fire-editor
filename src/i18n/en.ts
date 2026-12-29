@@ -468,6 +468,8 @@ export const en = {
     inheritsPermission: 'This note inherits its folder permissions.',
     alreadyHasAccess: 'They already have access.',
     noEncryptionKey: 'This person has not set up encryption yet.',
+    memberKeyMissing:
+      'The folder key cannot be changed: {name} has no encryption key published. Nobody was removed.',
     keyChangedTitle: 'Public key changed for {name}',
     keyChangedBody: 'Pinned: {oldKey} — Now: {newKey}. Verify before granting access.',
     cancel: 'Cancel',

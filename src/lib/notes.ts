@@ -12,12 +12,13 @@ import {
 } from './encryptedNotes'
 import {
   defaultPinStore,
+  folderGrantId,
   grantFolderKey,
   rotateFolderKey,
   type PinStore,
   type RotationMember,
 } from './encryptedSharing'
-import { getProfilePublicKey } from './directory'
+import { getProfileName, getProfilePublicKey } from './directory'
 import {
   collection,
   deleteField,
@@ -1448,23 +1449,6 @@ export async function writeFolderKeyGrant(
   })
 }
 
-/** Remove every key grant belonging to `memberId` on a folder. */
-export async function deleteFolderKeyGrantsForMember(
-  folderId: string,
-  memberId: string
-): Promise<void> {
-  if (!db) return
-  const q = query(
-    collection(db, 'folders', folderId, 'keyGrants'),
-    where('memberId', '==', memberId)
-  )
-  const snap = await getDocs(q)
-  if (snap.empty) return
-  const batch = writeBatch(db)
-  snap.docs.forEach((d) => batch.delete(d.ref))
-  await batch.commit()
-}
-
 /** Load all per-epoch key grants issued to `memberId` for an encrypted folder. */
 export async function loadMyFolderKeyGrants(
   folderId: string,
@@ -1485,40 +1469,6 @@ export async function loadMyFolderKeyGrants(
       ck: data.ck as string,
     }
   })
-}
-
-/** Persist a rotated encrypted folder key epoch and grants for remaining members. */
-export async function commitFolderKeyRotation(
-  folderId: string,
-  rotation: {
-    epoch: number
-    encryptedKey: string
-    encryptedName: string
-    grants: Array<{ memberId: string; epoch: number; epk: string; ck: string }>
-  },
-  removedMemberId?: string
-): Promise<void> {
-  if (!db) return
-  const batch = writeBatch(db)
-  batch.update(doc(db, 'folders', folderId), {
-    epoch: rotation.epoch,
-    encryptedKey: rotation.encryptedKey,
-    encryptedName: rotation.encryptedName,
-    updatedAt: serverTimestamp(),
-  })
-  for (const grant of rotation.grants) {
-    batch.set(doc(db, 'folders', folderId, 'keyGrants', `${grant.epoch}_${grant.memberId}`), {
-      memberId: grant.memberId,
-      epoch: grant.epoch,
-      epk: grant.epk,
-      ck: grant.ck,
-      createdAt: serverTimestamp(),
-    })
-  }
-  await batch.commit()
-  if (removedMemberId) {
-    await deleteFolderKeyGrantsForMember(folderId, removedMemberId)
-  }
 }
 
 /**
@@ -1567,9 +1517,13 @@ export async function grantEncryptedFolderMember(params: {
 }
 
 /**
- * Remove a member from an encrypted folder, rotate the folder key to `epoch + 1`,
- * re-wrap every existing encrypted note's CK under the new FK, emit grants for
- * remaining members, and delete the removed member's grants.
+ * Remove a member from an encrypted folder and rotate its key to `epoch + 1`.
+ *
+ * One atomic commit carries the new folder key, the ACL without the member, the
+ * grants for everyone who stays, the deletion of the removed member's grants and
+ * the re-wrapped key of every note. The old folder key is overwritten here, so a
+ * partial write would leave notes nobody can open: either all of it lands or the
+ * folder stays exactly as it was and the removal can be retried.
  */
 export async function rotateAndRemoveEncryptedFolderMember(params: {
   folder: Folder
@@ -1585,17 +1539,22 @@ export async function rotateAndRemoveEncryptedFolderMember(params: {
     pinStore = defaultPinStore,
     getPublicKey = getProfilePublicKey,
   } = params
+  const uid = auth?.currentUser?.uid
+  if (!db || !uid) throw new Error(t('error.firebaseNotConfigured'))
   if (!folder.encryptedKey) {
     throw new Error('encrypted folder is missing encryptedKey')
   }
   const oldFk = await openFolderKey(umk, folder.id, folder.encryptedKey)
-  const remainingUids = folder.memberIds.filter(
-    (uid) => uid !== removedMemberId && uid !== folder.ownerId
-  )
   const rotationMembers: RotationMember[] = []
-  for (const uid of remainingUids) {
-    const pub = await getPublicKey(uid)
-    if (pub) rotationMembers.push({ uid, publicKey: pub })
+  for (const memberId of folder.memberIds) {
+    if (memberId === removedMemberId || memberId === folder.ownerId) continue
+    const publicKey = await getPublicKey(memberId)
+    // Without a key there is no grant: they would lose the folder in silence.
+    if (!publicKey) {
+      const name = (await getProfileName(memberId)) ?? memberId
+      throw new Error(t('share.memberKeyMissing', { name }))
+    }
+    rotationMembers.push({ uid: memberId, publicKey })
   }
 
   const rotation = await rotateFolderKey(
@@ -1607,42 +1566,61 @@ export async function rotateAndRemoveEncryptedFolderMember(params: {
     pinStore
   )
   try {
-    await commitFolderKeyRotation(folder.id, rotation, removedMemberId)
-    // Re-wrap every existing encrypted note's CK under the new folder key epoch.
-    if (db) {
-      const uid = auth?.currentUser?.uid
-      if (uid) {
-        const snap = await getDocs(myDocs(db, 'notes', uid))
-        const folderNotes = snap.docs.filter((d) => {
-          const data = d.data()
-          return (
-            data.folderId === folder.id &&
-            data.aclSource === 'folder' &&
-            (data.encryption as { v?: unknown } | undefined)?.v === 1 &&
-            typeof data.encryptedKey === 'string'
-          )
-        })
-        if (folderNotes.length > 0) {
-          const batch = writeBatch(db)
-          for (const docSnap of folderNotes) {
-            const encryptedKey = await rewrapNoteKey(
-              oldFk,
-              rotation.fk,
-              folder.id,
-              rotation.epoch,
-              docSnap.id,
-              docSnap.data().encryptedKey as string
-            )
-            batch.update(docSnap.ref, {
-              encryptedKey,
-              updatedAt: serverTimestamp(),
-            })
-          }
-          await batch.commit()
-        }
-      }
+    const acl = withoutMember(
+      { memberIds: folder.memberIds, roles: folder.roles, access: folder.access },
+      removedMemberId,
+      folder.ownerId
+    )
+    const grantsRef = collection(db, 'folders', folder.id, 'keyGrants')
+    const revoked = await getDocs(query(grantsRef, where('memberId', '==', removedMemberId)))
+    const notes = await getDocs(myDocs(db, 'notes', uid))
+
+    const batch = writeBatch(db)
+    batch.update(doc(db, 'folders', folder.id), {
+      ...acl,
+      epoch: rotation.epoch,
+      encryptedKey: rotation.encryptedKey,
+      encryptedName: rotation.encryptedName,
+      updatedAt: serverTimestamp(),
+    })
+    for (const grant of rotation.grants) {
+      batch.set(doc(grantsRef, folderGrantId(grant.epoch, grant.memberId)), {
+        ...grant,
+        createdAt: serverTimestamp(),
+      })
     }
-    await updateFolderSharing(folder, { removeMember: removedMemberId })
+    revoked.docs.forEach((grant) => batch.delete(grant.ref))
+    for (const note of notes.docs) {
+      const data = note.data()
+      if (
+        data.folderId !== folder.id ||
+        data.aclSource !== 'folder' ||
+        data.encryption?.v !== 1 ||
+        typeof data.encryptedKey !== 'string'
+      ) {
+        continue
+      }
+      let encryptedKey: string
+      try {
+        encryptedKey = await rewrapNoteKey(
+          oldFk,
+          rotation.fk,
+          folder.id,
+          rotation.epoch,
+          note.id,
+          data.encryptedKey
+        )
+      } catch {
+        // Its key does not open with the current folder key, so nobody can read
+        // it already. Failing here would let a member block their own removal by
+        // writing one corrupt note. A stale `folder` cannot slip through: the
+        // rules refuse a rotation that does not advance the live epoch.
+        continue
+      }
+      batch.update(note.ref, { encryptedKey, updatedAt: serverTimestamp() })
+    }
+    await batch.commit()
+    await propagateFolderAcl(folder.id, acl)
     return rotation.epoch
   } finally {
     rotation.fkRaw.fill(0)

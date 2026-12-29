@@ -2318,14 +2318,12 @@ function AppTree() {
     const fk = folderKeys[shareNote.folderId]
     if (!fk) return
     let active = true
-    let raw: Uint8Array | null = null
     void openRawNoteKey(fk, shareNote.id, shareNote.encryptedKey)
       .then((bytes) => {
         if (!active) {
           bytes.fill(0)
           return
         }
-        raw = bytes
         setShareNoteKey((prev) => {
           prev?.fill(0)
           return bytes
@@ -2334,9 +2332,10 @@ function AppTree() {
       .catch(() => {
         if (active) setShareNoteKey(null)
       })
+    // The bytes stay in state until the next key replaces them: zeroing them here
+    // would hand the open dialog an all-zero key while the new one is derived.
     return () => {
       active = false
-      raw?.fill(0)
     }
   }, [dialog.kind, folderKeys, shareNote])
   const moveNote = dialog.kind === 'move' ? noteFor(dialog.noteId) : null

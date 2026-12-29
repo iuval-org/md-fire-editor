@@ -488,6 +488,8 @@ export const fr: Messages = {
     inheritsPermission: 'Cette note hérite des autorisations de son dossier.',
     alreadyHasAccess: 'Cette personne a déjà accès.',
     noEncryptionKey: 'Cette personne n’a pas encore configuré le chiffrement.',
+    memberKeyMissing:
+      'Impossible de changer la clé du dossier\u00a0: {name} n’a pas publié de clé de chiffrement. Personne n’a été retiré.',
     keyChangedTitle: 'La clé publique de {name} a changé',
     keyChangedBody: 'Épinglée\u00a0: {oldKey} — Nouvelle\u00a0: {newKey}. Vérifiez avant d’accorder l’accès.',
     cancel: 'Annuler',

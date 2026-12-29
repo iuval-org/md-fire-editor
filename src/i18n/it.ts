@@ -487,6 +487,8 @@ export const it: Messages = {
     inheritsPermission: 'Questa nota eredita i permessi della cartella.',
     alreadyHasAccess: 'Questa persona ha già accesso.',
     noEncryptionKey: 'Questa persona non ha ancora configurato la crittografia.',
+    memberKeyMissing:
+      'Impossibile cambiare la chiave della cartella: {name} non ha una chiave di crittografia pubblicata. Nessuno è stato rimosso.',
     keyChangedTitle: 'Chiave pubblica di {name} cambiata',
     keyChangedBody: 'Salvata: {oldKey} — Ora: {newKey}. Verifica prima di concedere accesso.',
     cancel: 'Annulla',

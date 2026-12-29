@@ -253,10 +253,19 @@ service cloud.firestore {
         && isFmd1(d.ck) && d.ck.size() <= 2048;
     }
 
+    // Folders written before rotation existed carry no epoch: that is epoch 1.
+    function epochOf(folder) {
+      return folder.keys().hasAny(['epoch']) ? folder.epoch : 1;
+    }
+
+    // The epoch never goes back, and replacing the folder key always advances
+    // it: of two rotations started from the same key, the second is refused
+    // instead of overwriting the key the first one wrapped every note under.
     function epochValid(current, next) {
-      return !next.keys().hasAny(['epoch'])
-        || !current.keys().hasAny(['epoch'])
-        || next.epoch >= current.epoch;
+      return epochOf(next) >= epochOf(current)
+        && (!isEncrypted(current)
+          || next.encryptedKey == current.encryptedKey
+          || epochOf(next) > epochOf(current));
     }
 
     // Owner may change sharing and members but not the identity of the folder.
@@ -374,6 +383,18 @@ service cloud.firestore {
         .hasOnly(['title', 'markdown', 'markdownBytes', 'tags', 'encryptedMeta', 'order', 'updatedAt', 'version']);
     }
 
+    // Rotating a folder key re-wraps the key of every note in it, whoever wrote
+    // them. Only the wrap changes, so only the wrap is validated.
+    function noteKeyRewrap(current, next) {
+      return next.diff(current).affectedKeys().hasOnly(['encryptedKey', 'updatedAt'])
+        && isEncrypted(current)
+        && next.keys().hasAny(['encryptedKey'])
+        && validEncryptedKey(next)
+        && isTimestamp(next.updatedAt)
+        && current.aclSource == 'folder'
+        && isRoleOwner(folderDoc(current.folderId));
+    }
+
     // In Trash a note is read-only until it is restored: anything written there
     // would be deleted with it 30 days later, unseen.
     function inTrash(note) {
@@ -429,6 +450,13 @@ service cloud.firestore {
             && canWrite(folderDoc(request.resource.data.folderId))
             && mirrorsFolder(request.resource.data.folderId, request.resource.data))
         );
+
+      // Its own statement, ahead of the general one: a rotation commits one of
+      // these per note, and the full note validation on top of it runs into the
+      // 1000-expression limit of a request.
+      allow update: if resource != null
+        && signedIn()
+        && noteKeyRewrap(resource.data, request.resource.data);
 
       allow update: if resource != null
         && validNote(request.resource.data)

@@ -484,6 +484,8 @@ export const pt: Messages = {
     inheritsPermission: 'Esta nota herda as permissões da pasta.',
     alreadyHasAccess: 'Essa pessoa já tem acesso.',
     noEncryptionKey: 'Essa pessoa ainda não configurou a criptografia.',
+    memberKeyMissing:
+      'Não é possível trocar a chave da pasta: {name} não tem uma chave de criptografia publicada. Ninguém foi removido.',
     keyChangedTitle: 'A chave pública de {name} mudou',
     keyChangedBody: 'Fixada: {oldKey} — Agora: {newKey}. Verifique antes de conceder acesso.',
     cancel: 'Cancelar',
