@@ -1057,7 +1057,6 @@ export async function createFolder(
     memberIds: [uid],
     roles: { [uid]: 'owner' },
     access: 'restricted',
-    encryptedAt: now,
     createdAt: now,
     updatedAt: now,
   })

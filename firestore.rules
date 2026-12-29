@@ -306,14 +306,17 @@ service cloud.firestore {
     }
 
     // Note owners may convert a note between plaintext and encrypted.
+    function noteEncryptionToggled(current, next) {
+      return (
+          (!isEncrypted(current) && isEncrypted(next))
+          || (isEncrypted(current)
+            && !next.keys().hasAny(['encryption', 'encryptedKey', 'encryptedMeta']))
+        )
+        && isAclOwner(current);
+    }
+
     function noteEncryptionUpdateAllowed(current, next) {
-      return encryptionUnchanged(current, next)
-        || (isAclOwner(current)
-          && (
-            (!isEncrypted(current) && isEncrypted(next))
-            || (isEncrypted(current)
-              && !next.keys().hasAny(['encryption', 'encryptedKey', 'encryptedMeta']))
-          ));
+      return encryptionUnchanged(current, next) || noteEncryptionToggled(current, next);
     }
 
     // ---------- notes ----------
@@ -386,11 +389,13 @@ service cloud.firestore {
     }
 
     // Moving, sharing, trashing and restoring stay open; so does a commit that
-    // restores the note and edits it at once.
+    // restores the note and edits it at once, or an owner converting a trashed
+    // note between plaintext and encrypted.
     function contentUntouchedInTrash(current, next) {
       return !inTrash(current) || !inTrash(next)
         || !next.diff(current).affectedKeys()
-          .hasAny(['title', 'markdown', 'markdownBytes', 'tags', 'encryptedMeta', 'version']);
+          .hasAny(['title', 'markdown', 'markdownBytes', 'tags', 'encryptedMeta', 'version'])
+        || noteEncryptionToggled(current, next);
     }
 
     function ownershipUnchanged(current, next) {
@@ -514,6 +519,13 @@ service cloud.firestore {
       return isEncrypted(getAfter(/databases/$(database)/documents/notes/$(noteId)).data);
     }
 
+    function noteEncryptionToggledInBatch(noteId) {
+      return noteEncryptionToggled(
+        get(/databases/$(database)/documents/notes/$(noteId)).data,
+        getAfter(/databases/$(database)/documents/notes/$(noteId)).data
+      );
+    }
+
     // The note body: one document, same ACL as the note it belongs to.
     match /notes/{noteId}/body/{docId} {
       allow read: if canRead(noteAcl(noteId));
@@ -521,14 +533,14 @@ service cloud.firestore {
       // `create` sigue permitido porque una nota nueva escribe cuerpo y nota en
       // la misma transacción; con el proxy activo, el `update` pasa por él.
       allow create: if canWrite(noteAclAfter(noteId))
-        && !noteInTrashAfter(noteId)
+        && (!noteInTrashAfter(noteId) || noteEncryptionToggledInBatch(noteId))
         && docId == 'main'
         && validBody(request.resource.data)
         && (!noteEncryptedAfter(noteId) || isFmd1(request.resource.data.markdown));
 
       allow update: if !proxyEnforced()
         && canWrite(noteAclAfter(noteId))
-        && !noteInTrashAfter(noteId)
+        && (!noteInTrashAfter(noteId) || noteEncryptionToggledInBatch(noteId))
         && docId == 'main'
         && validBody(request.resource.data)
         && (!noteEncryptedAfter(noteId) || isFmd1(request.resource.data.markdown));
@@ -574,7 +586,7 @@ service cloud.firestore {
       allow read: if canRead(noteAcl(noteId));
 
       allow write: if canWrite(noteAcl(noteId))
-        && !noteInTrash(noteId)
+        && (!noteInTrash(noteId) || noteEncryptionToggledInBatch(noteId))
         && request.resource.data.keys().hasOnly([
             'epoch', 'snapshot', 'stateVector', 'jid', 'bytes', 'clientId', 'updatedAt'
           ])

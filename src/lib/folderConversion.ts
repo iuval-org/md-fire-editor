@@ -164,9 +164,9 @@ async function cleanupPlaintextLeftovers(
 }
 
 /**
- * Convert a private folder and all of its non-trashed notes to end-to-end
- * encrypted format (`fmd1`), removing every older plaintext layout (`updates`,
- * inline `markdown`, `collab/state`).
+ * Convert a private folder and all of its notes (including trashed notes) to
+ * end-to-end encrypted format (`fmd1`), removing every older plaintext layout
+ * (`updates`, inline `markdown`, `collab/state`).
  *
  * Resumable: calling again after an interruption finishes remaining notes and
  * cleans up any leftover plaintext documents without losing data.
@@ -241,19 +241,11 @@ export async function convertFolderToEncrypted(
       where('memberIds', 'array-contains', memberUid)
     )
   )
-  const activeNotes: QueryDocumentSnapshot[] = []
-  for (const n of notesSnap.docs) {
-    if (n.data().deletedAt != null) {
-      result.skippedTrashed++
-    } else {
-      activeNotes.push(n)
-    }
-  }
-
-  const total = activeNotes.length
+  const targetNotes = notesSnap.docs
+  const total = targetNotes.length
   let done = 0
 
-  for (const noteDoc of activeNotes) {
+  for (const noteDoc of targetNotes) {
     if (signal?.aborted) {
       result.aborted = true
       return result
@@ -440,8 +432,8 @@ export async function convertFolderToEncrypted(
 }
 
 /**
- * Convert an encrypted folder and all of its non-trashed notes back to
- * plaintext format, folding any encrypted Yjs history into a plaintext
+ * Convert an encrypted folder and all of its notes (including trashed notes)
+ * back to plaintext format, folding any encrypted Yjs history into a plaintext
  * `collab/manifest` before stripping the folder's encryption fields.
  */
 export async function convertFolderToPlaintext(
@@ -498,19 +490,11 @@ export async function convertFolderToPlaintext(
       where('memberIds', 'array-contains', memberUid)
     )
   )
-  const activeNotes: QueryDocumentSnapshot[] = []
-  for (const n of notesSnap.docs) {
-    if (n.data().deletedAt != null) {
-      result.skippedTrashed++
-    } else {
-      activeNotes.push(n)
-    }
-  }
-
-  const total = activeNotes.length
+  const targetNotes = notesSnap.docs
+  const total = targetNotes.length
   let done = 0
 
-  for (const noteDoc of activeNotes) {
+  for (const noteDoc of targetNotes) {
     if (signal?.aborted) {
       result.aborted = true
       result.folderKey = fk
