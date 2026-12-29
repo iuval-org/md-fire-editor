@@ -178,3 +178,12 @@ describe('the title', () => {
     expect(host.querySelector('[data-testid="markdown-body"]')!.getAttribute('data-focus')).toBe('0')
   })
 })
+
+describe('encrypted notes', () => {
+  it('shows "Update to open this note." and does not mount the editor', () => {
+    const host = renderPane({ ...note('note', 'AQAB...'), title: '', encryption: { v: 1 } })
+    expect(host.textContent).toContain('Update to open this note.')
+    expect(host.querySelector('[data-testid="markdown-body"]')).toBeNull()
+    expect(host.querySelector('.inline-title')).toBeNull()
+  })
+})

@@ -340,10 +340,32 @@ function isPlainObject(value) {
 }
 
 /**
+ * Base64 shape of an `fmd1` envelope header:
+ *   version(1)=0x01 | flags(1)∈{0,1} | keyIdLen(1)∈[1..255] | keyId | nonce(12) | ciphertext+tag(>=16)
+ * Mirror of `isFmd1` in `firestore.rules`.
+ */
+const FMD1_ENVELOPE = /^AQ[A-H][A-Za-z0-9+/]+={0,2}$/
+const MIN_FMD1_CHARS = 44
+/** Encrypted title + tags envelope cap; mirror of `validEncryptedMeta` in `firestore.rules`. */
+export const MAX_ENCRYPTED_META_CHARS = 8_192
+
+export function isFmd1Envelope(value) {
+  return (
+    typeof value === 'string' &&
+    value.length >= MIN_FMD1_CHARS &&
+    FMD1_ENVELOPE.test(value)
+  )
+}
+
+export function isEncryptedNote(note) {
+  return isPlainObject(note?.encryption) && note.encryption.v === 1
+}
+
+/**
  * Un bloque del log Yjs: mismo envoltorio que valida `firestore.rules`, pero
  * acá se valida antes de cobrar, para no debitar un mensaje que no se aplica.
  */
-export function validBlock(block) {
+export function validBlock(block, { encrypted = false } = {}) {
   if (!isPlainObject(block)) return 'invalid-block'
   const { v, jid, hash, bytes, data, clientId } = block
   if (v !== 1) return 'invalid-version'
@@ -351,6 +373,7 @@ export function validBlock(block) {
   if (typeof hash !== 'string' || !BLOCK_HASH.test(hash)) return 'invalid-hash'
   if (!Number.isInteger(bytes) || bytes <= 0 || bytes > MAX_BLOCK_BYTES) return 'invalid-bytes'
   if (typeof data !== 'string' || !data || data.length > MAX_BLOCK_CHARS) return 'invalid-data'
+  if (encrypted && !isFmd1Envelope(data)) return 'invalid-encrypted-data'
   if (!Number.isInteger(clientId)) return 'invalid-client-id'
   return null
 }
@@ -373,30 +396,46 @@ const MAX_TAG_CHARS = 50
  * Valida el body antes de cobrar. El proxy escribe con el Admin SDK, que se
  * saltea `firestore.rules`: estos topes son la única frontera real.
  */
-export function validBody(body) {
+export function validBody(body, { encrypted = false } = {}) {
   if (!isPlainObject(body)) return 'invalid-body'
   if (typeof body.markdown !== 'string') return 'invalid-markdown'
   // `maxChars` solo puede *bajar* el techo: sin el clamp, cualquier llamador
   // mandaba `maxChars: 9.999.999` y escribía hasta MAX_BODY_BYTES (1 MiB) en
   // lugar de los 250.000 por defecto.
+  // For encrypted notes the plaintext length cap lives on the client; the
+  // proxy enforces the ciphertext hard cap (600,000 chars) and the envelope shape.
   const requested =
     Number.isInteger(body.maxChars) && body.maxChars > 0 ? body.maxChars : DEFAULT_MAX_MARKDOWN
-  const max = Math.min(requested, HARD_MAX_MARKDOWN)
+  const max = encrypted ? HARD_MAX_MARKDOWN : Math.min(requested, HARD_MAX_MARKDOWN)
   if (body.markdown.length > max) return 'invalid-markdown-length'
-  if (
-    body.title !== undefined &&
-    (typeof body.title !== 'string' || body.title.length > MAX_TITLE_CHARS)
-  ) {
-    return 'invalid-title'
-  }
-  // Los tags se validan por forma (lista acotada), igual que las reglas: el
-  // contenido lo sanea el cliente y las etiquetas de Obsidian aceptan unicode
-  // y mayúsculas, así que un `[a-z0-9/_-]` acá rechazaría tags válidas.
-  if (body.tags !== undefined) {
-    if (!Array.isArray(body.tags) || body.tags.length > MAX_TAGS) return 'invalid-tags'
-    if (body.tags.some((tag) => typeof tag !== 'string' || tag.length > MAX_TAG_CHARS)) {
-      return 'invalid-tags'
+  if (encrypted) {
+    if (!isFmd1Envelope(body.markdown)) return 'invalid-encrypted-markdown'
+    if (body.title !== undefined && body.title !== '') return 'plaintext-title-forbidden'
+    if (body.tags !== undefined && (!Array.isArray(body.tags) || body.tags.length > 0)) {
+      return 'plaintext-tags-forbidden'
     }
+  } else {
+    if (
+      body.title !== undefined &&
+      (typeof body.title !== 'string' || body.title.length > MAX_TITLE_CHARS)
+    ) {
+      return 'invalid-title'
+    }
+    // Los tags se validan por forma (lista acotada), igual que las reglas: el
+    // contenido lo sanea el cliente y las etiquetas de Obsidian aceptan unicode
+    // y mayúsculas, así que un `[a-z0-9/_-]` acá rechazaría tags válidas.
+    if (body.tags !== undefined) {
+      if (!Array.isArray(body.tags) || body.tags.length > MAX_TAGS) return 'invalid-tags'
+      if (body.tags.some((tag) => typeof tag !== 'string' || tag.length > MAX_TAG_CHARS)) {
+        return 'invalid-tags'
+      }
+    }
+  }
+  if (
+    body.encryptedMeta !== undefined &&
+    (!isFmd1Envelope(body.encryptedMeta) || body.encryptedMeta.length > MAX_ENCRYPTED_META_CHARS)
+  ) {
+    return 'invalid-encrypted-meta'
   }
   if (body.version !== undefined && !Number.isInteger(body.version)) return 'invalid-version'
   // Precondición del push del escritorio (docs/proxy.md §2) y CAS de agentes:
@@ -461,7 +500,7 @@ export const MAX_COMPACT_BLOCKS = 400
  * ids que quedaron plegados en él. Solo se borran esos ids, así que un bloque
  * escrito mientras se compactaba no se pierde nunca.
  */
-export function validCompact(payload) {
+export function validCompact(payload, { encrypted = false } = {}) {
   if (!isPlainObject(payload)) return 'invalid-compact'
   const ids = payload.blockIds
   if (!Array.isArray(ids) || ids.length === 0) return 'invalid-block-ids'
@@ -473,7 +512,8 @@ export function validCompact(payload) {
   if (typeof m.snapshot !== 'string' || !m.snapshot || m.snapshot.length > 900_000) {
     return 'invalid-snapshot'
   }
-  if (typeof m.stateVector !== 'string' || !m.stateVector || m.stateVector.length > 4096) {
+  if (encrypted && !isFmd1Envelope(m.snapshot)) return 'invalid-encrypted-snapshot'
+  if (typeof m.stateVector !== 'string' || (!encrypted && !m.stateVector) || m.stateVector.length > 4096) {
     return 'invalid-state-vector'
   }
   if (!Number.isInteger(m.jid) || m.jid < 0) return 'invalid-jid'
@@ -600,9 +640,17 @@ export async function executeNoteOperation(store, input) {
   if (typeof opId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(opId)) {
     return failure(400, 'invalid-op-id')
   }
-  const invalid =
+  const preInvalid =
     kind === 'block' ? validBlock(payload) : kind === 'body' ? validBody(payload) : validCompact(payload)
-  if (invalid) return failure(400, invalid)
+  const deferToEncryptedCheck =
+    (kind === 'compact' &&
+      preInvalid === 'invalid-state-vector' &&
+      payload?.manifest?.stateVector === '') ||
+    (kind === 'body' &&
+      preInvalid === 'invalid-markdown-length' &&
+      isFmd1Envelope(payload?.markdown) &&
+      payload.markdown.length <= HARD_MAX_MARKDOWN)
+  if (preInvalid && !deferToEncryptedCheck) return failure(400, preInvalid)
 
   const day = dayKey(now)
   if (!DAY.test(day)) return failure(500, 'invalid-day')
@@ -629,6 +677,20 @@ export async function executeNoteOperation(store, input) {
         : null
     const acl = effectiveAcl(note, folder)
     if (!canWriteAcl(acl, senderUid)) return failure(403, 'forbidden')
+
+    // Refuse plaintext writes to an encrypted note before idempotency/billing
+    // so a stale web bundle or old CLI can neither corrupt ciphertext nor charge.
+    // Re-run deferred checks here too once `note.encryption` is known.
+    const encrypted = isEncryptedNote(note)
+    if (encrypted || deferToEncryptedCheck) {
+      const checked =
+        kind === 'block'
+          ? validBlock(payload, { encrypted })
+          : kind === 'body'
+            ? validBody(payload, { encrypted })
+            : validCompact(payload, { encrypted })
+      if (checked) return failure(400, checked)
+    }
 
     const payerUid = payerOf(note)
     if (!payerUid) return failure(409, 'note-without-owner')
@@ -877,6 +939,7 @@ export async function executeNoteOperation(store, input) {
       }
       if (payload.title !== undefined) metadata.title = payload.title
       if (payload.tags !== undefined) metadata.tags = payload.tags
+      if (payload.encryptedMeta !== undefined) metadata.encryptedMeta = payload.encryptedMeta
       if (payload.version !== undefined) metadata.version = payload.version
       tx.set(
         docPath.noteBody(noteId),

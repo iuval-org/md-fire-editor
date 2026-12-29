@@ -57,6 +57,8 @@ export const en = {
     titleLabel: 'Note title',
     bodyLabel: 'Note body',
     marginLabel: 'Document record: version {version}, updated {date}',
+    encryptedTitle: 'Encrypted note',
+    encryptedUnavailable: 'Update to open this note.',
   },
   pane: {
     label: 'Note pane',

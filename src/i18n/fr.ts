@@ -77,6 +77,8 @@ export const fr: Messages = {
     titleLabel: 'Titre de la note',
     bodyLabel: 'Corps de la note',
     marginLabel: 'Fiche du document : version {version}, mise à jour le {date}',
+    encryptedTitle: 'Note chiffrée',
+    encryptedUnavailable: 'Mettez à jour pour ouvrir cette note.',
   },
   pane: {
     label: 'Volet de notes',

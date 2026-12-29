@@ -85,6 +85,8 @@ export const de: Messages = {
     titleLabel: 'Titel der Notiz',
     bodyLabel: 'Text der Notiz',
     marginLabel: 'Dokumentstand: Version {version}, aktualisiert {date}',
+    encryptedTitle: 'Verschlüsselte Notiz',
+    encryptedUnavailable: 'Aktualisiere die App, um diese Notiz zu öffnen.',
   },
   pane: {
     label: 'Notizbereich',

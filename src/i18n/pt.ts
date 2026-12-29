@@ -81,6 +81,8 @@ export const pt: Messages = {
     titleLabel: 'Título da nota',
     bodyLabel: 'Corpo da nota',
     marginLabel: 'Registro do documento: versão {version}, atualizado em {date}',
+    encryptedTitle: 'Nota criptografada',
+    encryptedUnavailable: 'Atualize para abrir esta nota.',
   },
   pane: {
     label: 'Painel de notas',
