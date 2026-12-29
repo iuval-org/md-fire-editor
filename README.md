@@ -409,14 +409,24 @@ Verificado el **2026-12-27** en `md-sync-app` (ver `#66` y `docs/encryption-plan
 
 **Quién puede leer Firestore hoy (`md-sync-app`):**
 
+Actualizado el **2026-12-28** al bajar `roles/editor` a menor privilegio (ver `#85`):
+
 | Principal | Rol | Uso / Nota |
 |---|---|---|
 | Cuenta del dueño | `roles/owner` | Dueño del proyecto |
-| Cuenta bot | `roles/editor` | Se mantiene como `roles/editor` por decisión del dueño (pendiente de bajar a menor privilegio cuando corresponda) |
-| Compute Engine default service account | `roles/editor` | Service account por defecto; ejecuta el servicio Cloud Run `firemd-proxy` y el job `firemd-trash-purge` (`southamerica-east1`) |
+| Compute Engine default service account | `roles/datastore.user`, `roles/firebaseauth.admin`, `roles/logging.logWriter` | Ejecuta el servicio Cloud Run `firemd-proxy` y el job `firemd-trash-purge` (`southamerica-east1`). A nivel recurso ya tiene `roles/storage.objectAdmin` sobre el bucket de adjuntos y `roles/secretmanager.secretAccessor` sobre los secretos de Polar (`polar-access-token`, `polar-webhook-secret`). Ya no tiene `roles/editor`. |
 | Firebase Admin SDK service account | `roles/firebase.sdkAdminServiceAgent` | Firebase Admin SDK (también tiene `firebaseappcheck.admin`, `firebaseauth.admin`, `iam.serviceAccountTokenCreator`, `storage.admin`) |
 | Firestore service agent | `roles/firestore.serviceAgent` | Service agent administrado por Google para Firestore |
 | Firebase Rules service agent | `roles/firebaserules.system` | Service agent administrado por Google para evaluar reglas de Firestore |
+
+**Cuenta bot (sin acceso directo a datos de Firestore):**
+
+| Principal | Rol | Uso / Nota |
+|---|---|---|
+| Cuenta bot | `roles/firebasehosting.admin`, `roles/firebaserules.admin`, `roles/datastore.indexAdmin`, `roles/run.admin`, `roles/iam.serviceAccountUser`, `roles/serviceusage.serviceUsageViewer` | Deploys y automatización (Hosting, reglas, índices de Firestore y Cloud Run). Ya no tiene `roles/editor` ni `roles/viewer` (sin `datastore.entities.*` directo). |
+
+Ojo: `roles/run.admin` + `roles/iam.serviceAccountUser` le permiten desplegar y ejecutar cargas en Cloud Run como la
+compute SA, que tiene `roles/datastore.user`; es una vía **indirecta** de lectura de Firestore.
 
 Para volver a revisar permisos y audit logs:
 ```bash
