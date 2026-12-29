@@ -132,8 +132,8 @@ export async function publishDeviceGrantRequest(
   const col = deviceGrantCollection(ownerUid)
   const existing = await db.get(col, deviceId)
   if (existing) {
-    // Only overwrite via delete+create if it's a fresh pairing request.
-    await db.delete(col, deviceId)
+    // Only overwrite via remove+create if it's a fresh pairing request.
+    await db.remove(col, deviceId)
   }
   await db.create(col, deviceId, docData)
   return { ownerUid, deviceId, fingerprint, name: docData.name, kind }

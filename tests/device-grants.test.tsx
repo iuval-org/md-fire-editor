@@ -18,6 +18,7 @@ import {
   saveGrantedKey,
 } from '../agent/device-grant.mjs'
 import { createSecretStore } from '../agent/keychain.mjs'
+import { RestStore } from '../agent/firestore-rest.mjs'
 import { aesKey, randomKey, seal, toB64 } from '../src/lib/fmd1'
 import {
   buildDeviceGrantPayload,
@@ -67,7 +68,7 @@ function makeFakeDb(uid = 'owner-1') {
     async create(col: string, id: string, data: Record<string, unknown>) {
       docs.set(`${col}/${id}`, { id, data: { ...data } })
     },
-    async delete(col: string, id: string) {
+    async remove(col: string, id: string) {
       docs.delete(`${col}/${id}`)
     },
   }
@@ -247,6 +248,60 @@ describe('headless publish & poll flow', () => {
     expect(result.slot).toBe('grant/umk')
     expect(result.storage).toBe('file')
     expect(await loadGrantedKey('grant/umk', store)).toEqual(umkRaw)
+  })
+
+  it('replaces an existing request doc via db.remove() when re-publishing (including RestStore)', async () => {
+    const db = makeFakeDb('owner-1')
+    const firstKey = generateDeviceKeyPair()
+    const secondKey = generateDeviceKeyPair()
+
+    await publishDeviceGrantRequest(db, {
+      ownerUid: 'owner-1',
+      deviceId: 'agent-stable-id',
+      name: 'CI Runner',
+      kind: 'agent',
+      keyPair: firstKey,
+    })
+
+    // Re-publishing with the same deviceId must call remove() and succeed.
+    const republished = await publishDeviceGrantRequest(db, {
+      ownerUid: 'owner-1',
+      deviceId: 'agent-stable-id',
+      name: 'CI Runner',
+      kind: 'agent',
+      keyPair: secondKey,
+    })
+
+    const stored = db.docs.get('deviceGrants/owner-1/requests/agent-stable-id')
+    expect(stored?.data.publicKey).toBe(secondKey.publicKeyB64)
+    expect(stored?.data.fingerprint).toBe(republished.fingerprint)
+    expect(stored?.data.status).toBe('pending')
+
+    // Also exercise the real RestStore surface (which exposes remove(), not delete()).
+    const restStore = new RestStore({ projectId: 'test-proj', token: 'fake-token' })
+    const calls: string[] = []
+    restStore.get = async () => ({ id: 'agent-stable-id', data: { status: 'pending' } })
+    restStore.request = async (url: string, init?: { method?: string }) => {
+      calls.push(`${init?.method ?? 'GET'} ${url}`)
+      return {}
+    }
+    restStore.create = async (col: string, id: string) => {
+      calls.push(`CREATE ${col}/${id}`)
+    }
+
+    await publishDeviceGrantRequest(restStore, {
+      ownerUid: 'owner-1',
+      deviceId: 'agent-stable-id',
+      deviceUid: 'agent-stable-id',
+      name: 'CI Runner',
+      kind: 'agent',
+      keyPair: secondKey,
+    })
+
+    expect(calls).toEqual([
+      `DELETE ${restStore.root}/deviceGrants/owner-1/requests/agent-stable-id`,
+      'CREATE deviceGrants/owner-1/requests/agent-stable-id',
+    ])
   })
 })
 
