@@ -2039,3 +2039,185 @@ describe('encryption keyring', () => {
     await assertFails(setDoc(anonRef, keyringData('anon')))
   })
 })
+
+describe('encrypted notes guards (fmd1)', () => {
+  // Valid minimal fmd1 envelopes: header 0x01 | flags | keyIdLen | keyId | nonce(12) | tag(16)
+  const makeFmd1 = (flags = 0, payloadBytes = 16) => {
+    const buf = Buffer.alloc(3 + 4 + 12 + payloadBytes + 16, 0xab)
+    buf[0] = 1
+    buf[1] = flags
+    buf[2] = 4
+    return buf.toString('base64')
+  }
+
+  const encMeta = () => makeFmd1(0, 64)
+  const encBody = () => makeFmd1(1, 32)
+  const encBlock = () => makeFmd1(0, 24)
+  const encSnapshot = () => makeFmd1(1, 48)
+
+  const encryptedNoteDoc = (overrides: Record<string, unknown> = {}) => {
+    const base = noteDoc({
+      title: '',
+      encryption: { v: 1 },
+      encryptedMeta: encMeta(),
+      ...overrides,
+    })
+    if (!('markdown' in overrides)) delete base.markdown
+    return base
+  }
+
+  it('allows creating an encrypted note with encryptedMeta and empty title/tags', async () => {
+    await assertSucceeds(setDoc(doc(db(OWNER), 'notes', 'e1'), encryptedNoteDoc()))
+    await assertSucceeds(
+      setDoc(doc(db(OWNER), 'notes', 'e2'), encryptedNoteDoc({ tags: [], encryptedMeta: makeFmd1(0, 400) }))
+    )
+  })
+
+  it('rejects plaintext title, tags, or inline markdown on an encrypted note', async () => {
+    await assertFails(
+      setDoc(doc(db(OWNER), 'notes', 'e-title'), encryptedNoteDoc({ title: 'Secret title' }))
+    )
+    await assertFails(
+      setDoc(doc(db(OWNER), 'notes', 'e-tags'), encryptedNoteDoc({ tags: ['secret'] }))
+    )
+    await assertFails(
+      setDoc(doc(db(OWNER), 'notes', 'e-md'), encryptedNoteDoc({ markdown: '# plaintext' }))
+    )
+    await assertFails(
+      setDoc(doc(db(OWNER), 'notes', 'e-meta'), encryptedNoteDoc({ encryptedMeta: 'not-an-envelope' }))
+    )
+  })
+
+  it('accepts encryptedMeta longer than the 300-character plaintext title limit', async () => {
+    const longMeta = makeFmd1(0, 400)
+    expect(longMeta.length).toBeGreaterThan(440)
+    await assertSucceeds(
+      setDoc(doc(db(OWNER), 'notes', 'e-long-meta'), encryptedNoteDoc({ encryptedMeta: longMeta }))
+    )
+  })
+
+  it('refuses removing or altering the encryption mark on update', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'notes', 'e1'), encryptedNoteDoc())
+    })
+
+    await assertFails(updateDoc(doc(db(OWNER), 'notes', 'e1'), { encryption: deleteField() }))
+    await assertFails(updateDoc(doc(db(OWNER), 'notes', 'e1'), { encryption: { v: 2 } }))
+    await assertFails(updateDoc(doc(db(OWNER), 'notes', 'e1'), { title: 'Plaintext title' }))
+    await assertSucceeds(
+      updateDoc(doc(db(OWNER), 'notes', 'e1'), { encryptedMeta: makeFmd1(0, 96), version: 2, updatedAt: ts() })
+    )
+  })
+
+  it('refuses plaintext body, block, manifest, and legacy state writes to an encrypted note', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'notes', 'e1'), encryptedNoteDoc())
+    })
+
+    // Body
+    await assertFails(
+      setDoc(doc(db(OWNER), 'notes', 'e1', 'body', 'main'), {
+        markdown: '# plaintext body',
+        version: 1,
+        updatedAt: ts(),
+      })
+    )
+    await assertSucceeds(
+      setDoc(doc(db(OWNER), 'notes', 'e1', 'body', 'main'), {
+        markdown: encBody(),
+        version: 1,
+        updatedAt: ts(),
+      })
+    )
+
+    // Block
+    await assertFails(
+      setDoc(doc(db(OWNER), 'notes', 'e1', 'updates', 'b1'), {
+        v: 1,
+        jid: 1,
+        hash: '0123456789ab',
+        bytes: 12,
+        data: 'AAECAwQFBgcICQoL',
+        clientId: 42,
+        createdAt: ts(),
+      })
+    )
+    await assertSucceeds(
+      setDoc(doc(db(OWNER), 'notes', 'e1', 'updates', 'b2'), {
+        v: 1,
+        jid: 2,
+        hash: '0123456789ab',
+        bytes: 47,
+        data: encBlock(),
+        clientId: 42,
+        createdAt: ts(),
+      })
+    )
+
+    // Manifest
+    await assertFails(
+      setDoc(doc(db(OWNER), 'notes', 'e1', 'collab', 'manifest'), {
+        epoch: 1,
+        snapshot: 'plaintext-snapshot',
+        stateVector: '',
+        jid: 1,
+        bytes: 18,
+        clientId: 42,
+        updatedAt: ts(),
+      })
+    )
+    await assertSucceeds(
+      setDoc(doc(db(OWNER), 'notes', 'e1', 'collab', 'manifest'), {
+        epoch: 1,
+        snapshot: encSnapshot(),
+        stateVector: '',
+        jid: 1,
+        bytes: 83,
+        clientId: 42,
+        updatedAt: ts(),
+      })
+    )
+
+    // Legacy v1 state rejected on encrypted notes
+    await assertFails(
+      setDoc(doc(db(OWNER), 'notes', 'e1', 'collab', 'state'), {
+        state: encSnapshot(),
+        clientId: 42,
+        updatedAt: ts(),
+      })
+    )
+  })
+
+  it('keeps plaintext notes behaving as before', async () => {
+    await assertSucceeds(setDoc(doc(db(OWNER), 'notes', 'p1'), noteDoc({ title: 'Plain note' })))
+    await assertSucceeds(
+      setDoc(doc(db(OWNER), 'notes', 'p1', 'body', 'main'), {
+        markdown: '# hello plaintext',
+        version: 1,
+        updatedAt: ts(),
+      })
+    )
+    await assertSucceeds(
+      setDoc(doc(db(OWNER), 'notes', 'p1', 'updates', 'b1'), {
+        v: 1,
+        jid: 1,
+        hash: '0123456789ab',
+        bytes: 12,
+        data: 'AAECAwQFBgcICQoL',
+        clientId: 42,
+        createdAt: ts(),
+      })
+    )
+    await assertSucceeds(
+      setDoc(doc(db(OWNER), 'notes', 'p1', 'collab', 'manifest'), {
+        epoch: 1,
+        snapshot: 'plain-base64-snap',
+        stateVector: 'sv1',
+        jid: 1,
+        bytes: 12,
+        clientId: 42,
+        updatedAt: ts(),
+      })
+    )
+  })
+})

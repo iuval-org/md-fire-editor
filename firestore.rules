@@ -232,6 +232,39 @@ service cloud.firestore {
         .hasOnly(['name', 'tags', 'sort', 'order', 'updatedAt']);
     }
 
+    // ---------- encryption (fmd1) ----------
+    // Base64 encoding of the fmd1 envelope header:
+    //   version(1)=0x01 | flags(1)∈{0,1} | keyIdLen(1)∈[1..255] | keyId | nonce(12) | ciphertext+tag(>=16)
+    // Minimum decoded length is 32 bytes (44 base64 chars); prefix is always `AQ[A-H]`.
+    function isFmd1(v) {
+      return isString(v)
+        && v.size() >= 44
+        && v.matches('^AQ[A-H][A-Za-z0-9+/]+={0,2}$');
+    }
+
+    function isEncrypted(note) {
+      return note.keys().hasAny(['encryption'])
+        && note.encryption is map
+        && note.encryption.keys().hasOnly(['v'])
+        && note.encryption.v == 1;
+    }
+
+    function validEncryption(d) {
+      return !d.keys().hasAny(['encryption']) || isEncrypted(d);
+    }
+
+    function validEncryptedMeta(d) {
+      return !d.keys().hasAny(['encryptedMeta'])
+        || (isFmd1(d.encryptedMeta) && d.encryptedMeta.size() <= 8192);
+    }
+
+    // Once a note is marked encrypted, normal client updates cannot strip or
+    // alter the mark (only the dedicated conversion flow may do so).
+    function encryptionUnchanged(current, next) {
+      return !isEncrypted(current)
+        || (isEncrypted(next) && next.encryption == current.encryption);
+    }
+
     // ---------- notes ----------
 
     // Bodies live in notes/{id}/body/main; `markdown` stays optional on the note
@@ -240,7 +273,7 @@ service cloud.firestore {
       return d.keys().hasOnly([
           'ownerId', 'folderId', 'aclSource', 'memberIds', 'roles', 'access',
           'title', 'markdown', 'markdownBytes', 'tags', 'order', 'version', 'kind',
-          'deletedAt', 'createdAt', 'updatedAt'
+          'encryption', 'encryptedMeta', 'deletedAt', 'createdAt', 'updatedAt'
         ])
         // A canvas stores JSON Canvas in the same body field; the kind decides
         // how the client renders it. Absent on notes written before canvases.
@@ -251,8 +284,17 @@ service cloud.firestore {
         && (!d.keys().hasAny(['folderId']) || d.folderId == null || isString(d.folderId))
         && (!d.keys().hasAny(['aclSource']) || d.aclSource in ['own', 'folder'])
         && validAcl(d)
+        && validEncryption(d)
+        && validEncryptedMeta(d)
         && isString(d.title)
         && d.title.size() <= 300
+        // Encrypted notes must carry no plaintext title, tags or inline markdown;
+        // title and tags travel in `encryptedMeta` instead.
+        && (!isEncrypted(d) || (
+          d.title == ''
+          && (!d.keys().hasAny(['tags']) || d.tags.size() == 0)
+          && !d.keys().hasAny(['markdown'])
+        ))
         // Only legacy notes carry the body here. The cap is in bytes and the
         // client caps at 250.000 characters, which is more than 250.000 bytes
         // once the text has accents.
@@ -278,7 +320,7 @@ service cloud.firestore {
 
     function contentOnlyChange() {
       return request.resource.data.diff(resource.data).affectedKeys()
-        .hasOnly(['title', 'markdown', 'markdownBytes', 'tags', 'order', 'updatedAt', 'version']);
+        .hasOnly(['title', 'markdown', 'markdownBytes', 'tags', 'encryptedMeta', 'order', 'updatedAt', 'version']);
     }
 
     // In Trash a note is read-only until it is restored: anything written there
@@ -296,7 +338,7 @@ service cloud.firestore {
     function contentUntouchedInTrash(current, next) {
       return !inTrash(current) || !inTrash(next)
         || !next.diff(current).affectedKeys()
-          .hasAny(['title', 'markdown', 'markdownBytes', 'tags', 'version']);
+          .hasAny(['title', 'markdown', 'markdownBytes', 'tags', 'encryptedMeta', 'version']);
     }
 
     function ownershipUnchanged(current, next) {
@@ -340,6 +382,7 @@ service cloud.firestore {
       allow update: if resource != null
         && validNote(request.resource.data)
         && ownershipUnchanged(resource.data, request.resource.data)
+        && encryptionUnchanged(resource.data, request.resource.data)
         && contentUntouchedInTrash(resource.data, request.resource.data)
         // An inheriting note copies its folder's list, and the cap was already
         // applied there: a note may still move into a grandfathered folder.
@@ -411,6 +454,14 @@ service cloud.firestore {
       return inTrash(getAfter(/databases/$(database)/documents/notes/$(noteId)).data);
     }
 
+    function noteEncrypted(noteId) {
+      return isEncrypted(get(/databases/$(database)/documents/notes/$(noteId)).data);
+    }
+
+    function noteEncryptedAfter(noteId) {
+      return isEncrypted(getAfter(/databases/$(database)/documents/notes/$(noteId)).data);
+    }
+
     // The note body: one document, same ACL as the note it belongs to.
     match /notes/{noteId}/body/{docId} {
       allow read: if canRead(noteAcl(noteId));
@@ -420,13 +471,15 @@ service cloud.firestore {
       allow create: if canWrite(noteAclAfter(noteId))
         && !noteInTrashAfter(noteId)
         && docId == 'main'
-        && validBody(request.resource.data);
+        && validBody(request.resource.data)
+        && (!noteEncryptedAfter(noteId) || isFmd1(request.resource.data.markdown));
 
       allow update: if !proxyEnforced()
         && canWrite(noteAclAfter(noteId))
         && !noteInTrashAfter(noteId)
         && docId == 'main'
-        && validBody(request.resource.data);
+        && validBody(request.resource.data)
+        && (!noteEncryptedAfter(noteId) || isFmd1(request.resource.data.markdown));
 
       // Deleting a note removes its body; writers may also drop it explicitly.
       allow delete: if canWrite(noteAcl(noteId));
@@ -453,6 +506,7 @@ service cloud.firestore {
         && request.resource.data.bytes <= 500000
         && request.resource.data.data is string
         && request.resource.data.data.size() <= 620000
+        && (!noteEncrypted(noteId) || isFmd1(request.resource.data.data))
         && request.resource.data.clientId is int
         && isTimestamp(request.resource.data.createdAt);
 
@@ -475,6 +529,7 @@ service cloud.firestore {
         && request.resource.data.epoch == 1
         && isString(request.resource.data.snapshot)
         && request.resource.data.snapshot.size() <= 900000
+        && (!noteEncrypted(noteId) || isFmd1(request.resource.data.snapshot))
         && isString(request.resource.data.stateVector)
         && request.resource.data.stateVector.size() <= 4096
         && request.resource.data.jid is int
@@ -491,6 +546,7 @@ service cloud.firestore {
 
       allow create, update: if canWrite(noteAcl(noteId))
         && !noteInTrash(noteId)
+        && !noteEncrypted(noteId)
         && request.resource.data.keys().hasOnly(['state', 'clientId', 'updatedAt'])
         && isString(request.resource.data.state)
         && request.resource.data.state.size() <= 700000
