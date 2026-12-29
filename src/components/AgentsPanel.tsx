@@ -4,8 +4,11 @@ import { roleLabel, type Folder, type Role } from '../lib/notes'
 import { cleanAgentName, MAX_AGENT_NAME, type Agent } from '../lib/agents'
 import { AGENT_GUIDE_URL, AGENT_PROMPT } from '../lib/agentPrompt'
 import { t, useT } from '../i18n/index.ts'
+import { DeviceGrantsPanel } from './DeviceGrantsPanel'
 
 interface AgentsPanelProps {
+  /** Owner uid used to subscribe to pending headless device grants. */
+  uid?: string
   agents: Agent[]
   /** Error del listener de Firestore, si la lista no se pudo leer. */
   error?: string | null
@@ -35,7 +38,7 @@ function since(date: Date | null): string {
  * El pareado por uid sigue disponible para el modo `login --agent`, que crea
  * una cuenta anónima aparte en vez de usar la tuya.
  */
-export function AgentsPanel({ agents, error: listError, folders, onRename, onLink }: AgentsPanelProps) {
+export function AgentsPanel({ uid: ownerUid, agents, error: listError, folders, onRename, onLink }: AgentsPanelProps) {
   const t = useT()
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
@@ -146,6 +149,8 @@ export function AgentsPanel({ agents, error: listError, folders, onRename, onLin
           {t('agents.listError', { message: listError })}
         </p>
       )}
+
+      {ownerUid && <DeviceGrantsPanel uid={ownerUid} folders={folders} />}
 
       {agents.length === 0 ? (
         <p className="hint">

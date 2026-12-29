@@ -3023,6 +3023,7 @@ function AppTree() {
             hint: t('settings.hints.agents'),
             content: (
               <AgentsPanel
+                uid={viewer.uid}
                 agents={agents}
                 error={agentsError}
                 folders={folders}
