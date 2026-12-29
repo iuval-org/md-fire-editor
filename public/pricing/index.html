@@ -49,493 +49,315 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content="https://firemd.app/og-image.png" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <style>
-      @font-face {
-        font-family: "Inter";
-        font-style: normal;
-        font-weight: 100 900;
-        font-display: swap;
-        src: url("/fonts/inter-latin-var.woff2") format("woff2");
-      }
-      :root {
-        color-scheme: light dark;
-        --bg: #ffffff;
-        --page: #ffffff;
-        --text: #22222a;
-        --muted: #5c5c66;
-        --border: #e3e3e6;
-        --accent: #6f5ce0;
-        --accent-solid: #6f5ce0;
-        --accent-ink: #5646c4;
-        --tint: #f4f2ff;
-        --radius: 10px;
-        font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --bg: #1e1e1e;
-          --page: #181818;
-          --text: #dadada;
-          --muted: #a8a8a8;
-          --border: #3a3a3a;
-          --accent: #8b7cf8;
-          --accent-solid: #7566d9;
-          --accent-ink: #c3b9ff;
-          --tint: #262232;
-        }
-      }
-      * { box-sizing: border-box; }
-      html { scroll-behavior: smooth; }
-      body {
-        margin: 0;
-        background: var(--bg);
-        color: var(--text);
-        font-size: 16px;
-        line-height: 1.6;
-        -webkit-font-smoothing: antialiased;
-      }
-      a { color: var(--accent-ink); text-underline-offset: 3px; }
-      a:hover { text-decoration-thickness: 2px; }
-      .wrap { width: min(100% - 40px, 960px); margin: 0 auto; }
-      header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 16px;
-        padding: 20px 0;
-        border-bottom: 1px solid var(--border);
-      }
-      .brand {
-        display: inline-flex;
-        align-items: center;
-        gap: 10px;
-        font-weight: 650;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-        font-size: 13px;
-        color: var(--text);
-        text-decoration: none;
-      }
-      .brand img { width: 22px; height: 22px; display: block; }
-      .button {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        min-height: 38px;
-        padding: 8px 16px;
-        border-radius: var(--radius);
-        background: var(--accent-solid);
-        color: #fff;
-        font-weight: 550;
-        text-decoration: none;
-        border: 1px solid transparent;
-      }
-      .button:hover { filter: brightness(0.94); }
-      .button.secondary {
-        background: transparent;
-        color: var(--text);
-        border-color: var(--border);
-      }
-      main { padding: 56px 0 72px; }
-      .eyebrow {
-        color: var(--muted);
-        font-size: 12px;
-        font-weight: 650;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        margin: 0 0 14px;
-      }
-      h1 {
-        font-size: clamp(32px, 6vw, 52px);
-        line-height: 1.08;
-        letter-spacing: -0.03em;
-        margin: 0 0 18px;
-        text-wrap: balance;
-        max-width: 18ch;
-      }
-      .lede {
-        font-size: clamp(17px, 2.4vw, 20px);
-        color: var(--muted);
-        max-width: 62ch;
-        margin: 0 0 28px;
-      }
-      .actions { display: flex; flex-wrap: wrap; gap: 12px; }
-      section { margin-top: 64px; }
-      h2 {
-        font-size: clamp(22px, 3.4vw, 30px);
-        letter-spacing: -0.02em;
-        line-height: 1.2;
-        margin: 0 0 10px;
-      }
-      .section-lede { color: var(--muted); margin: 0 0 24px; max-width: 62ch; }
-      .pillars {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-        gap: 14px;
-        margin-top: 22px;
-      }
-      .card {
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 20px;
-        background: var(--page);
-      }
-      .card h3 { margin: 0 0 8px; font-size: 16px; letter-spacing: -0.01em; }
-      .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
-      .plans {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-        gap: 14px;
-        margin-top: 22px;
-      }
-      .plan {
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 22px;
-        background: var(--page);
-      }
-      .plan.featured { border-color: var(--accent); background: var(--tint); }
-      .plan .label {
-        font-size: 12px;
-        font-weight: 650;
-        letter-spacing: 0.1em;
-        text-transform: uppercase;
-        color: var(--muted);
-        margin: 0 0 8px;
-      }
-      .plan .price { font-size: 30px; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 4px; }
-      .plan .price small { font-size: 14px; font-weight: 500; color: var(--muted); }
-      .plan ul { margin: 14px 0 0; padding-left: 18px; color: var(--muted); font-size: 14.5px; }
-      .plan li { margin: 6px 0; }
-      .note {
-        margin-top: 16px;
-        padding: 14px 16px;
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        color: var(--muted);
-        font-size: 14px;
-      }
-      .faq { margin-top: 22px; border-top: 1px solid var(--border); }
-      .faq details { border-bottom: 1px solid var(--border); padding: 16px 0; }
-      .faq summary { cursor: pointer; font-weight: 600; }
-      .faq p { color: var(--muted); margin: 10px 0 0; }
-      footer {
-        border-top: 1px solid var(--border);
-        padding: 28px 0 40px;
-        color: var(--muted);
-        font-size: 13.5px;
-        display: flex;
-        flex-wrap: wrap;
-        gap: 12px 22px;
-        align-items: center;
-        justify-content: space-between;
-      }
-      footer nav { display: flex; flex-wrap: wrap; gap: 12px 18px; }
-      code {
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 0.92em;
-        background: var(--tint);
-        padding: 1px 5px;
-        border-radius: 4px;
-      }
-      @media (max-width: 560px) {
-        main { padding: 40px 0 56px; }
-        section { margin-top: 48px; }
-        .actions .button { flex: 1 1 auto; justify-content: center; }
-      }
-    
-      /* ---------- tariff table ---------- */
-      .tariff {
-        width: 100%;
-        border-collapse: collapse;
-        margin: 14px 0 10px;
-        font-size: 14.5px;
-      }
-      .tariff caption {
-        text-align: left;
-        color: var(--muted);
-        font-size: 13px;
-        padding-bottom: 8px;
-      }
-      .tariff th,
-      .tariff td {
-        text-align: left;
-        padding: 9px 12px;
-        border-bottom: 1px solid var(--border);
-        vertical-align: top;
-      }
-      .tariff th {
-        font-weight: 600;
-      }
-      .tariff td:last-child,
-      .tariff th:last-child {
-        text-align: right;
-        white-space: nowrap;
-        font-variant-numeric: tabular-nums;
-      }
-      .tariff tr:last-child td {
-        border-bottom: none;
-      }
-      .tariff-scroll {
-        overflow-x: auto;
-      }
-    </style>
+    <link rel="preload" href="/site/firemd-display.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/site/site.css" />
   </head>
   <body>
-    <div class="wrap">
-      <header>
-        <a class="brand" href="/">
-          <img src="/favicon.svg" alt="" width="22" height="22" />
-          FireMD
-        </a>
-        <a class="button" href="/">Open the editor</a>
-      </header>
-
-      <main>
-        <p class="eyebrow">Pricing</p>
-        <h1>Write in Markdown. Share without friction.</h1>
-        <p class="lede">
-          A collaborative Markdown editor with folders, per-folder permissions and direct access for
-          AI agents through a CLI and an MCP server. No subscription: a free daily quota, and a
-          prepaid balance only when you need more.
-        </p>
-        <div class="actions">
-          <a class="button" href="/">Start writing</a>
-          <a class="button secondary" href="#pricing">See pricing</a>
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="flame">
+      <header class="top">
+        <div class="wrap">
+          <a class="brand" href="/info/">FireMD</a>
+          <nav aria-label="Site">
+            <a href="/info/">What it is</a>
+            <a href="/pricing/" aria-current="page">Pricing</a>
+            <a href="/downloads/">Apps</a>
+            <a href="/agent.md">Agent guide</a>
+          </nav>
+          <a class="button" href="/">Open the editor</a>
         </div>
-
-        <section id="what">
-          <h2>What FireMD is</h2>
-          <p class="section-lede">
-            A notes editor that treats Markdown as the real format, not as a preview. Four things it
-            does well:
-          </p>
-          <div class="pillars">
-            <div class="card">
-              <h3>Simultaneous editing</h3>
-              <p>
-                A CRDT over Firestore with compaction and remote cursors. Two people in the same
-                paragraph do not overwrite each other.
-              </p>
-            </div>
-            <div class="card">
-              <h3>Real permissions</h3>
-              <p>
-                Owner, Can edit and Read only, per note and per folder. Revoking access cuts it
-                immediately.
-              </p>
-            </div>
-            <div class="card">
-              <h3>Built for agents</h3>
-              <p>
-                Plain-text output, atomic edits guarded by an
-                <code>etag</code>, and its own identity with the minimum permissions you grant.
-              </p>
-            </div>
-            <div class="card">
-              <h3>Offline and installable</h3>
-              <p>
-                Works as an app. The persistent Firestore cache keeps what you have read and queues
-                writes until the connection returns.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        <section id="pricing">
-          <h2>Free every day, prepaid when you need more</h2>
-          <p class="section-lede">
-            Nothing expires as a trial and no card is required to start. The free quota renews every
-            day at 00:00 UTC. The prepaid balance covers usage above the free quota, yours and
-            your agents', and it is only used when you cross it.
-          </p>
-          <div class="plans">
-            <div class="plan featured">
-              <p class="label">Free</p>
-              <p class="price">$0<span class="pricesmall"> / day</span></p>
-              <ul class="planul">
-                <li>100 MB of storage</li>
-                <li>6,000 writing actions and 700 agent operations per day</li>
-                <li>Up to 5 people per note or folder, you included</li>
-                <li>Shared editing that merges as you type, without live cursors</li>
-                <li>Folders and per-note, per-folder permissions</li>
-                <li>CLI and MCP server</li>
-                <li>Export your vault whenever you want</li>
-              </ul>
-            </div>
-            <div class="plan">
-              <p class="label">Prepaid balance</p>
-              <p class="price">$5–$100<span class="pricesmall"> per top-up</span></p>
-              <ul class="planul">
-                <li>Live cursors and presence while you have a balance</li>
-                <li>Packs of $5 and $20, up to $100 per purchase</li>
-                <li>Charged per unit at the published prices below</li>
-                <li>Only the usage above the free quota is charged</li>
-                <li>A warning when the balance drops under $1.00</li>
-                <li>Balance and estimated cost visible in the app</li>
-                <li>Unused credit expires 24 months after purchase</li>
-                <li>Non-transferable, no cash value</li>
-              </ul>
-            </div>
-          </div>
-          <p class="note">
-            A day with no usage above the free quota costs $0.
-          </p>
-        </section>
-
-        <section id="tariff">
-          <h2>Published prices</h2>
-          <p class="section-lede">
-            Every unit below is measured by our own backend from the cloud operations the app
-            performs. Prices are cost-plus and public; the free daily quota is applied first and the
-            prepaid balance covers only what is left.
-          </p>
-          <div class="tariff-scroll">
-            <table class="tariff">
-              <caption>Prices in US dollars, per unit consumed.</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Unit</th>
-                  <th scope="col">What it covers</th>
-                  <th scope="col">Price</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>Writes</td>
-                  <td>Each sync block, each note save, each presence heartbeat</td>
-                  <td>$0.50 / 100,000</td>
-                </tr>
-                <tr>
-                  <td>Reads</td>
-                  <td>Opening a note, and each update delivered by the listener</td>
-                  <td>$0.30 / 100,000</td>
-                </tr>
-                <tr>
-                  <td>Deletes</td>
-                  <td>Sync-log compaction and note deletion</td>
-                  <td>$0.10 / 100,000</td>
-                </tr>
-                <tr>
-                  <td>Storage</td>
-                  <td>Notes and canvases, including point-in-time recovery and backups</td>
-                  <td>$0.60 / GB-month</td>
-                </tr>
-                <tr>
-                  <td>Transfer</td>
-                  <td>Data sent to your browser</td>
-                  <td>$0.20 / GB</td>
-                </tr>
-                <tr>
-                  <td>Agent operations</td>
-                  <td>Charged per operation performed, not per command</td>
-                  <td>$0.50 / 100,000</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p class="note">
-            Example: 100,000 extra writes cost $0.50. A note of 20 KB kept for a month costs about
-            $0.01 of storage.
-          </p>
-        </section>
-
-        <section id="billing">
-          <h2>How paying works</h2>
-          <ul class="planul">
-            <li>
-              <strong>Card payments are handled by Polar</strong>, the merchant of record for every
-              purchase. Polar processes the payment, issues the receipt and handles sales tax and
-              VAT at checkout.
-            </li>
-            <li>
-              <strong>Nothing is charged automatically.</strong> You add credit and usage is
-              deducted from it. There is no subscription and no automatic top-up.
-            </li>
-            <li>
-              <strong>When the balance runs out</strong> you are back on the free tier: live cursors
-              and anything above the free quota stop until you add credit or the quota renews.
-              Nothing is deleted: reading, export and everything you wrote stay exactly where they
-              are.
-            </li>
-            <li>
-              <strong>Unused credit is refundable</strong> within 14 days of purchase. After that it
-              stays on the balance until it expires, 24 months after purchase.
-            </li>
-            <li>
-              <strong>The balance cannot leave the product.</strong> It pays for usage inside FireMD
-              only: it cannot be withdrawn, transferred to another account, gifted or resold.
-            </li>
-            <li>
-              <strong>No discount codes</strong> are accepted at checkout, so the amount charged is
-              always the pack you chose.
-            </li>
-          </ul>
-        </section>
-
-        <section id="faq" class="faq">
-          <h2>Questions</h2>
-
-          <details class="faqdetails">
-            <summary class="faqsummary">What happens to what I write before signing in?</summary>
-            <p class="faqp">
-              It stays in your browser. When you sign in with Google we offer to save it to your
-              account; if you do not, the draft stays in this browser until you discard it.
-            </p>
-          </details>
-
-          <details class="faqdetails">
-            <summary class="faqsummary">How is a credit used?</summary>
-            <p class="faqp">
-              One balance, one price list. Usage above the free daily quota is deducted at the
-              published unit prices; a day under the quota costs nothing. The app shows the balance
-              and the estimated cost as you go.
-            </p>
-          </details>
-
-          <details class="faqdetails">
-            <summary class="faqsummary">How do I revoke someone's access?</summary>
-            <p class="faqp">
-              From the share panel of the note or the folder. The cut is immediate: the security
-              rules stop accepting writes from that person.
-            </p>
-          </details>
-
-          <details class="faqdetails">
-            <summary class="faqsummary">How does the CLI and MCP server work?</summary>
-            <p class="faqp">
-              The CLI returns plain text and edits with an <code>etag</code> so it never overwrites
-              someone else's change. The full guide is in <a href="/agent.md">agent.md</a>.
-            </p>
-          </details>
-
-          <details class="faqdetails">
-            <summary class="faqsummary">How do I control my spending?</summary>
-            <p class="faqp">
-              The free quota renews every day and the
-              prepaid balance only moves when you buy a pack: the app warns you when it drops under
-              $1.00. Nothing is charged without a purchase you made.
-            </p>
-          </details>
-
-          <details class="faqdetails">
-            <summary class="faqsummary">Can I export my vault?</summary>
-            <p class="faqp">
-              Yes. The app exports your notes as Markdown with their folder structure. The format
-              stays Markdown, never a proprietary one.
-            </p>
-          </details>
-        </section>
-
-        <footer>
-          <p>FireMD, collaborative Markdown notes.</p>
-          <p>
-            <a href="/">Editor</a> · <a href="/terms/">Terms</a> ·
-            <a href="/privacy/">Privacy</a> · <a href="/refund/">Refunds</a> ·
-            <a href="/downloads/">Apps</a> · <a href="/agent.md">Agents (CLI/MCP)</a> · <a href="/llms.txt">llms.txt</a>
-          </p>
-        </footer>
-      </main>
+      </header>
     </div>
+    <main id="main">
+      <section class="hero flame">
+        <div class="wrap split">
+          <div>
+            <h1>Free every&nbsp;day.<br />Pay only for&nbsp;extra.</h1>
+            <p class="lede">
+              There is no subscription. You get a daily quota that covers ordinary writing, and a
+              prepaid balance only when you or your agents need more.
+            </p>
+            <div class="actions">
+              <a class="button" href="/">Start writing</a>
+              <span>No card required.</span>
+            </div>
+          </div>
+          <form
+            class="sheet estimate"
+            id="estimate"
+            data-free-writes="6000"
+            data-free-agent="700"
+            data-free-mb="100"
+            data-price-writes="0.5"
+            data-price-agent="0.5"
+            data-price-gb="0.6"
+            data-pack="5"
+            data-expiry-months="24"
+          >
+            <h2>Estimate a month</h2>
+            <output class="estimate-total" id="estimate-total" for="est-writes est-agent est-storage">$0.00</output>
+            <p class="estimate-say" id="estimate-say">for 30 days like this. It all fits in the free quota.</p>
+            <div class="field">
+              <label for="est-writes">Writing actions <output for="est-writes">4,000 a day</output></label>
+              <input id="est-writes" type="range" min="0" max="40000" step="500" value="4000" />
+            </div>
+            <div class="field">
+              <label for="est-agent">Agent operations <output for="est-agent">400 a day</output></label>
+              <input id="est-agent" type="range" min="0" max="5000" step="50" value="400" />
+            </div>
+            <div class="field">
+              <label for="est-storage">Storage <output for="est-storage">50 MB</output></label>
+              <input id="est-storage" type="range" min="0" max="1000" step="10" value="50" />
+            </div>
+            <p class="key">
+              <span style="--swatch: var(--ink-solid)">Free quota</span>
+              <span style="--swatch: var(--flame)">Paid from the balance</span>
+            </p>
+          </form>
+        </div>
+      </section>
+
+      <section class="room room--open" id="pricing">
+        <div class="wrap room-head">
+          <h2>Two ways to use it, one account</h2>
+          <p class="soft">
+            Nothing expires as a trial. The free quota renews every day at 00:00 UTC, and the balance
+            covers only the usage above it, yours and your agents'.
+          </p>
+        </div>
+        <div class="plans">
+          <div class="plan">
+            <h3>Free</h3>
+            <p class="price">$0<span> / day</span></p>
+            <ul class="dash">
+              <li>100 MB of storage</li>
+              <li>6,000 writing actions and 700 agent operations per day</li>
+              <li>Up to 5 people per note or folder, you included</li>
+              <li>Shared editing that merges as you type, without live cursors</li>
+              <li>Folders and per-note, per-folder permissions</li>
+              <li>CLI and MCP server</li>
+              <li>Export your vault whenever you want</li>
+            </ul>
+          </div>
+          <div class="plan room--ink">
+            <h3>Prepaid balance</h3>
+            <p class="price">$5–$100<span> per top-up</span></p>
+            <ul class="dash">
+              <li>Live cursors and presence while you have a balance</li>
+              <li>Packs of $5 and $20, up to $100 per purchase</li>
+              <li>Only the usage above the free quota is charged</li>
+              <li>Balance and estimated cost visible in the app</li>
+              <li>A warning when the balance drops under $1.00</li>
+              <li>Unused credit expires 24 months after purchase</li>
+              <li>Non-transferable, no cash value</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="room" id="tariff">
+        <div class="wrap">
+          <div class="room-head">
+            <h2>Every price we charge</h2>
+            <p class="soft">
+              Our own backend measures each unit from the cloud operations the app performs. Prices are
+              cost-plus and public. The estimate above leaves out reads, deletes and transfer.
+            </p>
+          </div>
+          <table class="tariff prices">
+            <caption>Prices in US dollars, per unit consumed.</caption>
+            <thead>
+              <tr>
+                <th scope="col">Unit</th>
+                <th scope="col">What it covers</th>
+                <th scope="col" class="num">Price</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Writes</th>
+                <td>Each sync block, each note save, each presence heartbeat</td>
+                <td class="num">$0.50 / 100,000</td>
+              </tr>
+              <tr>
+                <th scope="row">Reads</th>
+                <td>Opening a note, and each update delivered by the listener</td>
+                <td class="num">$0.30 / 100,000</td>
+              </tr>
+              <tr>
+                <th scope="row">Deletes</th>
+                <td>Sync-log compaction and note deletion</td>
+                <td class="num">$0.10 / 100,000</td>
+              </tr>
+              <tr>
+                <th scope="row">Storage</th>
+                <td>Notes and canvases, including point-in-time recovery and backups</td>
+                <td class="num">$0.60 / GB-month</td>
+              </tr>
+              <tr>
+                <th scope="row">Transfer</th>
+                <td>Data sent to your browser</td>
+                <td class="num">$0.20 / GB</td>
+              </tr>
+              <tr>
+                <th scope="row">Agent operations</th>
+                <td>Charged per operation performed, not per command</td>
+                <td class="num">$0.50 / 100,000</td>
+              </tr>
+            </tbody>
+          </table>
+          <p>
+            For scale: 100,000 extra writes cost $0.50, and keeping one extra GB for a month costs
+            $0.60.
+          </p>
+        </div>
+      </section>
+
+      <section class="room room--recess" id="billing">
+        <div class="wrap">
+          <h2>How paying works</h2>
+          <dl class="facts facts--grid">
+            <div>
+              <dt>Nothing is charged automatically</dt>
+              <dd>
+                You add credit and usage is deducted from it. There is no subscription and no automatic
+                top-up.
+              </dd>
+            </div>
+            <div>
+              <dt>Card payments are handled by Polar</dt>
+              <dd>
+                Polar is the merchant of record for every purchase. It processes the payment, issues the
+                receipt and handles sales tax and VAT at checkout.
+              </dd>
+            </div>
+            <div>
+              <dt>When the balance runs out</dt>
+              <dd>
+                You are back on the free tier: live cursors and anything above the free quota stop until
+                you add credit or the quota renews. Nothing is deleted:
+                reading, export and everything you wrote stay exactly where they are.
+              </dd>
+            </div>
+            <div>
+              <dt>Unused credit is refundable</dt>
+              <dd>
+                You can ask for it back within 14 days of purchase. After that it stays on the balance until it
+                expires, 24 months after purchase. The <a href="/refund/">refund policy</a> has the steps.
+              </dd>
+            </div>
+            <div>
+              <dt>The balance stays inside FireMD</dt>
+              <dd>
+                It pays for usage here only: it cannot be withdrawn, transferred to another account,
+                gifted or resold.
+              </dd>
+            </div>
+            <div>
+              <dt>No discount codes</dt>
+              <dd>Checkout accepts none, so the amount charged is always the pack you chose.</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="room" id="faq">
+        <div class="wrap side">
+          <h2>Questions</h2>
+          <div class="faq">
+            <details>
+              <summary>What happens to what I write before signing in?</summary>
+              <p>
+                It stays in your browser. When you sign in with Google we offer to save it to your
+                account; if you do not, the draft stays in this browser until you discard it.
+              </p>
+            </details>
+
+            <details>
+              <summary>How is a credit used?</summary>
+              <p>
+                One balance, one price list. Usage above the free daily quota is deducted at the
+                published unit prices; a day under the quota costs nothing. The app shows the balance
+                and the estimated cost as you go.
+              </p>
+            </details>
+
+            <details>
+              <summary>How do I revoke someone's access?</summary>
+              <p>
+                From the share panel of the note or the folder. The cut is immediate: the security
+                rules stop accepting writes from that person.
+              </p>
+            </details>
+
+            <details>
+              <summary>How does the CLI and MCP server work?</summary>
+              <p>
+                The CLI returns plain text and edits with an <code>etag</code> so it never overwrites
+                someone else's change. The full guide is in <a href="/agent.md">agent.md</a>.
+              </p>
+            </details>
+
+            <details>
+              <summary>How do I control my spending?</summary>
+              <p>
+                The free quota renews every day and the
+                prepaid balance only moves when you buy a pack: the app warns you when it drops under
+                $1.00. Nothing is charged without a purchase you made.
+              </p>
+            </details>
+
+            <details>
+              <summary>Can I export my vault?</summary>
+              <p>
+                Yes. The app exports your notes as Markdown with their folder structure. The format
+                stays Markdown, never a proprietary one.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="foot flame">
+      <div class="wrap">
+        <h2>Start on the free quota.</h2>
+        <a class="button" href="/">Open the editor</a>
+        <nav class="foot-links" aria-label="Footer">
+          <ul>
+            <li><a href="/">Editor</a></li>
+            <li><a href="/info/">What it is</a></li>
+            <li><a href="/pricing/">Pricing</a></li>
+            <li><a href="/downloads/">Apps</a></li>
+          </ul>
+          <ul>
+            <li><a href="/agent.md">Agent guide (CLI, MCP)</a></li>
+            <li><a href="/llms.txt">llms.txt</a></li>
+          </ul>
+          <ul>
+            <li><a href="/terms/">Terms</a></li>
+            <li><a href="/privacy/">Privacy</a></li>
+            <li><a href="/refund/">Refunds</a></li>
+          </ul>
+        </nav>
+        <p class="foot-about">
+          FireMD, a shared Markdown workspace for people and AI agents. Contact:
+          <a href="mailto:iuvalgoldansky@gmail.com">iuvalgoldansky@gmail.com</a>
+        </p>
+      </div>
+      <svg class="ember" data-reveal viewBox="40 0 450 500" aria-hidden="true" focusable="false">
+        <g class="blaze">
+          <path pathLength="1" d="M 132 480 C 116 462, 104 444, 95 425 C 83 404, 74 382, 69 362 C 66 340, 63 320, 63 300 C 64 278, 71 246, 86 220 C 98 202, 114 178, 134 152 C 139 172, 142 194, 145 214 C 148 228, 156 240, 168 246 C 173 235, 175 221, 175 206 C 174 190, 176 172, 182 158 C 189 141, 199 128, 209 116 C 220 104, 231 88, 238 72 C 242 60, 244 44, 246 22 C 258 26, 268 32, 276 44 C 290 62, 308 72, 320 88 C 326 104, 334 118, 340 138 C 344 154, 346 170, 347 186 C 348 196, 352 204, 356 200 C 366 190, 377 172, 384 154 L 392 142 C 407 154, 420 172, 431 190 C 437 210, 444 232, 446 256 C 447 274, 447 290, 447 302" />
+          <path class="tongue" pathLength="1" d="M 253 196 C 249 212, 244 226, 236 240 C 227 256, 211 270, 195 281 C 180 291, 165 305, 156 322 C 149 338, 148 356, 150 374 C 152 394, 156 412, 161 430 C 165 444, 169 456, 173 466" />
+        </g>
+        <g>
+          <path pathLength="1" d="M 144 480 L 340 480 L 470 306 L 260 306 Z" />
+          <path class="line" pathLength="1" d="M 272 351 L 400 351" />
+          <path class="line" pathLength="1" d="M 254 385 L 370 385" />
+          <path class="line" pathLength="1" d="M 238 419 L 335 419" />
+        </g>
+      </svg>
+    </footer>
+    <script src="/site/site.js" defer></script>
+    <script src="/site/pricing.js" defer></script>
   </body>
 </html>

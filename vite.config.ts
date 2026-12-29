@@ -39,6 +39,25 @@ function preloadAppTree(): Plugin {
   }
 }
 
+/**
+ * In production Hosting serves the static pages at `/info/`, `/pricing/` and so
+ * on. The dev server would answer those with the app, so this maps them to the
+ * files the build publishes.
+ */
+function servePublicPages(): Plugin {
+  return {
+    name: 'serve-public-pages',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        const page = req.url?.match(/^\/(info|pricing|downloads|terms|privacy|refund)\/?(?:\?.*)?$/)?.[1]
+        if (page) req.url = page === 'info' ? '/landing/index.html' : `/${page}/index.html`
+        next()
+      })
+    },
+  }
+}
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(version),
@@ -60,6 +79,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     preloadAppTree(),
+    servePublicPages(),
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {
@@ -108,7 +128,8 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,ico,png,svg,woff2}'],
         // The social card is 200 kB that no offline screen ever shows; only
         // crawlers ask for it, and they are never offline.
-        globIgnores: ['og-image.png'],
+        // `site/` dresses the public pages (pricing, legal), not the editor.
+        globIgnores: ['og-image.png', 'site/**'],
         navigateFallback: null,
         cleanupOutdatedCaches: true,
         runtimeCaching: [

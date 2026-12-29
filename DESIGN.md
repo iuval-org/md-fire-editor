@@ -295,3 +295,30 @@ the frame would re-run layout every frame. The exception is the sidebar collapse
 line has to give the width back, so it moves a margin (and `visibility`) rather than a transform.
 Progress bars animate `width` for the same practical reason (a bar has no transform origin that
 reads as a fill). Everything else is transform and opacity.
+
+---
+
+## 10. The public pages
+
+Everything above governs the editor. `/info/`, `/pricing/`, `/downloads/` and the legal pages have a
+different job, inviting someone in, and their own sheet: `public/site/site.css`.
+
+**Fire over frost.** The frost is `nordico`, the design a first visit paints, so opening the editor
+from here reads as stepping inside the same place. The flame field is for the opening and the footer
+only; the legal pages keep it to the footer, because someone reading terms came to read.
+
+- **Titles are FireMD Display**, Mona Sans cut to its wide width (its licence reserves the name, so the
+  cut has its own). Recursive Casual was too playful and Schibsted Grotesk too plain. This does not
+  reopen §9.5: the face never loads in the editor and the service worker does not precache it.
+- **One idea, one room.** Each main idea takes the full width and its own ground (page, sheet, recess or
+  ink), and no two neighbours share one. A title is one of three sizes, by how much it matters. On a
+  single grey ground with equal titles the pages read as cheap, whatever the typeface.
+- **Mono means "an agent reads or prints this"** (Recursive Mono), the same semantic as §3.
+- **Show the product, not a card about it.** Each claim sits next to a working or literal piece of the
+  app: the etag refusal, the access list, the price estimate. A grid of icon, title and text is the
+  shape these pages had, and the reason they looked like every other product's.
+- **Scripts are files in `public/site/`.** The CSP drops inline ones without an error, which is how the
+  downloads page shipped empty. `tests/public-site.test.ts` fails on an inline script.
+- **A figure moves the way the thing it shows moves.** People type, a terminal prints, files arrive, the
+  mark is drawn and burns. Each plays once, when it is reached. Text never fades in on scroll: that is
+  decoration, and it makes the reader wait. Reduced motion gets every figure in its final state.
