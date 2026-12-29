@@ -1,7 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useT } from './i18n/index.ts'
 import { useAuth } from './hooks/useFirebase'
-import { handshakeUrl, readDesktopLinkParams, refreshTokenOf } from './lib/desktopLink'
+import {
+  decodeDevicePublicKey,
+  deviceKeyFingerprint,
+  handshakeUrl,
+  readDesktopLinkParams,
+  refreshTokenOf,
+} from './lib/desktopLink'
+import { firestoreKeyringBackend } from './lib/encryption'
+import { grantTo, unlockKeyringWithPassphrase } from './lib/fmd1'
 
 /**
  * Página que usa la app de escritorio para conectar la cuenta.
@@ -20,6 +28,26 @@ export default function DesktopLink() {
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [passphrase, setPassphrase] = useState('')
+  const [pkFingerprint, setPkFingerprint] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    if (!request?.pk) return
+    try {
+      const pkBytes = decodeDevicePublicKey(request.pk)
+      void deviceKeyFingerprint(pkBytes).then((fp) => {
+        if (active) setPkFingerprint(fp)
+      })
+    } catch {
+      void Promise.resolve().then(() => {
+        if (active) setPkFingerprint(null)
+      })
+    }
+    return () => {
+      active = false
+    }
+  }, [request?.pk])
 
   if (!request) {
     return (
@@ -44,6 +72,21 @@ export default function DesktopLink() {
         throw new Error(t('desktop.missingToken'))
       }
 
+      let grant: { epk: string; ck: string } | undefined
+      if (request.pk && passphrase.trim() && user?.uid) {
+        const pkBytes = decodeDevicePublicKey(request.pk)
+        const keyring = await firestoreKeyringBackend.load(user.uid)
+        if (!keyring) {
+          throw new Error('Encryption is not set up on this account yet.')
+        }
+        const umk = await unlockKeyringWithPassphrase(keyring, passphrase)
+        try {
+          grant = await grantTo(pkBytes, umk, { keyId: 'umk', slot: 'grant/umk' })
+        } finally {
+          umk.fill(0)
+        }
+      }
+
       const response = await fetch(handshakeUrl(request.port), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -52,6 +95,7 @@ export default function DesktopLink() {
           refreshToken: token,
           uid: user?.uid ?? null,
           email: user?.email ?? null,
+          ...(grant ? { grant } : {}),
         }),
       })
 
@@ -102,6 +146,23 @@ export default function DesktopLink() {
       <p className="auth-sub">
         {t('desktop.connectBody', { email: user.email ?? user.uid })}
       </p>
+      {request.pk && pkFingerprint && (
+        <div className="field">
+          <label className="hint" htmlFor="desktop-grant-passphrase">
+            Allow this device to read encrypted notes? (Key {pkFingerprint})
+          </label>
+          <input
+            id="desktop-grant-passphrase"
+            className="input"
+            type="password"
+            autoComplete="current-password"
+            placeholder="Encryption passphrase (optional)"
+            value={passphrase}
+            onChange={(e) => setPassphrase(e.target.value)}
+            disabled={busy}
+          />
+        </div>
+      )}
       <button className="btn auth-btn" onClick={() => void connect()} disabled={busy}>
         {busy ? t('desktop.busy') : t('desktop.connect')}
       </button>

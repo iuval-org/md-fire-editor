@@ -142,6 +142,10 @@ pub fn pull_note(backend: &dyn Backend, dir: &Path, note_id: &str) -> Result<boo
     let Some(note) = backend.note(note_id)? else {
         return Ok(false);
     };
+    if note.encrypted {
+        // El próximo `pull` completo deja el aviso.
+        return Ok(false);
+    }
     fs::create_dir_all(dir)?;
 
     let folders = backend.folders()?;
@@ -220,6 +224,20 @@ pub fn pull(backend: &dyn Backend, dir: &Path, prune: bool) -> Result<PullReport
     };
 
     for note in &notes {
+        if note.encrypted {
+            // Antes de reclamar el camino: sin título en claro, todas las cifradas
+            // caerían en el mismo nombre y taparían a una nota legible.
+            report
+                .warnings
+                .push(i18n::tf("sync.encryptedSkipped", &[("id", &note.id)]));
+            for (path, entry) in &manifest.files {
+                if entry.id == note.id && !next.files.contains_key(path) {
+                    next.insert(path, entry.clone());
+                }
+            }
+            continue;
+        }
+
         let folder_path = note
             .folder_id
             .as_ref()
@@ -290,6 +308,11 @@ pub fn pull(backend: &dyn Backend, dir: &Path, prune: bool) -> Result<PullReport
     let mut unlisted: BTreeSet<String> = BTreeSet::new();
     let mut kept_local: BTreeSet<String> = BTreeSet::new();
     for note in &notes {
+        if note.encrypted {
+            // No se baja nada de una nota cifrada; lo ya conocido se conserva.
+            unlisted.insert(note.id.clone());
+            continue;
+        }
         let mut atts = match backend.list_attachments(&note.id) {
             Ok(atts) => atts,
             Err(error) => {
@@ -782,6 +805,7 @@ mod tests {
                         kind: NoteKind::Note,
                         version: 1,
                         update_time: Some("2026-01-01T00:00:00Z".into()),
+                        encrypted: false,
                     },
                     body.into(),
                 ),
@@ -791,6 +815,15 @@ mod tests {
 
         fn body(&self, id: &str) -> String {
             self.notes.borrow().get(id).unwrap().1.clone()
+        }
+
+        /// Como en la nube: una nota cifrada no tiene título en claro.
+        fn encrypt(&self, id: &str) {
+            let mut notes = self.notes.borrow_mut();
+            let (meta, stored) = notes.get_mut(id).unwrap();
+            meta.encrypted = true;
+            meta.title = String::new();
+            *stored = "AQAC-ciphertext".into();
         }
 
         /// Simula que alguien editó la nota en la web.
@@ -825,6 +858,9 @@ mod tests {
         }
 
         fn read_body(&self, note: &NoteMeta) -> Result<crate::model::NoteBody> {
+            if note.encrypted {
+                return Err(AppError::Usage("encrypted".into()));
+            }
             let notes = self.notes.borrow();
             let (_, body) = notes
                 .get(&note.id)
@@ -885,6 +921,7 @@ mod tests {
                         kind,
                         version: 1,
                         update_time: Some("2026-01-01T00:00:00Z".into()),
+                        encrypted: false,
                     },
                     body.into(),
                 ),
@@ -990,6 +1027,54 @@ mod tests {
         assert_eq!(entry.id, id);
         assert_eq!(entry.etag.as_deref(), Some("1-0ed29f4be911"));
         assert!(entry.sha.is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pull_salta_notas_cifradas_y_sigue() {
+        let dir = temp_dir("pull-encrypted");
+        let mut backend = FakeBackend::new();
+        backend.add_folder("f1", "Trabajo", None);
+        let secret = backend.add_note(Some("f1"), "", "");
+        backend.encrypt(&secret);
+        backend
+            .upload_attachment(&secret, "foto.png", "image/png", b"sellado")
+            .unwrap();
+        // Sin título: cae en el mismo nombre que tendría la nota cifrada.
+        backend.add_note(Some("f1"), "", "en claro\n");
+
+        let report = pull(&backend, &dir, false).unwrap();
+
+        assert_eq!(report.written, 1);
+        assert_eq!(report.warnings.len(), 1);
+        assert!(report.warnings[0].contains(&secret));
+        assert_eq!(read(&dir.join("Trabajo/sin-titulo.md")), "en claro\n");
+        let manifest = read_manifest(&dir);
+        assert_eq!(manifest.files.len(), 1);
+        assert!(manifest.attachments.is_empty());
+        assert!(!pull_note(&backend, &dir, &secret).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pull_conserva_la_entrada_de_una_nota_que_paso_a_cifrada() {
+        let dir = temp_dir("pull-became-encrypted");
+        let mut backend = FakeBackend::new();
+        backend.add_folder("f1", "Trabajo", None);
+        let id = backend.add_note(Some("f1"), "Ideas", "antes\n");
+        backend
+            .upload_attachment(&id, "foto.png", "image/png", b"bytes")
+            .unwrap();
+        pull(&backend, &dir, false).unwrap();
+        backend.encrypt(&id);
+
+        for prune in [false, true] {
+            pull(&backend, &dir, prune).unwrap();
+            let manifest = read_manifest(&dir);
+            assert_eq!(manifest.get("Trabajo/Ideas.md").unwrap().id, id);
+            assert_eq!(manifest.attachments.len(), 1);
+            assert_eq!(read(&dir.join("Trabajo/Ideas.md")), "antes\n");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

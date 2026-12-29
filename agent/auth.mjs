@@ -19,6 +19,14 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
+import {
+  clearGrants,
+  encodePublicKeyParam,
+  getOrCreateDeviceKeyPair,
+  isValidGrant,
+  publicKeyFingerprint,
+  saveUmkGrant,
+} from './device-keys.mjs'
 
 const CONFIG_DIR = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'firemd')
 const CREDENTIALS = join(CONFIG_DIR, 'credentials.json')
@@ -255,8 +263,10 @@ export async function loginWithBrowser({ site = siteUrl(), timeout = LOGIN_TIMEO
     server.listen(0, '127.0.0.1', resolve)
   })
 
+  const pair = await getOrCreateDeviceKeyPair()
+  const pk = encodePublicKeyParam(pair.publicKey)
   const port = server.address().port
-  const url = `${site}/?desktop=${port}&state=${nonce}&client=cli`
+  const url = `${site}/?desktop=${port}&state=${nonce}&client=cli&pk=${pk}`
   const opened = openBrowser(url)
   if (!opened) process.stderr.write(t('auth.openBrowserManual', { url }))
 
@@ -266,6 +276,16 @@ export async function loginWithBrowser({ site = siteUrl(), timeout = LOGIN_TIMEO
     grant_type: 'refresh_token',
     refresh_token: handshake.refreshToken,
   })
+
+  let hasGrant = false
+  if (isValidGrant(handshake.grant)) {
+    try {
+      await saveUmkGrant(handshake.grant)
+      hasGrant = true
+    } catch {
+      // Grant could not be opened on this device; keep the session without it.
+    }
+  }
 
   const credentials = {
     uid: session.user_id,
@@ -279,7 +299,7 @@ export async function loginWithBrowser({ site = siteUrl(), timeout = LOGIN_TIMEO
     agentName: null,
   }
   await writeCredentials(credentials)
-  return credentials
+  return { ...credentials, hasGrant }
 }
 
 export async function readCredentials() {
@@ -305,6 +325,7 @@ export async function login() {
     returnSecureToken: true,
   })
 
+  const pair = await getOrCreateDeviceKeyPair()
   const credentials = {
     uid: data.localId,
     refreshToken: data.refreshToken,
@@ -314,7 +335,7 @@ export async function login() {
     referer: process.env.FIREMD_REFERER || DEFAULT_REFERER,
   }
   await writeCredentials(credentials)
-  return credentials
+  return { ...credentials, fingerprint: publicKeyFingerprint(pair.publicKey) }
 }
 
 export async function logout() {
@@ -328,6 +349,7 @@ export async function logout() {
   } catch {
     // Revoking is best effort; deleting the file is what matters locally.
   }
+  await clearGrants().catch(() => {})
   await writeCredentials({ ...creds, refreshToken: null, idToken: null, revoked: true })
 }
 
