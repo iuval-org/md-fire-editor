@@ -112,6 +112,7 @@ export const docPath = {
   admin: (uid) => `admins/${uid}`,
   allowance: (uid) => `allowance/${uid}`,
   allowanceDay: (uid, day) => `allowance/${uid}/days/${day}`,
+  usageDay: (uid, day) => `usage/${uid}/days/${day}`,
   credits: (uid) => `credits/${uid}`,
   ledger: (uid, entryId) => `credits/${uid}/ledger/${entryId}`,
   topup: (uid, id) => `credits/${uid}/topups/${id}`,

@@ -21,6 +21,13 @@ import { clientIp, createProxyRateLimiters } from './rateLimit.mjs'
 import { TEAM_MAX_SEATS, TEAM_PRICE_USD } from './teams.mjs'
 import { createSubscriptionLimiter, subscribedFromClaim } from './subscription.mjs'
 import { getMetricsSummary, recordClientMetricEvent } from './metrics.mjs'
+import {
+  SYNC_FLUSH_EVERY,
+  SYNC_FLUSH_INTERVAL_MS,
+  SYNC_HEARTBEAT_MS,
+  SYNC_RETRY_MS,
+  handleSyncEvents,
+} from './syncEvents.mjs'
 
 const MAX_BODY_BYTES = 1024 * 1024
 /** Un evento de analítica son unos pocos campos cortos. */
@@ -187,6 +194,12 @@ export function createProxyHandler({
   metricsLimiter = createSubscriptionLimiter({ limit: METRIC_EVENTS_PER_MINUTE }),
   /** Per-UID / per-IP rate limiters (anti-abuse §6). Pass `false` to disable. */
   rateLimiters = createProxyRateLimiters({ now: () => now().getTime() }),
+  /** Watcher inyectado para `GET /v1/sync/events` (SSE, D4 fase 2 / D19). */
+  watchNotes = null,
+  syncHeartbeatMs = SYNC_HEARTBEAT_MS,
+  syncFlushIntervalMs = SYNC_FLUSH_INTERVAL_MS,
+  syncFlushEvery = SYNC_FLUSH_EVERY,
+  syncRetryMs = SYNC_RETRY_MS,
 } = {}) {
   if (!store) throw new Error('createProxyHandler: falta store')
   if (typeof verifyIdToken !== 'function') throw new Error('createProxyHandler: falta verifyIdToken')
@@ -277,6 +290,28 @@ export function createProxyHandler({
           emailVerified: identity.emailVerified === true,
         })
         json(res, 200, account, cors)
+        return
+      }
+
+      if (path === '/v1/sync/events') {
+        if (req.method !== 'GET') throw new HttpError(405, 'method-not-allowed')
+        if (!enforceRateLimit(res, 'account', identity, req, cors)) return
+        await handleSyncEvents({
+          req,
+          res,
+          identity,
+          store,
+          watchNotes,
+          now,
+          cors,
+          corsHeaders: CORS_HEADERS,
+          sendJson: json,
+          heartbeatMs: syncHeartbeatMs,
+          flushIntervalMs: syncFlushIntervalMs,
+          flushEvery: syncFlushEvery,
+          retryMs: syncRetryMs,
+          logger,
+        })
         return
       }
 

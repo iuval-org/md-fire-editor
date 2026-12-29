@@ -7,7 +7,7 @@ import {
   verifyFirebaseAppCheckToken,
   verifyFirebaseIdToken,
 } from './auth.mjs'
-import { createFirestoreStore } from './firestore.mjs'
+import { createFirestoreStore, createNotesWatcher } from './firestore.mjs'
 import { CREDIT_PACKS } from './core.mjs'
 import { METRIC_EVENTS_PER_MINUTE, createProxyHandler } from './http.mjs'
 import { createPolar } from './providers/polar.mjs'
@@ -90,6 +90,7 @@ const handler = createProxyHandler({
   subscriptionLimiter,
   metricsLimiter,
   rateLimiters,
+  watchNotes: createNotesWatcher(),
   allowedOrigins: (process.env.ALLOWED_ORIGINS ?? '')
     .split(',')
     .map((origin) => origin.trim())

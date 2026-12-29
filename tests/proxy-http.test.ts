@@ -903,3 +903,171 @@ describe('directory lookup (#64)', () => {
     expect(await limited.json()).toMatchObject({ error: 'rate-limited' })
   })
 })
+
+describe('GET /v1/sync/events (SSE, #54 / D19)', () => {
+  it('returns 503 when watcher is not configured', async () => {
+    await start({ 'credits/owner': { balanceUsd: 5, totalToppedUpUsd: 5 } })
+    const res = await fetch(`${base}/v1/sync/events`, {
+      headers: { Authorization: 'Bearer good' },
+    })
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: 'sync-events-not-configured' })
+  })
+
+  it('returns 402 when balance is 0 or expired', async () => {
+    const watchNotes = vi.fn(() => () => undefined)
+    await start(
+      { 'credits/owner': { balanceUsd: 0, totalToppedUpUsd: 5 } },
+      { watchNotes }
+    )
+    const zero = await fetch(`${base}/v1/sync/events`, {
+      headers: { Authorization: 'Bearer good' },
+    })
+    expect(zero.status).toBe(402)
+    expect(await zero.json()).toMatchObject({
+      ok: false,
+      error: 'no-funds',
+      state: 'pay-exhausted',
+      balanceUsd: 0,
+    })
+    expect(watchNotes).not.toHaveBeenCalled()
+
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+    await start(
+      {
+        'credits/owner': {
+          balanceUsd: 5,
+          totalToppedUpUsd: 5,
+          expiresAt: '2026-01-01T00:00:00.000Z',
+        },
+      },
+      { watchNotes }
+    )
+    const expired = await fetch(`${base}/v1/sync/events`, {
+      headers: { Authorization: 'Bearer good' },
+    })
+    expect(expired.status).toBe(402)
+    expect(watchNotes).not.toHaveBeenCalled()
+  })
+
+  it('streams note events with retry and heartbeat, scopes to uid, and flushes metered batch on close', async () => {
+    let emit: ((note: Record<string, unknown>) => void) | null = null
+    let unsubscribed = false
+    const watchedUids: string[] = []
+    const watchNotes = vi.fn((uid: string, handlers: { onNote: (n: Record<string, unknown>) => void }) => {
+      watchedUids.push(uid)
+      emit = handlers.onNote
+      return () => {
+        unsubscribed = true
+      }
+    })
+
+    await start(
+      { 'credits/owner': { balanceUsd: 5, totalToppedUpUsd: 5 } },
+      { watchNotes, syncHeartbeatMs: 30, syncFlushEvery: 100, syncFlushIntervalMs: 60_000, syncRetryMs: 2500 }
+    )
+
+    const controller = new AbortController()
+    const res = await fetch(`${base}/v1/sync/events`, {
+      headers: { Authorization: 'Bearer good' },
+      signal: controller.signal,
+    })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toContain('text/event-stream')
+    expect(res.headers.get('x-accel-buffering')).toBe('no')
+    expect(watchedUids).toEqual(['owner'])
+
+    const reader = res.body!.getReader()
+    const decoder = new TextDecoder()
+    let received = ''
+
+    const readChunk = async () => {
+      const { value } = await reader.read()
+      if (value) received += decoder.decode(value, { stream: true })
+    }
+
+    // Read retry directive
+    await readChunk()
+    expect(received).toContain('retry: 2500')
+
+    // Emit two note events
+    emit!({ id: 'n1', title: 'Alpha', version: 2, updatedAt: new Date('2026-11-23T10:01:00.000Z') })
+    emit!({ id: 'n2', title: 'Beta', version: 5, updatedAt: '2026-11-23T10:02:00.000Z' })
+
+    // Wait until heartbeat and both events arrive
+    const deadline = Date.now() + 2000
+    while (
+      (!received.includes(': ping') || !received.includes('"id":"n2"')) &&
+      Date.now() < deadline
+    ) {
+      await readChunk()
+    }
+    expect(received).toContain(': ping')
+    expect(received).toContain('event: note')
+    expect(received).toContain('"id":"n1","title":"Alpha","version":2,"updatedAt":"2026-11-23T10:01:00.000Z"')
+    expect(received).toContain('"id":"n2","title":"Beta","version":5,"updatedAt":"2026-11-23T10:02:00.000Z"')
+
+    // Disconnect and wait briefly for close flush
+    controller.abort()
+    await reader.cancel().catch(() => undefined)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+
+    expect(unsubscribed).toBe(true)
+    // 2 events * PRICES.read ($0.30 / 100k = $0.000003) = $0.000006
+    const credits = await store.readDoc('credits/owner')
+    expect(credits?.balanceUsd).toBeCloseTo(5 - 0.000006, 6)
+    const ledger = await store.listCollection('credits/owner/ledger')
+    expect(ledger).toHaveLength(1)
+    expect(ledger[0]).toMatchObject({
+      kind: 'charge',
+      reason: 'sync-events',
+      events: 2,
+      chargeUsd: 0.000006,
+    })
+    const usage = await store.readDoc(`usage/owner/days/${DAY}`)
+    expect(usage?.syncEvents).toBe(2)
+  })
+
+  it('flushes in batches when syncFlushEvery is reached and closes when balance hits 0', async () => {
+    let emit: ((note: Record<string, unknown>) => void) | null = null
+    const watchNotes = vi.fn((_uid: string, handlers: { onNote: (n: Record<string, unknown>) => void }) => {
+      emit = handlers.onNote
+      return () => undefined
+    })
+
+    // Exact balance for 2 events ($0.000006)
+    await start(
+      { 'credits/owner': { balanceUsd: 0.000006, totalToppedUpUsd: 5 } },
+      { watchNotes, syncHeartbeatMs: 60_000, syncFlushEvery: 2, syncFlushIntervalMs: 60_000 }
+    )
+
+    const res = await fetch(`${base}/v1/sync/events`, {
+      headers: { Authorization: 'Bearer good' },
+    })
+    expect(res.status).toBe(200)
+    const reader = res.body!.getReader()
+    await reader.read() // retry line
+
+    emit!({ id: 'n1', title: 'One', version: 1, updatedAt: null })
+    // Not flushed yet (batch size 2)
+    expect(await store.listCollection('credits/owner/ledger')).toHaveLength(0)
+
+    emit!({ id: 'n2', title: 'Two', version: 2, updatedAt: null })
+    // Stream should close once flush exhausts balance
+    let done = false
+    const deadline = Date.now() + 2000
+    while (!done && Date.now() < deadline) {
+      const chunk = await reader.read()
+      done = chunk.done
+    }
+    expect(done).toBe(true)
+
+    const credits = await store.readDoc('credits/owner')
+    expect(credits?.balanceUsd).toBe(0)
+    const ledger = await store.listCollection('credits/owner/ledger')
+    expect(ledger).toHaveLength(1)
+    expect(ledger[0]).toMatchObject({ events: 2, chargeUsd: 0.000006, balanceUsd: 0 })
+    const usage = await store.readDoc(`usage/owner/days/${DAY}`)
+    expect(usage?.syncEvents).toBe(2)
+  })
+})

@@ -136,3 +136,55 @@ export async function createFirestoreStore() {
   }
   return cached
 }
+
+/**
+ * Suscribe a los cambios de las notas donde `uid` es miembro (Admin SDK
+ * `onSnapshot`). El fanout lo hace Firestore, no la instancia de Cloud Run.
+ * Se salta el snapshot inicial para no emitir ni cobrar las notas ya
+ * existentes al abrir la conexión.
+ */
+export function createNotesWatcher() {
+  return function watchNotes(uid, { onNote, onError }) {
+    let cancelled = false
+    let unsubscribe = null
+
+    adminSdk()
+      .then(({ db }) => {
+        if (cancelled) return
+        let initialized = false
+        unsubscribe = db
+          .collection('notes')
+          .where('memberIds', 'array-contains', uid)
+          .onSnapshot(
+            (snapshot) => {
+              if (!initialized) {
+                initialized = true
+                return
+              }
+              for (const change of snapshot.docChanges()) {
+                if (change.type !== 'added' && change.type !== 'modified') continue
+                const data = change.doc.data()
+                if (!data || data.deletedAt != null) continue
+                onNote({
+                  id: change.doc.id,
+                  title: data.title ?? '',
+                  version: Number(data.version ?? 0),
+                  updatedAt: data.updatedAt ?? null,
+                })
+              }
+            },
+            (error) => {
+              if (!cancelled) onError?.(error)
+            }
+          )
+      })
+      .catch((error) => {
+        if (!cancelled) onError?.(error)
+      })
+
+    return () => {
+      cancelled = true
+      unsubscribe?.()
+    }
+  }
+}
