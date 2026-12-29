@@ -83,7 +83,7 @@ describe('encrypted folders emulator acceptance (#70)', () => {
       })
     )
 
-    // Sharing disallowed on private encrypted folders
+    // Invalid epoch (< 1) disallowed on encrypted folders
     await assertFails(
       setDoc(doc(db, 'folders', 'bad-2'), {
         ownerId: ALICE.uid,
@@ -91,11 +91,12 @@ describe('encrypted folders emulator acceptance (#70)', () => {
         encryption: { v: 1 },
         encryptedKey,
         encryptedName,
+        epoch: 0,
         parentId: null,
         tags: [],
         memberIds: [ALICE.uid],
         roles: { [ALICE.uid]: 'owner' },
-        access: 'link-view',
+        access: 'restricted',
         createdAt: now,
         updatedAt: now,
       })
@@ -118,25 +119,7 @@ describe('encrypted folders emulator acceptance (#70)', () => {
       })
     )
 
-    // Second member disallowed on private encrypted folders (create)
-    await assertFails(
-      setDoc(doc(db, 'folders', 'bad-4'), {
-        ownerId: ALICE.uid,
-        name: '',
-        encryption: { v: 1 },
-        encryptedKey,
-        encryptedName,
-        parentId: null,
-        tags: [],
-        memberIds: [ALICE.uid, BOB.uid],
-        roles: { [ALICE.uid]: 'owner', [BOB.uid]: 'editor' },
-        access: 'restricted',
-        createdAt: now,
-        updatedAt: now,
-      })
-    )
-
-    // Second member disallowed on private encrypted folders (update)
+    // Shared encrypted folder is allowed with valid epoch & owner-managed ACL (#72)
     await assertSucceeds(
       setDoc(doc(db, 'folders', 'good-enc'), {
         ownerId: ALICE.uid,
@@ -144,6 +127,7 @@ describe('encrypted folders emulator acceptance (#70)', () => {
         encryption: { v: 1 },
         encryptedKey,
         encryptedName,
+        epoch: 1,
         parentId: null,
         tags: [],
         memberIds: [ALICE.uid],
@@ -153,7 +137,7 @@ describe('encrypted folders emulator acceptance (#70)', () => {
         updatedAt: now,
       })
     )
-    await assertFails(
+    await assertSucceeds(
       updateDoc(doc(db, 'folders', 'good-enc'), {
         memberIds: [ALICE.uid, BOB.uid],
         roles: { [ALICE.uid]: 'owner', [BOB.uid]: 'editor' },
