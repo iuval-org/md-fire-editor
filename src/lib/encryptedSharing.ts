@@ -214,7 +214,7 @@ export async function grantFolderKey(
   memberId: string,
   recipientPublicKeyB64: string,
   pinStore: PinStore = defaultPinStore,
-  opts: { allowChangedKey?: boolean } = {}
+  opts: { allowChangedKey?: boolean; deferPin?: boolean } = {}
 ): Promise<FolderKeyGrant> {
   const verification = await verifyMemberPublicKey(memberId, recipientPublicKeyB64, pinStore)
   if (verification.status === 'changed' && !opts.allowChangedKey) {
@@ -224,8 +224,12 @@ export async function grantFolderKey(
       verification.fingerprint
     )
   }
-  // Pin on first use or after explicit acceptance of a changed key.
-  if (verification.status === 'trusted-first-use' || (verification.status === 'changed' && opts.allowChangedKey)) {
+  // Pin on first use or after explicit acceptance of a changed key, unless caller defers until commit.
+  if (
+    !opts.deferPin &&
+    (verification.status === 'trusted-first-use' ||
+      (verification.status === 'changed' && opts.allowChangedKey))
+  ) {
     pinStore.set(memberId, recipientPublicKeyB64)
   }
   const grant = await grantTo(fromB64(recipientPublicKeyB64), fkRaw, {

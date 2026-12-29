@@ -4,10 +4,20 @@ import {
   createNoteKey,
   isEncryptedFolder,
   openFolderKey,
+  openRawFolderKey,
+  rewrapNoteKey,
   sealFolderName,
   sealNoteBody,
   sealNoteMeta,
 } from './encryptedNotes'
+import {
+  defaultPinStore,
+  grantFolderKey,
+  rotateFolderKey,
+  type PinStore,
+  type RotationMember,
+} from './encryptedSharing'
+import { getProfilePublicKey } from './directory'
 import {
   collection,
   deleteField,
@@ -1508,6 +1518,134 @@ export async function commitFolderKeyRotation(
   await batch.commit()
   if (removedMemberId) {
     await deleteFolderKeyGrantsForMember(folderId, removedMemberId)
+  }
+}
+
+/**
+ * Grant an encrypted folder's key to a new member, persist the grant and ACL,
+ * and pin the recipient's public key only after both writes succeed.
+ */
+export async function grantEncryptedFolderMember(params: {
+  folder: Folder
+  umk: CryptoKey
+  memberId: string
+  role: Role
+  recipientPublicKey: string
+  allowChangedKey?: boolean
+  pinStore?: PinStore
+}): Promise<void> {
+  const {
+    folder,
+    umk,
+    memberId,
+    role,
+    recipientPublicKey,
+    allowChangedKey,
+    pinStore = defaultPinStore,
+  } = params
+  if (!folder.encryptedKey) {
+    throw new Error('encrypted folder is missing encryptedKey')
+  }
+  const epoch = folder.epoch ?? 1
+  const fkRaw = await openRawFolderKey(umk, folder.id, folder.encryptedKey)
+  try {
+    const grant = await grantFolderKey(
+      fkRaw,
+      folder.id,
+      epoch,
+      memberId,
+      recipientPublicKey,
+      pinStore,
+      { allowChangedKey, deferPin: true }
+    )
+    await writeFolderKeyGrant(folder.id, grant)
+    await updateFolderSharing(folder, { addMember: { uid: memberId, role } })
+    pinStore.set(memberId, recipientPublicKey)
+  } finally {
+    fkRaw.fill(0)
+  }
+}
+
+/**
+ * Remove a member from an encrypted folder, rotate the folder key to `epoch + 1`,
+ * re-wrap every existing encrypted note's CK under the new FK, emit grants for
+ * remaining members, and delete the removed member's grants.
+ */
+export async function rotateAndRemoveEncryptedFolderMember(params: {
+  folder: Folder
+  umk: CryptoKey
+  removedMemberId: string
+  pinStore?: PinStore
+  getPublicKey?: (uid: string) => Promise<string | null>
+}): Promise<number> {
+  const {
+    folder,
+    umk,
+    removedMemberId,
+    pinStore = defaultPinStore,
+    getPublicKey = getProfilePublicKey,
+  } = params
+  if (!folder.encryptedKey) {
+    throw new Error('encrypted folder is missing encryptedKey')
+  }
+  const oldFk = await openFolderKey(umk, folder.id, folder.encryptedKey)
+  const remainingUids = folder.memberIds.filter(
+    (uid) => uid !== removedMemberId && uid !== folder.ownerId
+  )
+  const rotationMembers: RotationMember[] = []
+  for (const uid of remainingUids) {
+    const pub = await getPublicKey(uid)
+    if (pub) rotationMembers.push({ uid, publicKey: pub })
+  }
+
+  const rotation = await rotateFolderKey(
+    folder.id,
+    folder.epoch ?? 1,
+    folder.name,
+    umk,
+    rotationMembers,
+    pinStore
+  )
+  try {
+    await commitFolderKeyRotation(folder.id, rotation, removedMemberId)
+    // Re-wrap every existing encrypted note's CK under the new folder key epoch.
+    if (db) {
+      const uid = auth?.currentUser?.uid
+      if (uid) {
+        const snap = await getDocs(myDocs(db, 'notes', uid))
+        const folderNotes = snap.docs.filter((d) => {
+          const data = d.data()
+          return (
+            data.folderId === folder.id &&
+            data.aclSource === 'folder' &&
+            (data.encryption as { v?: unknown } | undefined)?.v === 1 &&
+            typeof data.encryptedKey === 'string'
+          )
+        })
+        if (folderNotes.length > 0) {
+          const batch = writeBatch(db)
+          for (const docSnap of folderNotes) {
+            const encryptedKey = await rewrapNoteKey(
+              oldFk,
+              rotation.fk,
+              folder.id,
+              rotation.epoch,
+              docSnap.id,
+              docSnap.data().encryptedKey as string
+            )
+            batch.update(docSnap.ref, {
+              encryptedKey,
+              updatedAt: serverTimestamp(),
+            })
+          }
+          await batch.commit()
+        }
+      }
+    }
+    await updateFolderSharing(folder, { removeMember: removedMemberId })
+    return rotation.epoch
+  } finally {
+    rotation.fkRaw.fill(0)
   }
 }
 

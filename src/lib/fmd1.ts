@@ -46,6 +46,11 @@ export interface Keyring {
     byPassphrase: string
     byRecovery: string
   }
+  /** Optional account P-256 key pair for encrypted folder sharing (private key wrapped under UMK). */
+  accountKey?: {
+    publicKey: string
+    wrappedPrivateKey: string
+  }
 }
 
 export interface Grant {

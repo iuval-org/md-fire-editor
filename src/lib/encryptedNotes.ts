@@ -60,15 +60,24 @@ export async function createFolderKey(
   }
 }
 
+export async function openRawFolderKey(
+  umk: CryptoKey,
+  folderId: string,
+  encryptedKey: string
+): Promise<Uint8Array> {
+  const { plaintext } = await open(umk, fromB64(encryptedKey), {
+    slot: `wrap/fk/${folderId}`,
+    noteVersion: 0,
+  })
+  return plaintext
+}
+
 export async function openFolderKey(
   umk: CryptoKey,
   folderId: string,
   encryptedKey: string
 ): Promise<CryptoKey> {
-  const { plaintext } = await open(umk, fromB64(encryptedKey), {
-    slot: `wrap/fk/${folderId}`,
-    noteVersion: 0,
-  })
+  const plaintext = await openRawFolderKey(umk, folderId, encryptedKey)
   try {
     return await aesKey(plaintext)
   } finally {
@@ -121,19 +130,50 @@ export async function createNoteKey(
   }
 }
 
+export async function openRawNoteKey(
+  fk: CryptoKey,
+  noteId: string,
+  encryptedKey: string
+): Promise<Uint8Array> {
+  const { plaintext } = await open(fk, fromB64(encryptedKey), {
+    slot: `wrap/ck/${noteId}`,
+    noteVersion: 0,
+  })
+  return plaintext
+}
+
 export async function openNoteKey(
   fk: CryptoKey,
   noteId: string,
   encryptedKey: string
 ): Promise<CryptoKey> {
-  const { plaintext } = await open(fk, fromB64(encryptedKey), {
-    slot: `wrap/ck/${noteId}`,
-    noteVersion: 0,
-  })
+  const plaintext = await openRawNoteKey(fk, noteId, encryptedKey)
   try {
     return await aesKey(plaintext)
   } finally {
     plaintext.fill(0)
+  }
+}
+
+/** Re-wrap an existing note's raw CK under a rotated folder key without changing note contents. */
+export async function rewrapNoteKey(
+  oldFk: CryptoKey,
+  newFk: CryptoKey,
+  folderId: string,
+  newEpoch: number,
+  noteId: string,
+  encryptedKey: string
+): Promise<string> {
+  const ckRaw = await openRawNoteKey(oldFk, noteId, encryptedKey)
+  try {
+    const wrapped = await seal(newFk, ckRaw, {
+      keyId: folderKeyId(folderId, newEpoch),
+      slot: `wrap/ck/${noteId}`,
+      noteVersion: 0,
+    })
+    return toB64(wrapped)
+  } finally {
+    ckRaw.fill(0)
   }
 }
 

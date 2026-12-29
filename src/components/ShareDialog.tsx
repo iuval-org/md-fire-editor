@@ -14,6 +14,7 @@ import {
   encodeShareLink,
   verifyMemberPublicKey,
   type KeyVerification,
+  type PinStore,
 } from '../lib/encryptedSharing'
 import { Modal } from './Modal'
 import { useT } from '../i18n/index.ts'
@@ -41,6 +42,8 @@ interface ShareDialogProps {
   onOpenFolder?: (folderId: string) => void
   /** Optional override for verifying a member's public key (used by tests/callers). */
   verifyKey?: (uid: string) => Promise<KeyVerification>
+  /** Optional pin store override (defaults to localStorage TOFU store). */
+  pinStore?: PinStore
   currentUid: string
   onClose: () => void
 }
@@ -53,6 +56,7 @@ export function ShareDialog({
   onRemoveMember,
   onOpenFolder,
   verifyKey,
+  pinStore = defaultPinStore,
   currentUid,
   onClose,
 }: ShareDialogProps) {
@@ -149,7 +153,7 @@ export function ShareDialog({
       if (target.encrypted && target.kind === 'folder') {
         const check = verifyKey
           ? await verifyKey(entry.uid)
-          : await verifyMemberPublicKey(entry.uid, await getProfilePublicKey(entry.uid))
+          : await verifyMemberPublicKey(entry.uid, await getProfilePublicKey(entry.uid), pinStore)
         if (check.status === 'missing') {
           setError(t('share.noEncryptionKey'))
           return
@@ -165,10 +169,11 @@ export function ShareDialog({
           })
           return
         }
-        if (check.status === 'trusted-first-use') {
-          defaultPinStore.set(entry.uid, check.publicKey)
-        }
         await onAddMember(entry.uid, newRole, { publicKey: check.publicKey })
+        // Pin only after the grant and ACL update succeed so a failed write cannot poison TOFU.
+        if (check.status === 'trusted-first-use') {
+          pinStore.set(entry.uid, check.publicKey)
+        }
       } else {
         await onAddMember(entry.uid, newRole)
       }
@@ -186,11 +191,12 @@ export function ShareDialog({
     setBusy(true)
     setError(null)
     try {
-      defaultPinStore.set(pending.uid, pending.publicKey)
       await onAddMember(pending.uid, pending.role, {
         acceptChangedKey: true,
         publicKey: pending.publicKey,
       })
+      // Pin only after the grant succeeds so a failed write preserves the key-change warning.
+      pinStore.set(pending.uid, pending.publicKey)
       setPendingKeyChange(null)
       setEmail('')
     } catch (e) {

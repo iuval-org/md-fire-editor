@@ -21,7 +21,14 @@ import {
   unlockKeyringWithPassphrase,
   unlockKeyringWithRecoveryKey,
   type Keyring,
+  type P256KeyPair,
 } from './fmd1'
+import { publishPublicKey } from './directory'
+import {
+  generateAccountKeyPair,
+  unwrapAccountPrivateKey,
+  wrapAccountPrivateKey,
+} from './encryptedSharing'
 
 /** Plain-language warning required by §5.3 of docs/encryption-plan.md. */
 export const ENCRYPTION_LOSS_WARNING =
@@ -246,20 +253,31 @@ export async function clearAllCachedDeviceKeys(): Promise<void> {
   })
 }
 
-/** Initial encryption setup: creates the keyring if none exists, persists it, and caches the non-extractable UMK. */
+/** Initial encryption setup: creates the keyring (including P-256 sharing keypair), persists it, publishes public key, and caches the non-extractable UMK. */
 export async function setupEncryption(
   uid: string,
   passphrase: string,
   recoveryKeyRaw: Uint8Array,
   backend: KeyringBackend = firestoreKeyringBackend,
-  opts: { iterations?: number } = {}
-): Promise<{ keyring: Keyring; key: CryptoKey }> {
+  opts: {
+    iterations?: number
+    publishKey?: (uid: string, publicKeyB64: string) => Promise<void>
+  } = {}
+): Promise<{ keyring: Keyring; key: CryptoKey; accountKeyPair: P256KeyPair }> {
   const existing = await backend.load(uid)
   if (existing) {
     throw new Error('encryption is already set up for this account')
   }
-  const { keyring, umk } = await createKeyring(passphrase, recoveryKeyRaw, undefined, opts)
+  const { keyring: baseKeyring, umk } = await createKeyring(passphrase, recoveryKeyRaw, undefined, opts)
   try {
+    const key = await aesKey(umk)
+    const accountKeyPair = await generateAccountKeyPair()
+    const publicKeyB64 = toB64(accountKeyPair.publicKey)
+    const wrappedPrivateKey = await wrapAccountPrivateKey(key, accountKeyPair.privateKey)
+    const keyring: Keyring = {
+      ...baseKeyring,
+      accountKey: { publicKey: publicKeyB64, wrappedPrivateKey },
+    }
     if (backend.create) {
       await backend.create(uid, keyring)
     } else {
@@ -269,12 +287,44 @@ export async function setupEncryption(
       }
       await backend.save(uid, keyring)
     }
-    const key = await aesKey(umk)
+    const publish =
+      opts.publishKey ?? (backend === firestoreKeyringBackend ? publishPublicKey : undefined)
+    if (publish) await publish(uid, publicKeyB64)
     await cacheDeviceKey(uid, key)
-    return { keyring, key }
+    return { keyring, key, accountKeyPair }
   } finally {
     umk.fill(0)
   }
+}
+
+/**
+ * Ensure the account has a P-256 keypair in its keyring and its public key published.
+ * Unlocks and returns the existing keypair if present, or generates, wraps, saves,
+ * and publishes one for legacy keyrings created before sharing support.
+ */
+export async function ensureAccountKeyPair(
+  uid: string,
+  umk: CryptoKey,
+  backend: KeyringBackend = firestoreKeyringBackend,
+  opts: { publishKey?: (uid: string, publicKeyB64: string) => Promise<void> } = {}
+): Promise<P256KeyPair> {
+  const keyring = await backend.load(uid)
+  if (!keyring) throw new Error('encryption is not set up for this account')
+  const publish =
+    opts.publishKey ?? (backend === firestoreKeyringBackend ? publishPublicKey : undefined)
+  if (keyring.accountKey) {
+    if (publish) await publish(uid, keyring.accountKey.publicKey)
+    return unwrapAccountPrivateKey(umk, keyring.accountKey.publicKey, keyring.accountKey.wrappedPrivateKey)
+  }
+  const pair = await generateAccountKeyPair()
+  const publicKeyB64 = toB64(pair.publicKey)
+  const wrappedPrivateKey = await wrapAccountPrivateKey(umk, pair.privateKey)
+  await backend.save(uid, {
+    ...keyring,
+    accountKey: { publicKey: publicKeyB64, wrappedPrivateKey },
+  })
+  if (publish) await publish(uid, publicKeyB64)
+  return pair
 }
 
 /** Unlock encryption on this device using the passphrase. */
@@ -332,6 +382,7 @@ export async function changePassphrase(
       byPassphrase,
       byRecovery: existing.umk.byRecovery,
     },
+    ...(existing.accountKey ? { accountKey: existing.accountKey } : {}),
   }
   await backend.save(uid, updated)
   const key = await aesKey(umk)

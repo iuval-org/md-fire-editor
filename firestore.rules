@@ -220,6 +220,7 @@ service cloud.firestore {
       allow update: if resource != null
         && validFolder(request.resource.data, folderId)
         && encryptionUnchanged(resource.data, request.resource.data)
+        && epochValid(resource.data, request.resource.data)
         && memberCapHolds(resource.data, request.resource.data)
         && (
           (isRoleOwner(resource.data)
@@ -250,6 +251,12 @@ service cloud.firestore {
         && d.epoch is int && d.epoch >= 1
         && isString(d.epk) && d.epk.size() >= 80 && d.epk.size() <= 128
         && isFmd1(d.ck) && d.ck.size() <= 2048;
+    }
+
+    function epochValid(current, next) {
+      return !next.keys().hasAny(['epoch'])
+        || !current.keys().hasAny(['epoch'])
+        || next.epoch >= current.epoch;
     }
 
     // Owner may change sharing and members but not the identity of the folder.
