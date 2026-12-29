@@ -24,6 +24,9 @@ import {
   renewalAt,
   roundUsd,
   spendableUsd,
+  validBlock,
+  validBody,
+  validCompact,
 } from '../server/src/core.mjs'
 import { creditTopUp, expiryFrom } from '../server/src/billing.mjs'
 import { createMemoryStore } from '../server/src/memory.mjs'
@@ -1385,5 +1388,156 @@ describe('emailVerified para cuota gratuita (#20)', () => {
       remaining: 0,
       state: 'email-unverified',
     })
+  })
+})
+
+describe('encrypted notes guards (fmd1)', () => {
+  const makeFmd1 = (flags = 0, payloadBytes = 16) => {
+    const buf = Buffer.alloc(3 + 4 + 12 + payloadBytes + 16, 0xab)
+    buf[0] = 1
+    buf[1] = flags
+    buf[2] = 4
+    return buf.toString('base64')
+  }
+
+  const encryptedNote = () =>
+    noteDoc({
+      title: '',
+      encryption: { v: 1 },
+      encryptedMeta: makeFmd1(0, 64),
+    })
+
+  it('validBlock/validBody/validCompact rechazan plaintext cuando encrypted=true', () => {
+    expect(validBlock(block(), { encrypted: true })).toBe('invalid-encrypted-data')
+    expect(validBlock(block({ data: makeFmd1(0, 16) }), { encrypted: true })).toBeNull()
+
+    expect(validBody({ markdown: '# plaintext' }, { encrypted: true })).toBe('invalid-encrypted-markdown')
+    expect(validBody({ markdown: makeFmd1(1, 32), title: 'Secret' }, { encrypted: true })).toBe(
+      'plaintext-title-forbidden'
+    )
+    expect(validBody({ markdown: makeFmd1(1, 32), tags: ['work'] }, { encrypted: true })).toBe(
+      'plaintext-tags-forbidden'
+    )
+    expect(
+      validBody({ markdown: makeFmd1(1, 32), encryptedMeta: 'plain-title' }, { encrypted: true })
+    ).toBe('invalid-encrypted-meta')
+    expect(
+      validBody(
+        { markdown: makeFmd1(1, 32), title: '', tags: [], encryptedMeta: makeFmd1(0, 400) },
+        { encrypted: true }
+      )
+    ).toBeNull()
+
+    expect(
+      validCompact(
+        {
+          blockIds: ['b1'],
+          manifest: { epoch: 1, snapshot: 'plain-snap', stateVector: '', jid: 1, bytes: 10, clientId: 1 },
+        },
+        { encrypted: true }
+      )
+    ).toBe('invalid-encrypted-snapshot')
+    expect(
+      validCompact(
+        {
+          blockIds: ['b1'],
+          manifest: { epoch: 1, snapshot: makeFmd1(1, 32), stateVector: '', jid: 1, bytes: 67, clientId: 1 },
+        },
+        { encrypted: true }
+      )
+    ).toBeNull()
+  })
+
+  it('executeNoteOperation rechaza body, block, manifest y title en texto plano sin cobrar', async () => {
+    const store = seed({ 'notes/e1': encryptedNote() })
+
+    const bodyRes = await op(store, {
+      noteId: 'e1',
+      kind: 'body',
+      opId: 'op_enc_body_1',
+      payload: { markdown: '# secret plaintext' },
+    })
+    expect(bodyRes).toMatchObject({ ok: false, status: 400, error: 'invalid-encrypted-markdown' })
+
+    const titleRes = await op(store, {
+      noteId: 'e1',
+      kind: 'body',
+      opId: 'op_enc_title_1',
+      payload: { markdown: makeFmd1(1, 32), title: 'Readable title' },
+    })
+    expect(titleRes).toMatchObject({ ok: false, status: 400, error: 'plaintext-title-forbidden' })
+
+    const blockRes = await op(store, {
+      noteId: 'e1',
+      kind: 'block',
+      opId: 'op_enc_block_1',
+      payload: block(),
+    })
+    expect(blockRes).toMatchObject({ ok: false, status: 400, error: 'invalid-encrypted-data' })
+
+    const compactRes = await op(store, {
+      noteId: 'e1',
+      kind: 'compact',
+      opId: 'op_enc_compact_1',
+      payload: {
+        blockIds: ['b1'],
+        manifest: { epoch: 1, snapshot: 'plain-snap', stateVector: 'sv', jid: 1, bytes: 10, clientId: 1 },
+      },
+    })
+    expect(compactRes).toMatchObject({ ok: false, status: 400, error: 'invalid-encrypted-snapshot' })
+
+    expect(store.docs.has(`allowance/owner/days/${DAY}`)).toBe(false)
+  })
+
+  it('executeNoteOperation acepta escrituras fmd1 y preserva la marca encryption', async () => {
+    const store = seed({ 'notes/e1': encryptedNote() })
+    const meta = makeFmd1(0, 400)
+    const body = makeFmd1(1, 64)
+
+    const bodyRes = await op(store, {
+      noteId: 'e1',
+      kind: 'body',
+      opId: 'op_enc_ok_body',
+      payload: { markdown: body, title: '', tags: [], encryptedMeta: meta, version: 2 },
+    })
+    expect(bodyRes.ok).toBe(true)
+    expect(store.docs.get('notes/e1')).toMatchObject({
+      encryption: { v: 1 },
+      encryptedMeta: meta,
+      title: '',
+      version: 2,
+    })
+    expect(store.docs.get('notes/e1/body/main')).toMatchObject({ markdown: body })
+
+    const blockRes = await op(store, {
+      noteId: 'e1',
+      kind: 'block',
+      opId: 'op_enc_ok_block',
+      payload: block({ data: makeFmd1(0, 24) }),
+    })
+    expect(blockRes.ok).toBe(true)
+
+    const compactRes = await op(store, {
+      noteId: 'e1',
+      kind: 'compact',
+      opId: 'op_enc_ok_compact',
+      payload: {
+        blockIds: ['op_enc_ok_block'],
+        manifest: { epoch: 1, snapshot: makeFmd1(1, 48), stateVector: '', jid: 1, bytes: 83, clientId: 42 },
+      },
+    })
+    expect(compactRes.ok).toBe(true)
+  })
+
+  it('mantiene las notas en texto plano sin cambios', async () => {
+    const store = seed()
+    const bodyRes = await op(store, {
+      noteId: 'n1',
+      kind: 'body',
+      opId: 'op_plain_body_1',
+      payload: { markdown: '# hello plaintext', title: 'Plain', tags: ['a'] },
+    })
+    expect(bodyRes.ok).toBe(true)
+    expect((await op(store, { noteId: 'n1', kind: 'block', opId: 'op_plain_block_1' })).ok).toBe(true)
   })
 })
