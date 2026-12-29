@@ -175,7 +175,7 @@ service cloud.firestore {
     function validFolder(d, folderId) {
       return d.keys().hasOnly([
           'ownerId', 'name', 'parentId', 'sort', 'order', 'tags', 'memberIds', 'roles', 'access',
-          'encryption', 'encryptedName', 'encryptedKey', 'createdAt', 'updatedAt'
+          'encryption', 'encryptedName', 'encryptedKey', 'encryptedAt', 'createdAt', 'updatedAt'
         ])
         && isString(d.ownerId)
         && isString(d.name)
@@ -183,6 +183,7 @@ service cloud.firestore {
         && validEncryption(d)
         && validEncryptedName(d)
         && validEncryptedKey(d)
+        && (!d.keys().hasAny(['encryptedAt']) || d.encryptedAt == null || isTimestamp(d.encryptedAt))
         // Private encrypted folders keep the name and key sealed and disallow sharing.
         && (!isEncrypted(d) || (
           d.name == ''
@@ -223,8 +224,9 @@ service cloud.firestore {
 
       allow update: if resource != null
         && validFolder(request.resource.data, folderId)
-        && encryptionUnchanged(resource.data, request.resource.data)
+        && folderEncryptionUpdateAllowed(resource.data, request.resource.data)
         && (!isEncrypted(resource.data)
+          || !isEncrypted(request.resource.data)
           || request.resource.data.encryptedKey == resource.data.encryptedKey)
         && memberCapHolds(resource.data, request.resource.data)
         && (
@@ -290,6 +292,31 @@ service cloud.firestore {
     function encryptionUnchanged(current, next) {
       return !isEncrypted(current)
         || (isEncrypted(next) && next.encryption == current.encryption);
+    }
+
+    // Folder owners may convert a folder between plaintext and encrypted.
+    function folderEncryptionUpdateAllowed(current, next) {
+      return encryptionUnchanged(current, next)
+        || (isRoleOwner(current)
+          && (
+            (!isEncrypted(current) && isEncrypted(next))
+            || (isEncrypted(current)
+              && !next.keys().hasAny(['encryption', 'encryptedKey', 'encryptedName', 'encryptedAt']))
+          ));
+    }
+
+    // Note owners may convert a note between plaintext and encrypted.
+    function noteEncryptionToggled(current, next) {
+      return (
+          (!isEncrypted(current) && isEncrypted(next))
+          || (isEncrypted(current)
+            && !next.keys().hasAny(['encryption', 'encryptedKey', 'encryptedMeta']))
+        )
+        && isAclOwner(current);
+    }
+
+    function noteEncryptionUpdateAllowed(current, next) {
+      return encryptionUnchanged(current, next) || noteEncryptionToggled(current, next);
     }
 
     // ---------- notes ----------
@@ -362,11 +389,13 @@ service cloud.firestore {
     }
 
     // Moving, sharing, trashing and restoring stay open; so does a commit that
-    // restores the note and edits it at once.
+    // restores the note and edits it at once, or an owner converting a trashed
+    // note between plaintext and encrypted.
     function contentUntouchedInTrash(current, next) {
       return !inTrash(current) || !inTrash(next)
         || !next.diff(current).affectedKeys()
-          .hasAny(['title', 'markdown', 'markdownBytes', 'tags', 'encryptedMeta', 'version']);
+          .hasAny(['title', 'markdown', 'markdownBytes', 'tags', 'encryptedMeta', 'version'])
+        || noteEncryptionToggled(current, next);
     }
 
     function ownershipUnchanged(current, next) {
@@ -410,7 +439,7 @@ service cloud.firestore {
       allow update: if resource != null
         && validNote(request.resource.data)
         && ownershipUnchanged(resource.data, request.resource.data)
-        && encryptionUnchanged(resource.data, request.resource.data)
+        && noteEncryptionUpdateAllowed(resource.data, request.resource.data)
         && contentUntouchedInTrash(resource.data, request.resource.data)
         // An inheriting note copies its folder's list, and the cap was already
         // applied there: a note may still move into a grandfathered folder.
@@ -490,6 +519,13 @@ service cloud.firestore {
       return isEncrypted(getAfter(/databases/$(database)/documents/notes/$(noteId)).data);
     }
 
+    function noteEncryptionToggledInBatch(noteId) {
+      return noteEncryptionToggled(
+        get(/databases/$(database)/documents/notes/$(noteId)).data,
+        getAfter(/databases/$(database)/documents/notes/$(noteId)).data
+      );
+    }
+
     // The note body: one document, same ACL as the note it belongs to.
     match /notes/{noteId}/body/{docId} {
       allow read: if canRead(noteAcl(noteId));
@@ -497,14 +533,14 @@ service cloud.firestore {
       // `create` sigue permitido porque una nota nueva escribe cuerpo y nota en
       // la misma transacción; con el proxy activo, el `update` pasa por él.
       allow create: if canWrite(noteAclAfter(noteId))
-        && !noteInTrashAfter(noteId)
+        && (!noteInTrashAfter(noteId) || noteEncryptionToggledInBatch(noteId))
         && docId == 'main'
         && validBody(request.resource.data)
         && (!noteEncryptedAfter(noteId) || isFmd1(request.resource.data.markdown));
 
       allow update: if !proxyEnforced()
         && canWrite(noteAclAfter(noteId))
-        && !noteInTrashAfter(noteId)
+        && (!noteInTrashAfter(noteId) || noteEncryptionToggledInBatch(noteId))
         && docId == 'main'
         && validBody(request.resource.data)
         && (!noteEncryptedAfter(noteId) || isFmd1(request.resource.data.markdown));
@@ -550,14 +586,14 @@ service cloud.firestore {
       allow read: if canRead(noteAcl(noteId));
 
       allow write: if canWrite(noteAcl(noteId))
-        && !noteInTrash(noteId)
+        && (!noteInTrash(noteId) || noteEncryptionToggledInBatch(noteId))
         && request.resource.data.keys().hasOnly([
             'epoch', 'snapshot', 'stateVector', 'jid', 'bytes', 'clientId', 'updatedAt'
           ])
         && request.resource.data.epoch == 1
         && isString(request.resource.data.snapshot)
         && request.resource.data.snapshot.size() <= 900000
-        && (!noteEncrypted(noteId) || isFmd1(request.resource.data.snapshot))
+        && (!noteEncryptedAfter(noteId) || isFmd1(request.resource.data.snapshot))
         && isString(request.resource.data.stateVector)
         && request.resource.data.stateVector.size() <= 4096
         && request.resource.data.jid is int
@@ -948,6 +984,93 @@ service cloud.firestore {
       allow read: if signedIn() && uid() == userId;
       allow create, update: if signedIn() && uid() == userId;
       allow delete: if false;
+    }
+
+    // ---------- headless device key grants ----------
+    // Pending device P-256 public key registrations and wrapped fmd1 ECDH grants
+    // (docs/encryption-plan.md §5.4). Plaintext keys are never permitted here:
+    // `grant` may contain only `{ epk, ck }` for `grant/umk` or `grant/fk/{id}`.
+    function validGrantEnvelope(g) {
+      return g is map
+        && g.keys().hasOnly(['epk', 'ck'])
+        && isString(g.epk) && g.epk.size() >= 80 && g.epk.size() <= 120
+        && isString(g.ck) && g.ck.size() >= 40 && g.ck.size() <= 1024;
+    }
+
+    function validGrantSlot(s) {
+      return isString(s) && (
+        s == 'grant/umk'
+        || s.matches('^grant/fk/[A-Za-z0-9_-]{1,128}$')
+      );
+    }
+
+    function validDeviceGrantRequest(d) {
+      return d.keys().hasOnly([
+          'deviceId', 'deviceUid', 'name', 'kind', 'publicKey', 'fingerprint',
+          'status', 'slot', 'folderId', 'keyId', 'grant',
+          'createdAt', 'updatedAt', 'approvedAt', 'approvedBy'
+        ])
+        && isString(d.deviceId) && d.deviceId.size() >= 4 && d.deviceId.size() <= 128
+        && isString(d.deviceUid) && d.deviceUid.size() >= 4 && d.deviceUid.size() <= 128
+        && isString(d.name) && d.name.size() > 0 && d.name.size() <= 80
+        && d.kind in ['cli', 'agent', 'desktop']
+        && isString(d.publicKey) && d.publicKey.size() >= 84 && d.publicKey.size() <= 120
+        && isString(d.fingerprint) && d.fingerprint.matches('^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$')
+        && d.status in ['pending', 'approved', 'rejected']
+        && isTimestamp(d.createdAt)
+        && isTimestamp(d.updatedAt)
+        && (!d.keys().hasAny(['grant']) || validGrantEnvelope(d.grant))
+        && (!d.keys().hasAny(['slot']) || validGrantSlot(d.slot))
+        && (!d.keys().hasAny(['folderId']) || d.folderId == null || (isString(d.folderId) && d.folderId.size() <= 128))
+        && (!d.keys().hasAny(['keyId']) || (isString(d.keyId) && d.keyId.size() > 0 && d.keyId.size() <= 200))
+        && (!d.keys().hasAny(['approvedAt']) || isTimestamp(d.approvedAt))
+        && (!d.keys().hasAny(['approvedBy']) || isString(d.approvedBy))
+        && (d.status != 'approved' || (
+          d.keys().hasAny(['grant'])
+          && d.keys().hasAny(['slot'])
+          && d.keys().hasAny(['approvedBy'])
+        ))
+        && (d.status != 'pending' || !d.keys().hasAny(['grant']));
+    }
+
+    match /deviceGrants/{userId}/requests/{deviceId} {
+      allow get: if signedIn() && (
+        uid() == userId
+        || (resource != null && resource.data.deviceUid == uid())
+      );
+
+      allow list: if signedIn() && uid() == userId;
+
+      allow create: if signedIn()
+        && validDeviceGrantRequest(request.resource.data)
+        && request.resource.data.deviceId == deviceId
+        && request.resource.data.status == 'pending'
+        && !request.resource.data.keys().hasAny(['grant', 'approvedAt', 'approvedBy'])
+        && (
+          (uid() == userId && request.resource.data.deviceUid == uid())
+          || (
+            request.resource.data.deviceUid == uid()
+            && deviceId == uid()
+            && request.resource.data.kind == 'agent'
+          )
+        );
+
+      allow update: if signedIn()
+        && resource != null
+        && uid() == userId
+        && validDeviceGrantRequest(request.resource.data)
+        && request.resource.data.deviceId == resource.data.deviceId
+        && request.resource.data.deviceUid == resource.data.deviceUid
+        && request.resource.data.publicKey == resource.data.publicKey
+        && request.resource.data.fingerprint == resource.data.fingerprint
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (request.resource.data.status != 'approved'
+          || request.resource.data.approvedBy == uid());
+
+      allow delete: if signedIn() && (
+        uid() == userId
+        || (resource != null && resource.data.deviceUid == uid())
+      );
     }
 
     match /{document=**} {

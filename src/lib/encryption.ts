@@ -277,6 +277,27 @@ export async function setupEncryption(
   }
 }
 
+/**
+ * Temporarily unlock the raw 32-byte UMK bytes using the passphrase, run `fn`,
+ * and zero the buffer in `finally`. Keeps the cached device CryptoKey strictly
+ * non-extractable. Used when wrapping a device grant (`grantTo`).
+ */
+export async function withRawUmk<T>(
+  uid: string,
+  passphrase: string,
+  fn: (umkRaw: Uint8Array) => Promise<T>,
+  backend: KeyringBackend = firestoreKeyringBackend
+): Promise<T> {
+  const keyring = await backend.load(uid)
+  if (!keyring) throw new Error('encryption is not set up for this account')
+  const umk = await unlockKeyringWithPassphrase(keyring, passphrase)
+  try {
+    return await fn(umk)
+  } finally {
+    umk.fill(0)
+  }
+}
+
 /** Unlock encryption on this device using the passphrase. */
 export async function unlockWithPassphrase(
   uid: string,

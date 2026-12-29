@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Activity, ArrowDown, ArrowDownWideNarrow, ArrowUp, Bot, Download, FileDown, FilePlus, FolderLock, FolderPlus, HardDrive, Hash, Languages, Link2, LogIn, LogOut, Move, Palette, Pencil, Trash2, Upload, User } from 'lucide-react'
+import { Activity, ArrowDown, ArrowDownWideNarrow, ArrowUp, Bot, Download, FileDown, FilePlus, FolderLock, FolderOpen, FolderPlus, HardDrive, Hash, Languages, Link2, LogIn, LogOut, Move, Palette, Pencil, Trash2, Upload, User } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
 import { SidebarRail } from './components/SidebarRail'
 import { PaneBar } from './components/PaneBar'
@@ -32,6 +32,12 @@ import { TrashDialog } from './components/TrashDialog'
 import { InputDialog } from './components/InputDialog'
 import { AgentsPanel } from './components/AgentsPanel'
 import { EncryptionPanel } from './components/EncryptionPanel'
+import { ConvertFolderDialog } from './components/ConvertFolderDialog'
+import {
+  convertFolderToEncrypted,
+  convertFolderToPlaintext,
+  type ConversionDirection,
+} from './lib/folderConversion'
 import { UsagePanel } from './components/UsagePanel'
 import { ThemePanel } from './components/ThemePanel'
 import { LanguagePanel } from './components/LanguagePanel'
@@ -152,7 +158,7 @@ import {
   subscriptionActiveAt,
   type Subscription,
 } from './lib/subscription'
-import { auth } from './firebase'
+import { auth, db } from './firebase'
 import { retryAllSessions, setAllSessionsMode } from './lib/collab/noteSession'
 import { createModeSync } from './lib/collab/modeSync'
 import { GuestDraftDialog } from './components/GuestDraftDialog'
@@ -247,6 +253,7 @@ type Dialog =
   | { kind: 'move'; noteId: string }
   | { kind: 'delete-note'; noteId: string }
   | { kind: 'delete-folder'; folderId: string }
+  | { kind: 'convert-folder'; folderId: string; direction: ConversionDirection }
   | { kind: 'rename-folder'; folderId: string }
   | { kind: 'folder-tags'; folderId: string }
   | { kind: 'sort'; folderId: string }
@@ -2261,6 +2268,10 @@ function AppTree() {
 
   const shareFolderTarget =
     dialog.kind === 'share-folder' ? folders.find((f) => f.id === dialog.folderId) : undefined
+  const convertFolderTarget =
+    dialog.kind === 'convert-folder'
+      ? folders.find((f) => f.id === dialog.folderId)
+      : undefined
   const shareNote = dialog.kind === 'share-note' ? noteFor(dialog.noteId) : null
   const shareNoteFolder = shareNote ? sharedFolderOf(shareNote, folders) : null
   const moveNote = dialog.kind === 'move' ? noteFor(dialog.noteId) : null
@@ -2411,6 +2422,34 @@ function AppTree() {
               separatorBefore: true,
               onSelect: () => setDialog({ kind: 'share-folder', folderId: folder.id }),
             })
+          }
+          if (encEnabled && !guest && encryptionKey) {
+            if (!isEncryptedFolder(folder)) {
+              const isPrivate = folder.memberIds.length <= 1 && folder.access === 'restricted'
+              if (isPrivate) {
+                items.push({
+                  label: t('menu.folder.encrypt'),
+                  icon: <FolderLock size={14} />,
+                  onSelect: () =>
+                    setDialog({ kind: 'convert-folder', folderId: folder.id, direction: 'encrypt' }),
+                })
+              }
+            } else {
+              if (!folder.encryptedAt) {
+                items.push({
+                  label: t('menu.folder.resumeEncrypt'),
+                  icon: <FolderLock size={14} />,
+                  onSelect: () =>
+                    setDialog({ kind: 'convert-folder', folderId: folder.id, direction: 'encrypt' }),
+                })
+              }
+              items.push({
+                label: t('menu.folder.decrypt'),
+                icon: <FolderOpen size={14} />,
+                onSelect: () =>
+                  setDialog({ kind: 'convert-folder', folderId: folder.id, direction: 'decrypt' }),
+              })
+            }
           }
           items.push({
             label: t('menu.folder.delete'),
@@ -2905,6 +2944,7 @@ function AppTree() {
             hint: t('settings.hints.agents'),
             content: (
               <AgentsPanel
+                uid={viewer.uid}
                 agents={agents}
                 error={agentsError}
                 folders={folders}
@@ -3364,6 +3404,55 @@ function AppTree() {
           busyLabel={t('common.deleting')}
           danger
           onConfirm={() => handleDeleteFolder(deleteFolder)}
+          onClose={() => setDialog({ kind: 'none' })}
+        />
+      )}
+
+      {dialog.kind === 'convert-folder' && convertFolderTarget && encryptionKey && db && (
+        <ConvertFolderDialog
+          folderName={convertFolderTarget.name}
+          direction={dialog.direction}
+          resuming={isEncryptedFolder(convertFolderTarget) && !convertFolderTarget.encryptedAt}
+          encryptedAt={convertFolderTarget.encryptedAt}
+          onRun={async (signal, onProgress) => {
+            const firestore = db!
+            const outcome =
+              dialog.direction === 'encrypt'
+                ? await convertFolderToEncrypted({
+                    fs: firestore,
+                    folderId: convertFolderTarget.id,
+                    umk: encryptionKey,
+                    uid: viewer.uid,
+                    folderNameFallback: convertFolderTarget.name || t('app.folderName'),
+                    signal,
+                    onProgress,
+                  })
+                : await convertFolderToPlaintext({
+                    fs: firestore,
+                    folderId: convertFolderTarget.id,
+                    umk: encryptionKey,
+                    uid: viewer.uid,
+                    folderNameFallback: convertFolderTarget.name || t('app.folderName'),
+                    signal,
+                    onProgress,
+                  })
+            if (outcome.folderKey && !outcome.aborted) {
+              setFolderKeys((prev) => ({ ...prev, [convertFolderTarget.id]: outcome.folderKey! }))
+            }
+            if (outcome.folderName && dialog.direction === 'decrypt' && !outcome.aborted) {
+              setFolderKeys((prev) => {
+                const next = { ...prev }
+                delete next[convertFolderTarget.id]
+                return next
+              })
+              setDecryptedFolderNames((prev) => {
+                const next = { ...prev }
+                delete next[convertFolderTarget.id]
+                return next
+              })
+            }
+            return outcome
+          }}
           onClose={() => setDialog({ kind: 'none' })}
         />
       )}

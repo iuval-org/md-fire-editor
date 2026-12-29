@@ -5,6 +5,8 @@
 import { login, loginWithBrowser, logout, whoami, pairingCode, saveAgentSession } from './auth.mjs'
 import { AgentError, openStore, listNotes, listFolders, listTags, readNote, patchNote, appendNote, createNote, deleteNote, renameNote, moveNote, createFolder, searchNotes } from './core.mjs'
 import { defaultAgentName, formatAgents, listAgents, registerAgent, renameAgent } from './agents.mjs'
+import { loadOrCreateDeviceKeyPair, pollDeviceGrant, publishDeviceGrantRequest } from './device-grant.mjs'
+import { createSecretStore } from './keychain.mjs'
 import { parseArgs } from './args.mjs'
 import { RateLimitError } from './rate-limit.mjs'
 import { AGENT_OPS_PER_DAY } from './firestore-rest.mjs'
@@ -36,6 +38,51 @@ async function readStdin() {
 try {
   switch (command) {
     case 'login': {
+      if (args.headless === true) {
+        const isAgent = args.agent === true
+        let ownerUid = typeof args.owner === 'string' ? args.owner.trim() : ''
+        if (isAgent && !ownerUid) fail(t('cli.login.headlessMissingOwner'), 64)
+
+        let me = await whoami()
+        if (isAgent && !me) {
+          const creds = await login()
+          me = { uid: creds.uid, agentId: creds.uid, agentName: null }
+        }
+        const db = await openStore()
+        if (!ownerUid) ownerUid = db.uid
+        const deviceId = isAgent ? db.uid : (me?.agentId || db.newId())
+        const name = typeof args.name === 'string' ? args.name : (me?.agentName || defaultAgentName())
+        const store = createSecretStore(
+          typeof args['key-store'] === 'string' ? { mode: args['key-store'] } : undefined
+        )
+        const keyPair = await loadOrCreateDeviceKeyPair(store)
+        const req = await publishDeviceGrantRequest(db, {
+          ownerUid,
+          deviceId,
+          deviceUid: db.uid,
+          name,
+          kind: isAgent ? 'agent' : 'cli',
+          keyPair,
+        })
+        process.stdout.write(
+          `${t('cli.login.headlessPublished')}\n` +
+            `${t('cli.login.headlessFingerprintLabel')} ${req.fingerprint}\n` +
+            `${t('cli.login.headlessDeviceLabel')} ${req.deviceId.slice(0, 8)}\n`
+        )
+        if (args['no-poll'] === true) break
+        process.stdout.write(`${t('cli.login.headlessWaiting')}\n`)
+        const timeoutSec = Number(args.timeout)
+        const accepted = await pollDeviceGrant(db, {
+          ownerUid,
+          deviceId,
+          keyPair,
+          store,
+          ...(Number.isFinite(timeoutSec) && timeoutSec > 0 ? { timeoutMs: timeoutSec * 1000 } : {}),
+        })
+        process.stdout.write(`${t('cli.login.headlessApproved', accepted)}\n`)
+        break
+      }
+
       if (args.agent === true) {
         const creds = await login()
         process.stdout.write(
