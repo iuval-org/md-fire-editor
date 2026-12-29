@@ -124,7 +124,11 @@ describe('the download page', () => {
 
   it('offers the desktop app without requiring the agent path', () => {
     expect(page).toContain('Download FireMD Sync')
-    expect(page).toContain('/downloads/downloads.json')
+    // The manifest is fetched by a file: the CSP drops inline scripts.
+    expect(page).toContain('src="/site/downloads.js"')
+    expect(readFileSync(resolve(ROOT, 'public/site/downloads.js'), 'utf8')).toContain(
+      '/downloads/downloads.json'
+    )
     expect(page).toContain('FireMD-Sync-latest-aarch64.dmg')
     expect(page).toContain('FireMD-Sync-latest-x64.dmg')
     expect(page).toContain('FireMD-Sync-latest-x64-setup.exe')

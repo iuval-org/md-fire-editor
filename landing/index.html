@@ -52,394 +52,276 @@
     <meta property="og:locale" content="en_US" />
     <meta property="og:image" content="https://firemd.app/og-image.png" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <style>
-      @font-face {
-        font-family: "Inter";
-        font-style: normal;
-        font-weight: 100 900;
-        font-display: swap;
-        src: url("/fonts/inter-latin-var.woff2") format("woff2");
-      }
-      :root {
-        color-scheme: light dark;
-        --bg: #ffffff;
-        --page: #ffffff;
-        --text: #22222a;
-        --muted: #5c5c66;
-        --border: #e3e3e6;
-        --accent: #6f5ce0;
-        --accent-solid: #6f5ce0;
-        --accent-ink: #5646c4;
-        --tint: #f4f2ff;
-        --radius: 10px;
-        font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --bg: #1e1e1e;
-          --page: #181818;
-          --text: #dadada;
-          --muted: #a8a8a8;
-          --border: #3a3a3a;
-          --accent: #8b7cf8;
-          --accent-solid: #7566d9;
-          --accent-ink: #c3b9ff;
-          --tint: #262232;
-        }
-      }
-      * { box-sizing: border-box; }
-      html { scroll-behavior: smooth; }
-      body {
-        margin: 0;
-        background: var(--bg);
-        color: var(--text);
-        font-size: 16px;
-        line-height: 1.6;
-        -webkit-font-smoothing: antialiased;
-      }
-      a { color: var(--accent-ink); text-underline-offset: 3px; }
-      a:hover { text-decoration-thickness: 2px; }
-      .wrap { width: min(100% - 40px, 960px); margin: 0 auto; }
-      header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 16px;
-        padding: 20px 0;
-        border-bottom: 1px solid var(--border);
-      }
-      .brand {
-        display: inline-flex;
-        align-items: center;
-        gap: 10px;
-        font-weight: 650;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-        font-size: 13px;
-        color: var(--text);
-        text-decoration: none;
-      }
-      .brand img { width: 22px; height: 22px; display: block; }
-      .button {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        min-height: 38px;
-        padding: 8px 16px;
-        border-radius: var(--radius);
-        background: var(--accent-solid);
-        color: #fff;
-        font-weight: 550;
-        text-decoration: none;
-        border: 1px solid transparent;
-      }
-      .button:hover { filter: brightness(0.94); }
-      .button.secondary {
-        background: transparent;
-        color: var(--text);
-        border-color: var(--border);
-      }
-      main { padding: 56px 0 72px; }
-      .eyebrow {
-        color: var(--muted);
-        font-size: 12px;
-        font-weight: 650;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        margin: 0 0 14px;
-      }
-      h1 {
-        font-size: clamp(32px, 6vw, 52px);
-        line-height: 1.08;
-        letter-spacing: -0.03em;
-        margin: 0 0 18px;
-        text-wrap: balance;
-        max-width: 18ch;
-      }
-      .lede {
-        font-size: clamp(17px, 2.4vw, 20px);
-        color: var(--muted);
-        max-width: 62ch;
-        margin: 0 0 28px;
-      }
-      .actions { display: flex; flex-wrap: wrap; gap: 12px; }
-      section { margin-top: 64px; }
-      h2 {
-        font-size: clamp(22px, 3.4vw, 30px);
-        letter-spacing: -0.02em;
-        line-height: 1.2;
-        margin: 0 0 10px;
-      }
-      .section-lede { color: var(--muted); margin: 0 0 24px; max-width: 62ch; }
-      .pillars {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-        gap: 14px;
-        margin-top: 22px;
-      }
-      .card {
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 20px;
-        background: var(--page);
-      }
-      .card h3 { margin: 0 0 8px; font-size: 16px; letter-spacing: -0.01em; }
-      .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
-      .plans {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-        gap: 14px;
-        margin-top: 22px;
-      }
-      .plan {
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 22px;
-        background: var(--page);
-      }
-      .plan.featured { border-color: var(--accent); background: var(--tint); }
-      .plan .label {
-        font-size: 12px;
-        font-weight: 650;
-        letter-spacing: 0.1em;
-        text-transform: uppercase;
-        color: var(--muted);
-        margin: 0 0 8px;
-      }
-      .plan .price { font-size: 30px; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 4px; }
-      .plan .price small { font-size: 14px; font-weight: 500; color: var(--muted); }
-      .plan ul { margin: 14px 0 0; padding-left: 18px; color: var(--muted); font-size: 14.5px; }
-      .plan li { margin: 6px 0; }
-      .note {
-        margin-top: 16px;
-        padding: 14px 16px;
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        color: var(--muted);
-        font-size: 14px;
-      }
-      .faq { margin-top: 22px; border-top: 1px solid var(--border); }
-      .faq details { border-bottom: 1px solid var(--border); padding: 16px 0; }
-      .faq summary { cursor: pointer; font-weight: 600; }
-      .faq p { color: var(--muted); margin: 10px 0 0; }
-      footer {
-        border-top: 1px solid var(--border);
-        padding: 28px 0 40px;
-        color: var(--muted);
-        font-size: 13.5px;
-        display: flex;
-        flex-wrap: wrap;
-        gap: 12px 22px;
-        align-items: center;
-        justify-content: space-between;
-      }
-      footer nav { display: flex; flex-wrap: wrap; gap: 12px 18px; }
-      code {
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 0.92em;
-        background: var(--tint);
-        padding: 1px 5px;
-        border-radius: 4px;
-      }
-      @media (max-width: 560px) {
-        main { padding: 40px 0 56px; }
-        section { margin-top: 48px; }
-        .actions .button { flex: 1 1 auto; justify-content: center; }
-      }
-    
-      /* ---------- tariff table ---------- */
-      .tariff {
-        width: 100%;
-        border-collapse: collapse;
-        margin: 14px 0 10px;
-        font-size: 14.5px;
-      }
-      .tariff caption {
-        text-align: left;
-        color: var(--muted);
-        font-size: 13px;
-        padding-bottom: 8px;
-      }
-      .tariff th,
-      .tariff td {
-        text-align: left;
-        padding: 9px 12px;
-        border-bottom: 1px solid var(--border);
-        vertical-align: top;
-      }
-      .tariff th {
-        font-weight: 600;
-      }
-      .tariff td:last-child,
-      .tariff th:last-child {
-        text-align: right;
-        white-space: nowrap;
-        font-variant-numeric: tabular-nums;
-      }
-      .tariff tr:last-child td {
-        border-bottom: none;
-      }
-      .tariff-scroll {
-        overflow-x: auto;
-      }
-    </style>
+    <link rel="preload" href="/site/firemd-display.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/site/site.css" />
   </head>
   <body>
-    <div class="wrap">
-      <header>
-        <a class="brand" href="/info/">
-          <img src="/favicon.svg" alt="" width="22" height="22" />
-          FireMD
-        </a>
-        <a class="button" href="/">Open the editor</a>
-      </header>
-
-      <main>
-        <p class="eyebrow">Markdown workspace for people and agents</p>
-        <h1>A shared Markdown workspace for people and AI agents.</h1>
-        <p class="lede">
-          Your team and your AI agents work on the same Markdown notes. Folders carry permissions
-          you can revoke instantly, two people can type in the same paragraph at once, and an agent
-          you authorise reads and edits through a plain-text CLI or MCP server, with the same
-          permissions as a person and an etag guard against overwriting.
-        </p>
-        <div class="actions">
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="flame">
+      <header class="top">
+        <div class="wrap">
+          <a class="brand" href="/info/">FireMD</a>
+          <nav aria-label="Site">
+            <a href="/info/" aria-current="page">What it is</a>
+            <a href="/pricing/">Pricing</a>
+            <a href="/downloads/">Apps</a>
+            <a href="/agent.md">Agent guide</a>
+          </nav>
           <a class="button" href="/">Open the editor</a>
-          <a class="button secondary" href="/pricing/">See pricing</a>
         </div>
-        <p class="note">
-          You can try it without an account: open the editor and start typing. Signing in with Google
-          keeps the notes on your account and makes them reachable from other devices.
-        </p>
-
-        <section id="what">
-          <h2>What FireMD is for</h2>
-          <p class="section-lede">
-            Plenty of apps do one of these. FireMD does the four together, which is what a
-            workspace shared between people and agents needs:
+      </header>
+    </div>
+    <main id="main">
+      <section class="hero flame">
+        <div class="wrap">
+          <h1>Your team and your AI&nbsp;agent, on the same note.</h1>
+          <div class="hero-under">
+            <p class="lede">
+              FireMD is a shared Markdown workspace for people and AI agents. Everyone edits the
+              same notes at once, under the same permissions, and nobody overwrites anybody.
+            </p>
+            <div class="actions">
+              <a class="button" href="/">Open the editor</a>
+              <span>You can try it without an account.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="stage-field" aria-labelledby="demo-title">
+        <div class="wrap">
+          <div class="stage">
+            <div class="sheet note">
+              <div class="note-head">
+                <h2 class="note-title" id="demo-title">Launch checklist</h2>
+                <p class="note-record"><span id="demo-version">v4</span><br />Work/Launch</p>
+              </div>
+              <p>
+                <span data-type="900">We ship on Thursday.</span><span class="caret" data-name="Ana" style="--who: #067a55"></span>
+                Whoever finishes a task ticks it here, and the agent adds what is missing.
+              </p>
+              <ul class="tasks" id="demo-tasks">
+                <li><label><input type="checkbox" checked /><span>Write the runbook</span></label></li>
+                <li><label><input type="checkbox" /><span>Invite the reviewers</span></label></li>
+                <li><label><input type="checkbox" /><span>Publish the changelog</span></label></li>
+              </ul>
+            </div>
+            <div class="term">
+              <p class="term-title">The same note, as your agent reads it</p>
+              <pre id="demo-log" role="log" tabindex="0" aria-label="Agent terminal"><b>$ firemd cat 3f9a1c2b --etag
+</b>4-9f2c1a5b6d7e
+- [x] Write the runbook
+- [ ] Invite the reviewers
+- [ ] Publish the changelog
+</pre>
+              <button class="button" id="demo-run" type="button" hidden>Run the agent's edit</button>
+            </div>
+          </div>
+          <p class="stage-hint soft">
+            Try it: tick a task, then run the agent's edit. It read the note before you changed it, so
+            its first attempt is refused, and it reads again instead of overwriting you.
           </p>
-          <div class="pillars">
-            <div class="card">
-              <h3>Permissions that hold</h3>
-              <p>
-                Owner, can edit, read only, per folder and per note. Revoking access to a folder
-                cuts every note inside it at once, because the server checks the folder on each
-                operation.
+        </div>
+      </section>
+
+      <section id="what">
+        <div class="room">
+          <div class="wrap">
+            <div class="room-head">
+              <h2>What FireMD is for</h2>
+              <p class="lede soft">
+                Plenty of apps do one of these. A workspace shared between people and agents needs all
+                four together.
               </p>
             </div>
-            <div class="card">
-              <h3>Simultaneous editing</h3>
-              <p>
-                Two people, or a person and an agent, can type in the same paragraph without
-                overwriting each other. Edits merge as soon as the connection allows, and a
-                prepaid balance adds live cursors.
+            <div class="pair">
+              <div>
+                <h3>Permissions that hold</h3>
+                <p class="soft">
+                  Owner, can edit or read only, per folder and per note. Revoking a folder cuts every
+                  note inside it at once, because the server checks the folder on each operation.
+                </p>
+              </div>
+              <figure>
+              <table class="people">
+                <caption>Clients/Norte, shared with</caption>
+                <tbody>
+                  <tr><td><span>Ana</span></td><td data-role>Owner</td><td></td></tr>
+                  <tr>
+                    <td><span>Leo</span></td><td data-role>Can edit</td>
+                    <td><button type="button" data-revoke aria-label="Revoke or restore Leo's access" hidden>Revoke</button></td>
+                  </tr>
+                  <tr>
+                    <td><span>Research agent</span></td><td data-role>Read only</td>
+                    <td><button type="button" data-revoke aria-label="Revoke or restore the agent's access" hidden>Revoke</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </figure>
+            </div>
+          </div>
+        </div>
+        <div class="room room--sheet">
+          <div class="wrap">
+            <p class="duet">
+            <span data-type>Two people can write</span><span class="caret" data-name="Ana" style="--who: #067a55">&#8288;</span>
+            <span data-type>in the same sentence at the same</span><span class="caret" data-name="Leo" style="--who: #2563eb">&#8288;</span> time.
+          </p>
+            <div class="pair pair--text">
+                            <h3>Simultaneous editing</h3>
+              <p class="soft">
+                Edits merge as soon as the connection allows, so neither of you overwrites the other.
+                A prepaid balance adds the live cursors.
               </p>
             </div>
-            <div class="card">
+          </div>
+        </div>
+        <div class="room room--ink">
+          <div class="wrap pair pair--flip">
+            <div>
               <h3>Agents in plain text</h3>
-              <p>
-                A CLI and an MCP server answer in plain text, not JSON, so listing a folder costs an
-                agent a fraction of the tokens. Every write carries an etag, so an agent never
-                overwrites a change it has not seen.
+              <p class="soft">
+                The CLI and the MCP server answer in text, not JSON, so listing a folder costs an agent
+                a fraction of the tokens. An edit can carry an etag, and a stale one is refused.
               </p>
             </div>
-            <div class="card">
+            <figure class="term">
+            <pre data-reveal tabindex="0" aria-label="Output of firemd ls and firemd find"><b>$ firemd ls --folder Norte</b>
+<span>3f9a1c2b  Runbook     2026-12-27  Clients/Norte</span>
+<span>9d2e4f01  Decisions   2026-12-22  Clients/Norte</span>
+<span>b41c77ae  Onboarding  2026-12-19  Clients/Norte</span>
+<b>$ firemd find rollback</b>
+<span>3f9a1c2b:14: ## Rollback</span></pre>
+          </figure>
+          </div>
+        </div>
+        <div class="room">
+          <div class="wrap pair">
+            <div>
               <h3>Writing that stays Markdown</h3>
-              <p>
+              <p class="soft">
                 Headings, lists, tables, code blocks, properties. The note you export is the note you
                 wrote, and the vault opens in Obsidian or any other editor.
               </p>
             </div>
-          </div>
-        </section>
+            <figure>
+            <pre class="raw" data-reveal><i>##</i> Rollback
 
-        <section id="who">
+<i>1.</i> Stop the deploy.
+<i>2.</i> Restore <i>`</i>v41<i>`</i> from the <i>[[</i>Releases<i>]]</i> page.
+<i>3.</i> Tell <i>**</i>support<i>**</i> before you tell anyone else.
+
+<i>- [x]</i> Rehearsed on staging</pre>
+          </figure>
+          </div>
+        </div>
+      </section>
+
+      <section class="room room--recess" id="who">
+        <div class="wrap">
           <h2>Who it is for</h2>
-          <div class="pillars">
-            <div class="card">
-              <h3>Technical teams of 2 to 5</h3>
-              <p>
-                Specs, runbooks and decisions in one shared folder, edited together, with access
-                you can take back the day someone leaves.
-              </p>
+          <dl class="facts">
+            <div>
+              <dt>Technical teams of 2 to 5</dt>
+              <dd>
+                Specs, runbooks and decisions in one shared folder, edited together, with access you
+                can take back the day someone leaves.
+              </dd>
             </div>
-            <div class="card">
-              <h3>Developers who connect Claude or Cursor</h3>
-              <p>
+            <div>
+              <dt>Developers who connect Claude or Cursor</dt>
+              <dd>
                 Point an agent at your notes through the MCP server or the CLI. It signs in as you,
                 sees only what you can see, and <code>firemd logout</code> revokes it.
-              </p>
+              </dd>
             </div>
-            <div class="card">
-              <h3>Freelancers with living documentation</h3>
-              <p>
+            <div>
+              <dt>Freelancers with living documentation</dt>
+              <dd>
                 Share a client folder with read or edit access, keep writing in Markdown, and close
                 the folder when the engagement ends.
-              </p>
+              </dd>
             </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="room plain" id="privacy">
+        <div class="wrap">
+          <h2>FireMD is not end-to-end encrypted, on&nbsp;purpose.</h2>
+          <div class="cols">
+            <p>
+              Folder rules run on the server and agents read the notes you share with them. Both need
+              to see the content to work. Notes are encrypted in transit and at rest by the hosting
+              provider, which can technically read them.
+            </p>
+            <p>
+              What you get instead is permissions the server enforces on every operation, and access
+              you can revoke instantly, for people and agents alike. If you need a service that never
+              sees your plaintext, FireMD is not that service. The
+              <a href="/privacy/">privacy policy</a> has the details.
+            </p>
           </div>
-          <p>
-            It is a web app, <a href="/downloads/">installable as an app</a>, and it keeps working
-            offline with the notes you already opened.
-          </p>
-        </section>
+        </div>
+      </section>
 
-        <section id="privacy">
-          <h2>Privacy: what it is and what it is not</h2>
-          <p>
-            FireMD is <strong>not end-to-end encrypted</strong>, and that is a design choice, not a
-            missing feature. Folder rules run on the server and agents read the notes you share
-            with them, and both need to see the content to work. Notes are encrypted in transit and
-            at rest by the hosting provider, which can technically read them.
-          </p>
-          <p>
-            What you get instead: permissions per folder and per note that the server enforces on
-            every operation, and access you can revoke instantly, for people and agents alike. If
-            you need a service that never sees your plaintext, FireMD is not that service. The
-            <a href="/privacy/">privacy policy</a> has the details.
-          </p>
-        </section>
-
-        <section id="price">
-          <h2>What it costs</h2>
-          <p>
-            <strong>Free daily quota.</strong> 100 MB of storage, 6,000 writing actions and 700 agent
-            operations per day, renewed every day, no card required.
-          </p>
-          <p>
-            <strong>Agents, prepaid.</strong> Usage beyond the quota, and agent work in particular,
-            is paid from a prepaid balance bought in packs of 5 or 20 US dollars and charged per
-            unit at published prices.
-          </p>
-          <p>
-            The details, including the per-unit tariff, are on the
-            <a href="/pricing/">pricing page</a>.
-          </p>
-        </section>
-
-        <section id="more">
-          <h2>Read more</h2>
-          <ul class="planul">
-            <li><a href="/pricing/">Pricing and free tier</a></li>
-            <li><a href="/downloads/">Desktop and mobile apps</a></li>
-            <li><a href="/agent.md">Agent guide: CLI and MCP server</a></li>
-            <li><a href="/terms/">Terms of service</a></li>
-            <li><a href="/privacy/">Privacy policy</a></li>
-            <li><a href="/refund/">Refund policy</a></li>
-            <li><a href="/llms.txt">llms.txt</a>, for AI agents</li>
+      <section class="room room--sheet" id="price">
+        <div class="wrap price-row">
+          <p class="numeral">$0</p>
+          <div>
+            <h2>What it costs, most days</h2>
+            <p>
+              <strong>Free daily quota.</strong> 100 MB of storage, 6,000 writing actions and 700 agent
+              operations per day, renewed every day, no card required.
+            </p>
+            <p>
+              <strong>Prepaid beyond that.</strong> Heavier use, and agent work in particular, is paid
+              from a balance bought in packs of 5 or 20 US dollars and charged per unit at published
+              prices. <a href="/pricing/">See the prices and estimate yours</a>.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="foot flame">
+      <div class="wrap">
+        <h2>Open a note and start typing.</h2>
+        <a class="button" href="/">Open the editor</a>
+        <nav class="foot-links" aria-label="Footer">
+          <ul>
+            <li><a href="/">Editor</a></li>
+            <li><a href="/info/">What it is</a></li>
+            <li><a href="/pricing/">Pricing</a></li>
+            <li><a href="/downloads/">Apps</a></li>
           </ul>
-        </section>
-
-        <footer>
-          <p>FireMD, a shared Markdown workspace for people and AI agents. Contact: iuvalgoldansky@gmail.com</p>
-          <p>
-            <a href="/">Editor</a> · <a href="/pricing/">Pricing</a> ·
-            <a href="/terms/">Terms</a> · <a href="/privacy/">Privacy</a> ·
-            <a href="/refund/">Refunds</a> · <a href="/downloads/">Apps</a> ·
-            <a href="/agent.md">Agents (CLI/MCP)</a>
-          </p>
-        </footer>
-      </main>
-    </div>
+          <ul>
+            <li><a href="/agent.md">Agent guide (CLI, MCP)</a></li>
+            <li><a href="/llms.txt">llms.txt</a></li>
+          </ul>
+          <ul>
+            <li><a href="/terms/">Terms</a></li>
+            <li><a href="/privacy/">Privacy</a></li>
+            <li><a href="/refund/">Refunds</a></li>
+          </ul>
+        </nav>
+        <p class="foot-about">
+          FireMD, a shared Markdown workspace for people and AI agents. Contact:
+          <a href="mailto:iuvalgoldansky@gmail.com">iuvalgoldansky@gmail.com</a>
+        </p>
+      </div>
+      <svg class="ember" data-reveal viewBox="40 0 450 500" aria-hidden="true" focusable="false">
+        <g class="blaze">
+          <path pathLength="1" d="M 132 480 C 116 462, 104 444, 95 425 C 83 404, 74 382, 69 362 C 66 340, 63 320, 63 300 C 64 278, 71 246, 86 220 C 98 202, 114 178, 134 152 C 139 172, 142 194, 145 214 C 148 228, 156 240, 168 246 C 173 235, 175 221, 175 206 C 174 190, 176 172, 182 158 C 189 141, 199 128, 209 116 C 220 104, 231 88, 238 72 C 242 60, 244 44, 246 22 C 258 26, 268 32, 276 44 C 290 62, 308 72, 320 88 C 326 104, 334 118, 340 138 C 344 154, 346 170, 347 186 C 348 196, 352 204, 356 200 C 366 190, 377 172, 384 154 L 392 142 C 407 154, 420 172, 431 190 C 437 210, 444 232, 446 256 C 447 274, 447 290, 447 302" />
+          <path class="tongue" pathLength="1" d="M 253 196 C 249 212, 244 226, 236 240 C 227 256, 211 270, 195 281 C 180 291, 165 305, 156 322 C 149 338, 148 356, 150 374 C 152 394, 156 412, 161 430 C 165 444, 169 456, 173 466" />
+        </g>
+        <g>
+          <path pathLength="1" d="M 144 480 L 340 480 L 470 306 L 260 306 Z" />
+          <path class="line" pathLength="1" d="M 272 351 L 400 351" />
+          <path class="line" pathLength="1" d="M 254 385 L 370 385" />
+          <path class="line" pathLength="1" d="M 238 419 L 335 419" />
+        </g>
+      </svg>
+    </footer>
+    <script src="/site/site.js" defer></script>
+    <script src="/site/info.js" defer></script>
   </body>
 </html>

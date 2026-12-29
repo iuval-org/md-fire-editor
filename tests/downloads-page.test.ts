@@ -2,7 +2,7 @@
 /**
  * The download page builds its buttons from `/downloads/downloads.json`, which
  * the build writes only when a desktop bundle exists. These tests execute the
- * inline script against a fake manifest, so a typo in an id or a class name
+ * page's script against a fake manifest, so a typo in an id or a class name
  * fails here instead of shipping a page that silently shows nothing.
  */
 import { readFileSync } from 'node:fs'
@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const HTML = readFileSync(resolve(ROOT, 'public/downloads/index.html'), 'utf8')
+const SCRIPT = readFileSync(resolve(ROOT, 'public/site/downloads.js'), 'utf8')
 
 const sha = 'a'.repeat(64)
 const manifest = {
@@ -40,14 +41,16 @@ const manifest = {
 }
 
 function load(fetchImpl: (url: string) => Promise<unknown>) {
-  return new JSDOM(HTML, {
-    runScripts: 'dangerously',
+  const dom = new JSDOM(HTML, {
+    runScripts: 'outside-only',
     url: 'https://firemd.app/downloads/',
     beforeParse(window) {
       // jsdom has no fetch; the page only needs the JSON response.
       window.fetch = fetchImpl as typeof window.fetch
     },
   })
+  dom.window.eval(SCRIPT)
+  return dom
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10))

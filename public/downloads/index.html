@@ -32,282 +32,180 @@
     <meta property="og:locale" content="en_US" />
     <meta property="og:image" content="https://firemd.app/og-image.png" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <style>
-      @font-face {
-        font-family: "Inter";
-        font-style: normal;
-        font-weight: 100 900;
-        font-display: swap;
-        src: url("/fonts/inter-latin-var.woff2") format("woff2");
-      }
-      :root {
-        color-scheme: light dark;
-        --bg: #ffffff;
-        --text: #22222a;
-        --muted: #5c5c66;
-        --border: #e3e3e6;
-        --accent: #6f5ce0;
-        --accent-solid: #6f5ce0;
-        --accent-ink: #5646c4;
-        --tint: #f4f2ff;
-        --radius: 10px;
-        font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --bg: #1e1e1e;
-          --text: #dadada;
-          --muted: #a8a8a8;
-          --border: #3a3a3a;
-          --accent: #8b7cf8;
-          --accent-solid: #7566d9;
-          --accent-ink: #c3b9ff;
-          --tint: #262232;
-        }
-      }
-      * { box-sizing: border-box; }
-      body {
-        margin: 0;
-        background: var(--bg);
-        color: var(--text);
-        font-size: 16px;
-        line-height: 1.6;
-        -webkit-font-smoothing: antialiased;
-      }
-      a { color: var(--accent-ink); text-underline-offset: 3px; }
-      .wrap { width: min(100% - 40px, 860px); margin: 0 auto; }
-      header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 16px;
-        padding: 20px 0;
-        border-bottom: 1px solid var(--border);
-      }
-      .brand {
-        display: inline-flex;
-        align-items: center;
-        gap: 10px;
-        font-weight: 650;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-        font-size: 13px;
-        color: var(--text);
-        text-decoration: none;
-      }
-      .brand img { width: 22px; height: 22px; display: block; }
-      main { padding: 48px 0 64px; }
-      .eyebrow {
-        color: var(--muted);
-        font-size: 12px;
-        font-weight: 650;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        margin: 0 0 14px;
-      }
-      h1 {
-        font-size: clamp(30px, 5.5vw, 44px);
-        line-height: 1.1;
-        letter-spacing: -0.03em;
-        margin: 0 0 16px;
-        text-wrap: balance;
-        max-width: 22ch;
-      }
-      .lede { font-size: 18px; color: var(--muted); margin: 0 0 28px; max-width: 64ch; }
-      .grid { display: grid; gap: 14px; margin: 28px 0 10px; }
-      @media (min-width: 640px) { .grid { grid-template-columns: 1fr 1fr; } }
-      .card {
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 18px 20px;
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-      }
-      .card h2 { font-size: 19px; margin: 0; letter-spacing: -0.01em; }
-      .meta { margin: 0; color: var(--muted); font-size: 13px; }
-      .meta code { font-size: 12px; }
-      .button {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-        min-height: 40px;
-        padding: 9px 16px;
-        border-radius: var(--radius);
-        background: var(--accent-solid);
-        color: #fff;
-        font-weight: 550;
-        text-decoration: none;
-        margin-top: auto;
-        text-align: center;
-      }
-      .button:hover { filter: brightness(0.94); }
-      .button.secondary {
-        background: transparent;
-        color: var(--text);
-        border: 1px solid var(--border);
-      }
-      .note {
-        border: 1px solid var(--border);
-        background: var(--tint);
-        border-radius: var(--radius);
-        padding: 14px 16px;
-        font-size: 14px;
-        color: var(--muted);
-        margin: 18px 0 0;
-      }
-      section { margin-top: 52px; }
-      h2 { font-size: clamp(21px, 3vw, 26px); letter-spacing: -0.02em; margin: 0 0 10px; }
-      ul { margin: 0 0 12px; padding-left: 22px; }
-      li { margin: 4px 0; }
-      footer {
-        margin-top: 56px;
-        padding-top: 18px;
-        border-top: 1px solid var(--border);
-        color: var(--muted);
-        font-size: 14px;
-      }
-      footer a { color: var(--accent-ink); }
-    </style>
+    <link rel="preload" href="/site/firemd-display.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/site/site.css" />
   </head>
   <body>
-    <div class="wrap">
-      <header>
-        <a class="brand" href="/info/">
-          <img src="/icon.svg" alt="" />
-          FireMD
-        </a>
-        <a class="button secondary" href="/">Open the editor</a>
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="flame">
+      <header class="top">
+        <div class="wrap">
+          <a class="brand" href="/info/">FireMD</a>
+          <nav aria-label="Site">
+            <a href="/info/">What it is</a>
+            <a href="/pricing/">Pricing</a>
+            <a href="/downloads/" aria-current="page">Apps</a>
+            <a href="/agent.md">Agent guide</a>
+          </nav>
+          <a class="button" href="/">Open the editor</a>
+        </div>
       </header>
-
-      <main>
-        <p class="eyebrow">Apps</p>
-        <h1>Download FireMD Sync</h1>
-        <p class="lede">
-          Your notes stay in FireMD, and a folder on your computer stays in sync with them, so
-          you can edit the same files in Obsidian or any other editor. No agent, no CLI and no
-          terminal: install it, sign in, pick a folder.
-        </p>
-
-        <div id="installers" class="grid" aria-live="polite"></div>
-
-        <p id="no-build" class="note" hidden>
-          No desktop build is published right now. You can still use FireMD in the browser, or
-          install the web app on your phone below.
-        </p>
-
-        <noscript>
-          <p class="note">
-            JavaScript is off, so the list of builds cannot load. The current installers, when a
-            build has been published, are:
-            <a href="/downloads/FireMD-Sync-latest-aarch64.dmg">macOS, Apple Silicon (.dmg)</a>,
-            <a href="/downloads/FireMD-Sync-latest-x64.dmg">macOS, Intel (.dmg)</a>
-            and
-            <a href="/downloads/FireMD-Sync-latest-x64-setup.exe">Windows (.exe)</a>.
-          </p>
-        </noscript>
-
-        <p class="note">
-          The builds are not code-signed yet. On macOS, open the downloaded app with
-          right-click then Open the first time; on Windows, SmartScreen may ask you to confirm.
-          The app syncs through the same permissions and the same manifest as the CLI, and a
-          conflict never overwrites your work: it leaves a
-          <code>.conflicto-YYYYMMDDHHMM.md</code> file next to the note.
-        </p>
-
-        <section id="phone">
-          <h2>On your phone</h2>
-          <p>
-            FireMD runs in the browser and installs as an app, with no store account and no
-            second app to keep updated.
-          </p>
-          <ul>
-            <li>
-              <strong>iPhone and iPad:</strong> open <a href="/">firemd.app</a> in Safari, tap
-              Share, then <em>Add to Home Screen</em>.
-            </li>
-            <li>
-              <strong>Android:</strong> open <a href="/">firemd.app</a> in Chrome, open the menu,
-              then <em>Install app</em> or <em>Add to Home screen</em>.
-            </li>
-          </ul>
-          <p>
-            The notes you have already opened keep working offline. The
-            <a href="/info/">explanation page</a> has the rest.
-          </p>
-        </section>
-
-        <section id="agent">
-          <h2>Working with an AI agent?</h2>
-          <p>
-            The desktop app is optional and separate. If you want an agent to read and edit your
-            notes, the CLI and the MCP server are documented in the
-            <a href="/agent.md">agent guide</a>.
-          </p>
-        </section>
-
-        <footer>
-          <p>FireMD, collaborative Markdown notes. Contact: iuvalgoldansky@gmail.com</p>
-          <p>
-            <a href="/">Editor</a> · <a href="/pricing/">Pricing</a> ·
-            <a href="/info/">What it is for</a> ·
-            <a href="/terms/">Terms</a> · <a href="/privacy/">Privacy</a> ·
-            <a href="/refund/">Refunds</a> · <a href="/agent.md">Agents (CLI/MCP)</a>
-          </p>
-        </footer>
-      </main>
     </div>
+    <main id="main">
+      <section class="hero flame">
+        <div class="wrap split">
+          <div>
+            <h1>Your notes, as files in a folder.</h1>
+            <p class="lede">
+              FireMD Sync keeps a folder on your computer in step with your account, so you can edit the
+              same notes in Obsidian or any other editor. No agent, no CLI and no terminal.
+            </p>
+            <div class="actions">
+              <a class="button" id="get" href="#computer">Get it for your computer</a>
+              <a href="#phone">Install it on a phone</a>
+            </div>
+          </div>
+          <figure class="sheet folder" aria-label="A synced folder with the same notes as the app">
+            <p>FireMD</p>
+            <ul data-reveal>
+              <li>Clients <span>3 notes</span></li>
+              <li class="in">Runbook.md <span>Synced</span></li>
+              <li class="in">Decisions.md <span>Synced</span></li>
+              <li class="in">Onboarding.md <span>Synced</span></li>
+              <li>Launch checklist.md <span>Synced</span></li>
+              <li>Roadmap.canvas <span>Synced</span></li>
+            </ul>
+          </figure>
+        </div>
+      </section>
 
-    <script>
-      // The installers are published by scripts/downloads.mjs at build time. If
-      // the site was deployed from a checkout that had not built the desktop app,
-      // there is no manifest and the page says so instead of linking to a 404.
-      ;(async () => {
-        const box = document.getElementById('installers')
-        const empty = document.getElementById('no-build')
+      <section class="room" id="computer">
+        <div class="wrap">
+          <h2>Download FireMD Sync</h2>
+          <p class="soft">Install it, sign in, pick a folder. That is the whole setup.</p>
 
-        const mb = (bytes) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+          <div id="installers" aria-live="polite"></div>
 
-        try {
-          const response = await fetch('/downloads/downloads.json', { cache: 'no-cache' })
-          if (!response.ok) throw new Error(String(response.status))
-          const manifest = await response.json()
-          const files = Array.isArray(manifest.files) ? manifest.files : []
-          if (files.length === 0) throw new Error('no files')
+          <p id="no-build" class="card" hidden>
+            No desktop build is published right now. You can still <a href="/">use FireMD in the
+            browser</a>, or install the web app on your phone below.
+          </p>
 
-          for (const file of files) {
-            const card = document.createElement('div')
-            card.className = 'card'
+          <noscript>
+            <p class="card">
+              JavaScript is off, so the list of builds cannot load. The current installers, when a
+              build has been published, are:
+              <a href="/downloads/FireMD-Sync-latest-aarch64.dmg">macOS, Apple Silicon (.dmg)</a>,
+              <a href="/downloads/FireMD-Sync-latest-x64.dmg">macOS, Intel (.dmg)</a>
+              and
+              <a href="/downloads/FireMD-Sync-latest-x64-setup.exe">Windows (.exe)</a>.
+            </p>
+          </noscript>
 
-            const title = document.createElement('h2')
-            title.textContent = `${file.platform} · ${file.arch}`
-            card.append(title)
+          <p id="first-open" class="first-open" hidden>
+            The builds are not code-signed yet. On macOS, open the downloaded app with right-click then
+            Open the first time. On Windows, SmartScreen may ask you to confirm.
+          </p>
 
-            const meta = document.createElement('p')
-            meta.className = 'meta'
-            meta.textContent = `Version ${manifest.version} · ${mb(file.size)} · ${file.label}`
-            card.append(meta)
+          <dl class="facts">
+            <div>
+              <dt>A conflict never overwrites your work</dt>
+              <dd>
+                If a note changed in both places, the app leaves a
+                <code>.conflicto-YYYYMMDDHHMM.md</code> file next to it and you decide.
+              </dd>
+            </div>
+            <div>
+              <dt>The same permissions as everywhere</dt>
+              <dd>
+                The app syncs through the same rules and the same manifest as the CLI, so it sees only
+                what your account can see.
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </section>
 
-            const hash = document.createElement('p')
-            hash.className = 'meta'
-            hash.textContent = `sha256 ${String(file.sha256).slice(0, 16)}…`
-            hash.title = file.sha256
-            card.append(hash)
+      <section class="room room--ink" id="phone">
+        <div class="wrap">
+          <h2>On your phone</h2>
+          <p class="soft">
+            FireMD runs in the browser and installs as an app, with no store account and no second app
+            to keep updated. Notes you have already opened keep working offline.
+          </p>
+          <div class="phones">
+            <div>
+              <h3>iPhone and iPad</h3>
+              <ol>
+                <li>Open <a href="/">firemd.app</a> in Safari.</li>
+                <li>Tap Share.</li>
+                <li>Choose <strong>Add to Home Screen</strong>.</li>
+              </ol>
+            </div>
+            <div>
+              <h3>Android</h3>
+              <ol>
+                <li>Open <a href="/">firemd.app</a> in Chrome.</li>
+                <li>Open the menu.</li>
+                <li>Choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      </section>
 
-            const link = document.createElement('a')
-            link.className = 'button'
-            link.href = `/downloads/${file.latest}`
-            link.setAttribute('download', file.file)
-            link.textContent = `Download ${file.label}`
-            card.append(link)
-
-            box.append(card)
-          }
-        } catch {
-          empty.hidden = false
-        }
-      })()
-    </script>
+      <section class="room plain" id="agent">
+        <div class="wrap">
+          <h2>Working with an AI agent?</h2>
+          <div class="cols">
+            <p>
+              The desktop app is optional and separate. If you want an agent to read and edit your notes,
+              the CLI and the MCP server are documented in the <a href="/agent.md">agent guide</a>.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="foot flame">
+      <div class="wrap">
+        <h2>Or skip the install and start typing.</h2>
+        <a class="button" href="/">Open the editor</a>
+        <nav class="foot-links" aria-label="Footer">
+          <ul>
+            <li><a href="/">Editor</a></li>
+            <li><a href="/info/">What it is</a></li>
+            <li><a href="/pricing/">Pricing</a></li>
+            <li><a href="/downloads/">Apps</a></li>
+          </ul>
+          <ul>
+            <li><a href="/agent.md">Agent guide (CLI, MCP)</a></li>
+            <li><a href="/llms.txt">llms.txt</a></li>
+          </ul>
+          <ul>
+            <li><a href="/terms/">Terms</a></li>
+            <li><a href="/privacy/">Privacy</a></li>
+            <li><a href="/refund/">Refunds</a></li>
+          </ul>
+        </nav>
+        <p class="foot-about">
+          FireMD, a shared Markdown workspace for people and AI agents. Contact:
+          <a href="mailto:iuvalgoldansky@gmail.com">iuvalgoldansky@gmail.com</a>
+        </p>
+      </div>
+      <svg class="ember" data-reveal viewBox="40 0 450 500" aria-hidden="true" focusable="false">
+        <g class="blaze">
+          <path pathLength="1" d="M 132 480 C 116 462, 104 444, 95 425 C 83 404, 74 382, 69 362 C 66 340, 63 320, 63 300 C 64 278, 71 246, 86 220 C 98 202, 114 178, 134 152 C 139 172, 142 194, 145 214 C 148 228, 156 240, 168 246 C 173 235, 175 221, 175 206 C 174 190, 176 172, 182 158 C 189 141, 199 128, 209 116 C 220 104, 231 88, 238 72 C 242 60, 244 44, 246 22 C 258 26, 268 32, 276 44 C 290 62, 308 72, 320 88 C 326 104, 334 118, 340 138 C 344 154, 346 170, 347 186 C 348 196, 352 204, 356 200 C 366 190, 377 172, 384 154 L 392 142 C 407 154, 420 172, 431 190 C 437 210, 444 232, 446 256 C 447 274, 447 290, 447 302" />
+          <path class="tongue" pathLength="1" d="M 253 196 C 249 212, 244 226, 236 240 C 227 256, 211 270, 195 281 C 180 291, 165 305, 156 322 C 149 338, 148 356, 150 374 C 152 394, 156 412, 161 430 C 165 444, 169 456, 173 466" />
+        </g>
+        <g>
+          <path pathLength="1" d="M 144 480 L 340 480 L 470 306 L 260 306 Z" />
+          <path class="line" pathLength="1" d="M 272 351 L 400 351" />
+          <path class="line" pathLength="1" d="M 254 385 L 370 385" />
+          <path class="line" pathLength="1" d="M 238 419 L 335 419" />
+        </g>
+      </svg>
+    </footer>
+    <script src="/site/site.js" defer></script>
+    <script src="/site/downloads.js" defer></script>
   </body>
 </html>

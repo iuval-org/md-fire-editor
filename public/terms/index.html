@@ -15,416 +15,239 @@
     <meta property="og:site_name" content="FireMD" />
     <meta property="og:locale" content="en_US" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <style>
-      @font-face {
-        font-family: "Inter";
-        font-style: normal;
-        font-weight: 100 900;
-        font-display: swap;
-        src: url("/fonts/inter-latin-var.woff2") format("woff2");
-      }
-      :root {
-        color-scheme: light dark;
-        --bg: #ffffff;
-        --page: #ffffff;
-        --text: #22222a;
-        --muted: #5c5c66;
-        --border: #e3e3e6;
-        --accent: #6f5ce0;
-        --accent-solid: #6f5ce0;
-        --accent-ink: #5646c4;
-        --tint: #f4f2ff;
-        --radius: 10px;
-        font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --bg: #1e1e1e;
-          --page: #181818;
-          --text: #dadada;
-          --muted: #a8a8a8;
-          --border: #3a3a3a;
-          --accent: #8b7cf8;
-          --accent-solid: #7566d9;
-          --accent-ink: #c3b9ff;
-          --tint: #262232;
-        }
-      }
-      * { box-sizing: border-box; }
-      html { scroll-behavior: smooth; }
-      body {
-        margin: 0;
-        background: var(--bg);
-        color: var(--text);
-        font-size: 16px;
-        line-height: 1.6;
-        -webkit-font-smoothing: antialiased;
-      }
-      a { color: var(--accent-ink); text-underline-offset: 3px; }
-      a:hover { text-decoration-thickness: 2px; }
-      .wrap { width: min(100% - 40px, 960px); margin: 0 auto; }
-      header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 16px;
-        padding: 20px 0;
-        border-bottom: 1px solid var(--border);
-      }
-      .brand {
-        display: inline-flex;
-        align-items: center;
-        gap: 10px;
-        font-weight: 650;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-        font-size: 13px;
-        color: var(--text);
-        text-decoration: none;
-      }
-      .brand img { width: 22px; height: 22px; display: block; }
-      .button {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        min-height: 38px;
-        padding: 8px 16px;
-        border-radius: var(--radius);
-        background: var(--accent-solid);
-        color: #fff;
-        font-weight: 550;
-        text-decoration: none;
-        border: 1px solid transparent;
-      }
-      .button:hover { filter: brightness(0.94); }
-      .button.secondary {
-        background: transparent;
-        color: var(--text);
-        border-color: var(--border);
-      }
-      main { padding: 56px 0 72px; }
-      .eyebrow {
-        color: var(--muted);
-        font-size: 12px;
-        font-weight: 650;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        margin: 0 0 14px;
-      }
-      h1 {
-        font-size: clamp(32px, 6vw, 52px);
-        line-height: 1.08;
-        letter-spacing: -0.03em;
-        margin: 0 0 18px;
-        text-wrap: balance;
-        max-width: 18ch;
-      }
-      .lede {
-        font-size: clamp(17px, 2.4vw, 20px);
-        color: var(--muted);
-        max-width: 62ch;
-        margin: 0 0 28px;
-      }
-      .actions { display: flex; flex-wrap: wrap; gap: 12px; }
-      section { margin-top: 64px; }
-      h2 {
-        font-size: clamp(22px, 3.4vw, 30px);
-        letter-spacing: -0.02em;
-        line-height: 1.2;
-        margin: 0 0 10px;
-      }
-      .section-lede { color: var(--muted); margin: 0 0 24px; max-width: 62ch; }
-      .pillars {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-        gap: 14px;
-        margin-top: 22px;
-      }
-      .card {
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 20px;
-        background: var(--page);
-      }
-      .card h3 { margin: 0 0 8px; font-size: 16px; letter-spacing: -0.01em; }
-      .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
-      .plans {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-        gap: 14px;
-        margin-top: 22px;
-      }
-      .plan {
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 22px;
-        background: var(--page);
-      }
-      .plan.featured { border-color: var(--accent); background: var(--tint); }
-      .plan .label {
-        font-size: 12px;
-        font-weight: 650;
-        letter-spacing: 0.1em;
-        text-transform: uppercase;
-        color: var(--muted);
-        margin: 0 0 8px;
-      }
-      .plan .price { font-size: 30px; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 4px; }
-      .plan .price small { font-size: 14px; font-weight: 500; color: var(--muted); }
-      .plan ul { margin: 14px 0 0; padding-left: 18px; color: var(--muted); font-size: 14.5px; }
-      .plan li { margin: 6px 0; }
-      .note {
-        margin-top: 16px;
-        padding: 14px 16px;
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        color: var(--muted);
-        font-size: 14px;
-      }
-      .faq { margin-top: 22px; border-top: 1px solid var(--border); }
-      .faq details { border-bottom: 1px solid var(--border); padding: 16px 0; }
-      .faq summary { cursor: pointer; font-weight: 600; }
-      .faq p { color: var(--muted); margin: 10px 0 0; }
-      footer {
-        border-top: 1px solid var(--border);
-        padding: 28px 0 40px;
-        color: var(--muted);
-        font-size: 13.5px;
-        display: flex;
-        flex-wrap: wrap;
-        gap: 12px 22px;
-        align-items: center;
-        justify-content: space-between;
-      }
-      footer nav { display: flex; flex-wrap: wrap; gap: 12px 18px; }
-      code {
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 0.92em;
-        background: var(--tint);
-        padding: 1px 5px;
-        border-radius: 4px;
-      }
-      @media (max-width: 560px) {
-        main { padding: 40px 0 56px; }
-        section { margin-top: 48px; }
-        .actions .button { flex: 1 1 auto; justify-content: center; }
-      }
-    
-      /* ---------- tariff table ---------- */
-      .tariff {
-        width: 100%;
-        border-collapse: collapse;
-        margin: 14px 0 10px;
-        font-size: 14.5px;
-      }
-      .tariff caption {
-        text-align: left;
-        color: var(--muted);
-        font-size: 13px;
-        padding-bottom: 8px;
-      }
-      .tariff th,
-      .tariff td {
-        text-align: left;
-        padding: 9px 12px;
-        border-bottom: 1px solid var(--border);
-        vertical-align: top;
-      }
-      .tariff th {
-        font-weight: 600;
-      }
-      .tariff td:last-child,
-      .tariff th:last-child {
-        text-align: right;
-        white-space: nowrap;
-        font-variant-numeric: tabular-nums;
-      }
-      .tariff tr:last-child td {
-        border-bottom: none;
-      }
-      .tariff-scroll {
-        overflow-x: auto;
-      }
-    </style>
+    <link rel="preload" href="/site/firemd-display.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/site/site.css" />
   </head>
   <body>
-    <div class="wrap">
-      <header>
-        <a class="brand" href="/">
-          <img src="/favicon.svg" alt="" width="22" height="22" />
-          FireMD
-        </a>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="/info/">FireMD</a>
+        <nav aria-label="Site">
+          <a href="/info/">What it is</a>
+          <a href="/pricing/">Pricing</a>
+          <a href="/downloads/">Apps</a>
+          <a href="/agent.md">Agent guide</a>
+        </nav>
         <a class="button" href="/">Open the editor</a>
-      </header>
-
-      <main>
-        <p class="eyebrow">Terms of service</p>
+      </div>
+    </header>
+    <main id="main">
+      <div class="wrap legal-head">
         <h1>The terms for using FireMD</h1>
         <p class="lede">
           These terms apply when you create an account or use firemd.app. If you do not agree with
           them, do not use the service.
         </p>
-        <p class="note">Last updated 28 December 2026.</p>
-
-        <section id="service">
-          <h2>The service</h2>
-          <p>
-            FireMD is a Markdown notes application. You write notes, organise them in folders, and
-            share them with other people. Notes are stored on our servers so they can be opened from
-            any device. The app also ships a command line interface and an MCP server that let an
-            agent you authorise read and edit notes with the permissions you grant.
-          </p>
-          <p>
-            There is a free daily quota. Usage above it is paid from a prepaid balance. Both are
-            described on the <a href="/pricing/">pricing page</a>, which is part of these terms.
-          </p>
-        </section>
-
-        <section id="account">
-          <h2>Your account</h2>
-          <p>
-            You sign in with a Google account. You are responsible for keeping that account secure,
-            and for anything done with your FireMD account, including by agents you connect. One
-            person or organisation per account: do not share credentials, and do not create accounts
-            by automated means.
-          </p>
-          <p>
-            You must be old enough to consent to data processing in your country. If you are using
-            FireMD for an organisation, you confirm you are allowed to accept these terms for it.
-          </p>
-        </section>
-
-        <section id="use">
-          <h2>Acceptable use</h2>
-          <p>Do not use FireMD to store or share material that is illegal, or to do any of these:</p>
-          <ul class="planul">
-            <li>attack, overload or probe the service or the providers behind it;</li>
-            <li>circumvent the free quota, the metering or the access rules;</li>
-            <li>create accounts or top-ups by script or by fraud;</li>
-            <li>resell the service, or provide it to third parties as your own;</li>
-            <li>scrape other people's notes, or reach data you were not granted;</li>
-            <li>upload malware or content that infringes someone else's rights.</li>
+        <p class="soft">Last updated 28 December 2026.</p>
+      </div>
+      <div class="wrap legal">
+        <nav class="toc" aria-label="On this page">
+          <ul>
+            <li><a href="#service">The service</a></li>
+            <li><a href="#account">Your account</a></li>
+            <li><a href="#use">Acceptable use</a></li>
+            <li><a href="#content">Your content</a></li>
+            <li><a href="#credit">Prepaid credit</a></li>
+            <li><a href="#payments">Payments and taxes</a></li>
+            <li><a href="#availability">Availability and changes</a></li>
+            <li><a href="#termination">Suspension and closure</a></li>
+            <li><a href="#liability">Liability</a></li>
+            <li><a href="#law">Governing law</a></li>
+            <li><a href="#language">Language</a></li>
+            <li><a href="#contact">Contact</a></li>
           </ul>
-          <p>
-            Exceeding the free quota is not a breach: it is answered with the prepaid balance. What
-            is not allowed is trying to avoid being measured.
-          </p>
-        </section>
+        </nav>
+        <div>
+          <section id="service">
+            <h2>The service</h2>
+            <p>
+              FireMD is a Markdown notes application. You write notes, organise them in folders, and
+              share them with other people. Notes are stored on our servers so they can be opened from
+              any device. The app also ships a command line interface and an MCP server that let an
+              agent you authorise read and edit notes with the permissions you grant.
+            </p>
+            <p>
+              There is a free daily quota. Usage above it is paid from a prepaid balance. Both are
+              described on the <a href="/pricing/">pricing page</a>, which is part of these terms.
+            </p>
+          </section>
 
-        <section id="content">
-          <h2>Your content</h2>
-          <p>
-            Your notes remain yours. You give us the limited licence we need to run the service:
-            store, copy for backups, transmit to your devices and to the people you share with, and
-            display in the app. That licence ends when you delete the content, apart from backups
-            that expire on their own schedule.
-          </p>
-          <p>
-            You are responsible for what you write and for who you share it with. We do not review
-            notes, and we do not use them for advertising or to train models.
-          </p>
-        </section>
+          <section id="account">
+            <h2>Your account</h2>
+            <p>
+              You sign in with a Google account. You are responsible for keeping that account secure,
+              and for anything done with your FireMD account, including by agents you connect. One
+              person or organisation per account: do not share credentials, and do not create accounts
+              by automated means.
+            </p>
+            <p>
+              You must be old enough to consent to data processing in your country. If you are using
+              FireMD for an organisation, you confirm you are allowed to accept these terms for it.
+            </p>
+          </section>
 
-        <section id="credit">
-          <h2>Prepaid credit</h2>
-          <p>
-            The prepaid balance pays for metered usage of this service: writes, reads, deletes,
-            storage and transfer, at the per-unit prices published on the pricing page. Credit is
-            not money, is not a deposit, and gives no right to a refund except as described in the
-            <a href="/refund/">refund policy</a>.
-          </p>
-          <p>
-            Credit is tied to one account. It cannot be transferred, gifted, resold or exchanged for
-            cash, and it is only spendable inside FireMD. Unused credit expires 24 months after
-            purchase. Nothing tops up the balance on its own: every purchase is one you make.
-          </p>
-        </section>
+          <section id="use">
+            <h2>Acceptable use</h2>
+            <p>Do not use FireMD to store or share material that is illegal, or to do any of these:</p>
+            <ul class="dash">
+              <li>attack, overload or probe the service or the providers behind it;</li>
+              <li>circumvent the free quota, the metering or the access rules;</li>
+              <li>create accounts or top-ups by script or by fraud;</li>
+              <li>resell the service, or provide it to third parties as your own;</li>
+              <li>scrape other people's notes, or reach data you were not granted;</li>
+              <li>upload malware or content that infringes someone else's rights.</li>
+            </ul>
+            <p>
+              Exceeding the free quota is not a breach: it is answered with the prepaid balance. What
+              is not allowed is trying to avoid being measured.
+            </p>
+          </section>
 
-        <section id="payments">
-          <h2>Payments and taxes</h2>
-          <p>
-            Card payments are processed by Polar as merchant of record. Polar charges the card,
-            issues the receipt, handles sales tax and VAT, and appears on your statement. We receive
-            the order and its amount, never your card details.
-          </p>
-          <p>
-            Prices are shown in US dollars and can be updated. A price change never reduces the value
-            of credit you already bought: the balance you hold is spent at the prices that applied
-            when you bought it, as recorded in your usage ledger.
-          </p>
-        </section>
+          <section id="content">
+            <h2>Your content</h2>
+            <p>
+              Your notes remain yours. You give us the limited licence we need to run the service:
+              store, copy for backups, transmit to your devices and to the people you share with, and
+              display in the app. That licence ends when you delete the content, apart from backups
+              that expire on their own schedule.
+            </p>
+            <p>
+              You are responsible for what you write and for who you share it with. We do not review
+              notes, and we do not use them for advertising or to train models.
+            </p>
+          </section>
 
-        <section id="availability">
-          <h2>Availability and changes</h2>
-          <p>
-            We work to keep FireMD available, but it is provided without a service level agreement.
-            There will be maintenance windows, and features may change or be withdrawn. If we
-            discontinue the service, we will give 60 days of notice in the app and keep the export
-            working for that period.
-          </p>
-        </section>
+          <section id="credit">
+            <h2>Prepaid credit</h2>
+            <p>
+              The prepaid balance pays for metered usage of this service: writes, reads, deletes,
+              storage and transfer, at the per-unit prices published on the pricing page. Credit is
+              not money, is not a deposit, and gives no right to a refund except as described in the
+              <a href="/refund/">refund policy</a>.
+            </p>
+            <p>
+              Credit is tied to one account. It cannot be transferred, gifted, resold or exchanged for
+              cash, and it is only spendable inside FireMD. Unused credit expires 24 months after
+              purchase. Nothing tops up the balance on its own: every purchase is one you make.
+            </p>
+          </section>
 
-        <section id="termination">
-          <h2>Suspension and closure</h2>
-          <p>
-            You can stop using FireMD at any time. We may suspend or close an account that breaks
-            these terms, that we are required to stop serving, or that is being used to attack the
-            service. Except where the law forbids it, we tell you what happened and give you a window
-            to export your notes first.
-          </p>
-        </section>
+          <section id="payments">
+            <h2>Payments and taxes</h2>
+            <p>
+              Card payments are processed by Polar as merchant of record. Polar charges the card,
+              issues the receipt, handles sales tax and VAT, and appears on your statement. We receive
+              the order and its amount, never your card details.
+            </p>
+            <p>
+              Prices are shown in US dollars and can be updated. A price change never reduces the value
+              of credit you already bought: the balance you hold is spent at the prices that applied
+              when you bought it, as recorded in your usage ledger.
+            </p>
+          </section>
 
-        <section id="liability">
-          <h2>Liability</h2>
-          <p>
-            FireMD is provided as it is. To the extent the law allows, we exclude implied warranties
-            and we are not liable for lost profits, lost data caused by your own action, or indirect
-            damages. Our total liability for any claim is limited to the amount you paid us in the
-            twelve months before the claim.
-          </p>
-          <p>
-            Nothing in these terms limits rights you have under mandatory consumer law in your
-            country, including the right to a remedy when a paid service is not delivered.
-          </p>
-        </section>
+          <section id="availability">
+            <h2>Availability and changes</h2>
+            <p>
+              We work to keep FireMD available, but it is provided without a service level agreement.
+              There will be maintenance windows, and features may change or be withdrawn. If we
+              discontinue the service, we will give 60 days of notice in the app and keep the export
+              working for that period.
+            </p>
+          </section>
 
-        <section id="law">
-          <h2>Governing law</h2>
-          <p>
-            These terms are governed by the laws of Uruguay, where the service is operated. If you
-            are a consumer, you keep the protection of the mandatory rules of the country where you
-            live.
-          </p>
-        </section>
+          <section id="termination">
+            <h2>Suspension and closure</h2>
+            <p>
+              You can stop using FireMD at any time. We may suspend or close an account that breaks
+              these terms, that we are required to stop serving, or that is being used to attack the
+              service. Except where the law forbids it, we tell you what happened and give you a window
+              to export your notes first.
+            </p>
+          </section>
 
-        <section id="language">
-          <h2>Language</h2>
-          <p>
-            English is the authoritative, legally binding version of these terms. Any translation
-            provided in the future is a courtesy copy only; if there is a conflict, the English text
-            governs.
-          </p>
-        </section>
+          <section id="liability">
+            <h2>Liability</h2>
+            <p>
+              FireMD is provided as it is. To the extent the law allows, we exclude implied warranties
+              and we are not liable for lost profits, lost data caused by your own action, or indirect
+              damages. Our total liability for any claim is limited to the amount you paid us in the
+              twelve months before the claim.
+            </p>
+            <p>
+              Nothing in these terms limits rights you have under mandatory consumer law in your
+              country, including the right to a remedy when a paid service is not delivered.
+            </p>
+          </section>
 
-        <section id="contact">
-          <h2>Contact</h2>
-          <p>
-            Questions about these terms go to
-            <a href="mailto:iuvalgoldansky@gmail.com">iuvalgoldansky@gmail.com</a>. We may update
-            these terms; the date at the top changes, and a significant change is announced in the
-            app before it applies.
-          </p>
-        </section>
+          <section id="law">
+            <h2>Governing law</h2>
+            <p>
+              These terms are governed by the laws of Uruguay, where the service is operated. If you
+              are a consumer, you keep the protection of the mandatory rules of the country where you
+              live.
+            </p>
+          </section>
 
-        <footer>
-          <p>FireMD, collaborative Markdown notes.</p>
-          <p>
-            <a href="/">Editor</a> · <a href="/pricing/">Pricing</a> ·
-            <a href="/refund/">Refunds</a> · <a href="/privacy/">Privacy</a> ·
-            <a href="/downloads/">Apps</a> · <a href="/agent.md">Agents (CLI/MCP)</a> · <a href="/llms.txt">llms.txt</a>
-          </p>
-        </footer>
-      </main>
-    </div>
+          <section id="language">
+            <h2>Language</h2>
+            <p>
+              English is the authoritative, legally binding version of these terms. Any translation
+              provided in the future is a courtesy copy only; if there is a conflict, the English text
+              governs.
+            </p>
+          </section>
+
+          <section id="contact">
+            <h2>Contact</h2>
+            <p>
+              Questions about these terms go to
+              <a href="mailto:iuvalgoldansky@gmail.com">iuvalgoldansky@gmail.com</a>. We may update
+              these terms; the date at the top changes, and a significant change is announced in the
+              app before it applies.
+            </p>
+          </section>
+        </div>
+      </div>
+    </main>
+    <footer class="foot flame foot--quiet">
+      <div class="wrap">
+        <nav class="foot-links" aria-label="Footer">
+          <ul>
+            <li><a href="/">Editor</a></li>
+            <li><a href="/info/">What it is</a></li>
+            <li><a href="/pricing/">Pricing</a></li>
+            <li><a href="/downloads/">Apps</a></li>
+          </ul>
+          <ul>
+            <li><a href="/agent.md">Agent guide (CLI, MCP)</a></li>
+            <li><a href="/llms.txt">llms.txt</a></li>
+          </ul>
+          <ul>
+            <li><a href="/terms/">Terms</a></li>
+            <li><a href="/privacy/">Privacy</a></li>
+            <li><a href="/refund/">Refunds</a></li>
+          </ul>
+        </nav>
+        <p class="foot-about">
+          FireMD, a shared Markdown workspace for people and AI agents. Contact:
+          <a href="mailto:iuvalgoldansky@gmail.com">iuvalgoldansky@gmail.com</a>
+        </p>
+      </div>
+      <svg class="ember" data-reveal viewBox="40 0 450 500" aria-hidden="true" focusable="false">
+        <g class="blaze">
+          <path pathLength="1" d="M 132 480 C 116 462, 104 444, 95 425 C 83 404, 74 382, 69 362 C 66 340, 63 320, 63 300 C 64 278, 71 246, 86 220 C 98 202, 114 178, 134 152 C 139 172, 142 194, 145 214 C 148 228, 156 240, 168 246 C 173 235, 175 221, 175 206 C 174 190, 176 172, 182 158 C 189 141, 199 128, 209 116 C 220 104, 231 88, 238 72 C 242 60, 244 44, 246 22 C 258 26, 268 32, 276 44 C 290 62, 308 72, 320 88 C 326 104, 334 118, 340 138 C 344 154, 346 170, 347 186 C 348 196, 352 204, 356 200 C 366 190, 377 172, 384 154 L 392 142 C 407 154, 420 172, 431 190 C 437 210, 444 232, 446 256 C 447 274, 447 290, 447 302" />
+          <path class="tongue" pathLength="1" d="M 253 196 C 249 212, 244 226, 236 240 C 227 256, 211 270, 195 281 C 180 291, 165 305, 156 322 C 149 338, 148 356, 150 374 C 152 394, 156 412, 161 430 C 165 444, 169 456, 173 466" />
+        </g>
+        <g>
+          <path pathLength="1" d="M 144 480 L 340 480 L 470 306 L 260 306 Z" />
+          <path class="line" pathLength="1" d="M 272 351 L 400 351" />
+          <path class="line" pathLength="1" d="M 254 385 L 370 385" />
+          <path class="line" pathLength="1" d="M 238 419 L 335 419" />
+        </g>
+      </svg>
+    </footer>
+    <script src="/site/site.js" defer></script>
   </body>
 </html>
