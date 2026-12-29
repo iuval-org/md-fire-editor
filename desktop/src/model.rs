@@ -46,6 +46,14 @@ pub struct Folder {
     pub name: String,
     pub parent_id: Option<String>,
     pub acl: BTreeMap<String, Value>,
+    #[serde(default)]
+    pub encrypted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted_name: Option<String>,
+    #[serde(default)]
+    pub locked: bool,
 }
 
 impl Folder {
@@ -79,6 +87,14 @@ pub struct NoteMeta {
     pub kind: NoteKind,
     pub version: i64,
     pub update_time: Option<String>,
+    #[serde(default)]
+    pub encrypted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted_meta: Option<String>,
+    #[serde(default)]
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -124,12 +140,20 @@ mod tests {
                 name: "GUIONES".into(),
                 parent_id: None,
                 acl: BTreeMap::new(),
+                encrypted: false,
+                encrypted_key: None,
+                encrypted_name: None,
+                locked: false,
             },
             Folder {
                 id: "b".into(),
                 name: "V3".into(),
                 parent_id: Some("a".into()),
                 acl: BTreeMap::new(),
+                encrypted: false,
+                encrypted_key: None,
+                encrypted_name: None,
+                locked: false,
             },
         ];
         assert_eq!(all[1].path(&all), "GUIONES/V3");

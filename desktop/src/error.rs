@@ -53,6 +53,8 @@ pub enum AppError {
     #[error("{}", i18n::t("error.forbidden"))]
     Forbidden,
     #[error("{0}")]
+    Locked(String),
+    #[error("{0}")]
     Usage(String),
     #[error("proxy: {0}")]
     Proxy(String),
@@ -77,6 +79,7 @@ impl AppError {
             AppError::Auth(_) => "E_AUTH",
             AppError::NotFound(_) => "E_NOT_FOUND",
             AppError::Forbidden => "E_FORBIDDEN",
+            AppError::Locked(_) => "E_LOCKED",
             AppError::Usage(_) => "E_USAGE",
             AppError::Quota(_) => "E_QUOTA",
             _ => "E_OTHER",
