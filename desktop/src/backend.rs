@@ -9,8 +9,10 @@ use std::collections::BTreeMap;
 
 use crate::auth;
 use crate::error::{AppError, Result};
-use crate::i18n;
 use crate::firestore::{Document, Query, RestStore, Transform, Value, Write};
+use crate::fmd1;
+use crate::grants::{self, KeyStore, NoteMetaPayload};
+use crate::i18n;
 use crate::model::{etag_of, Folder, NoteBody, NoteKind, NoteMeta, NoteWrite};
 use crate::proxy::{self, BodyWriter, ProxyClient};
 use crate::tags::extract_tags;
@@ -133,6 +135,7 @@ pub struct FirestoreBackend {
     /// Base del proxy para adjuntos binarios: `None` los deja deshabilitados.
     proxy_url: Option<String>,
     http: reqwest::blocking::Client,
+    keys: KeyStore,
 }
 
 impl FirestoreBackend {
@@ -164,7 +167,34 @@ impl FirestoreBackend {
             writer: Box::new(writer),
             proxy_url: Some(proxy::base_url()),
             http,
+            keys: KeyStore::load(),
         })
+    }
+
+    /// Reemplaza el almacén de claves de cifrado (útil en tests).
+    pub fn with_keys(mut self, keys: KeyStore) -> Self {
+        self.keys = keys;
+        self
+    }
+
+    fn note_key(&self, note: &NoteMeta) -> Result<[u8; 32]> {
+        if note.locked {
+            return Err(AppError::Locked(i18n::t("error.locked")));
+        }
+        let folder_id = note
+            .folder_id
+            .as_deref()
+            .ok_or_else(|| AppError::Locked(i18n::t("error.locked")))?;
+        let encrypted_key = note
+            .encrypted_key
+            .as_deref()
+            .ok_or_else(|| AppError::Locked(i18n::t("error.locked")))?;
+        let folder_encrypted_key = self
+            .store
+            .get("folders", folder_id)?
+            .and_then(|doc| non_empty_field(&doc, "encryptedKey"));
+        self.keys
+            .note_key(folder_id, folder_encrypted_key.as_deref(), &note.id, encrypted_key)
     }
 
     /// Apunta los adjuntos a otra base (los tests usan un servidor local);
@@ -177,39 +207,108 @@ impl FirestoreBackend {
     }
 }
 
-fn document_to_folder(doc: &Document) -> Folder {
+fn is_encrypted_doc(doc: &Document) -> bool {
+    matches!(
+        doc.fields.get("encryption"),
+        Some(Value::Map(map)) if matches!(map.get("v"), Some(Value::Int(1)))
+    )
+}
+
+fn non_empty_field(doc: &Document, field: &str) -> Option<String> {
+    doc.fields
+        .get(field)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .filter(|value| !value.is_empty())
+}
+
+fn encryption_map() -> Value {
+    let mut map = BTreeMap::new();
+    map.insert("v".to_string(), Value::Int(1));
+    Value::Map(map)
+}
+
+fn document_to_folder(doc: &Document, keys: &KeyStore) -> Folder {
     let mut acl = BTreeMap::new();
     for key in ["memberIds", "roles", "access"] {
         if let Some(value) = doc.fields.get(key) {
             acl.insert(key.to_string(), value.clone());
         }
     }
+    let id = doc.name.rsplit('/').next().unwrap_or_default().to_string();
+    let encrypted = is_encrypted_doc(doc);
+    let encrypted_key = non_empty_field(doc, "encryptedKey");
+    let encrypted_name = non_empty_field(doc, "encryptedName");
+    let mut name = doc.string("name");
+    let mut locked = false;
+    if encrypted {
+        match (
+            keys.folder_key(&id, encrypted_key.as_deref()),
+            encrypted_name.as_deref(),
+        ) {
+            (Some(fk), Some(enc_name)) => match grants::open_folder_name(&fk, &id, enc_name) {
+                Ok(plain) => name = plain,
+                Err(_) => locked = true,
+            },
+            _ => locked = true,
+        }
+    }
     Folder {
-        id: doc.name.rsplit('/').next().unwrap_or_default().to_string(),
-        name: doc.string("name"),
-        parent_id: doc
-            .fields
-            .get("parentId")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .filter(|value| !value.is_empty()),
+        id,
+        name,
+        parent_id: non_empty_field(doc, "parentId"),
         acl,
+        encrypted,
+        encrypted_key,
+        encrypted_name,
+        locked,
     }
 }
 
-fn document_to_note(doc: &Document) -> NoteMeta {
+fn document_to_note(
+    doc: &Document,
+    keys: &KeyStore,
+    folder_keys: &BTreeMap<String, Option<String>>,
+) -> NoteMeta {
+    let id = doc.name.rsplit('/').next().unwrap_or_default().to_string();
+    let folder_id = non_empty_field(doc, "folderId");
+    let encrypted = is_encrypted_doc(doc);
+    let encrypted_key = non_empty_field(doc, "encryptedKey");
+    let encrypted_meta = non_empty_field(doc, "encryptedMeta");
+    let mut title = doc.string("title");
+    let mut locked = false;
+    if encrypted {
+        let unlocked = match (
+            folder_id.as_deref(),
+            encrypted_key.as_deref(),
+            encrypted_meta.as_deref(),
+        ) {
+            (Some(fid), Some(enc_key), Some(enc_meta)) => {
+                let folder_ek = folder_keys.get(fid).and_then(|v| v.as_deref());
+                keys.note_key(fid, folder_ek, &id, enc_key)
+                    .and_then(|ck| grants::open_note_meta(&ck, &id, enc_meta))
+                    .ok()
+            }
+            _ => None,
+        };
+        if let Some(meta) = unlocked {
+            title = meta.title;
+        } else {
+            title = String::new();
+            locked = true;
+        }
+    }
     NoteMeta {
-        id: doc.name.rsplit('/').next().unwrap_or_default().to_string(),
-        title: doc.string("title"),
-        folder_id: doc
-            .fields
-            .get("folderId")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .filter(|value| !value.is_empty()),
+        id,
+        title,
+        folder_id,
         kind: NoteKind::from_stored(&doc.string("kind")),
         version: doc.int("version"),
         update_time: doc.update_time.clone(),
+        encrypted,
+        encrypted_key,
+        encrypted_meta,
+        locked,
     }
 }
 
@@ -233,13 +332,31 @@ impl Backend for FirestoreBackend {
         let docs = self.store.query(
             &Query::new("folders")
                 .member_of(self.uid())
-                .select(&["name", "parentId", "memberIds", "roles", "access"])
+                .select(&[
+                    "name",
+                    "parentId",
+                    "memberIds",
+                    "roles",
+                    "access",
+                    "encryption",
+                    "encryptedKey",
+                    "encryptedName",
+                ])
                 .limit(300),
         )?;
-        Ok(docs.iter().map(document_to_folder).collect())
+        Ok(docs
+            .iter()
+            .map(|doc| document_to_folder(doc, &self.keys))
+            .collect())
     }
 
     fn notes(&self) -> Result<Vec<NoteMeta>> {
+        let folder_keys: BTreeMap<String, Option<String>> = self
+            .folders()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|folder| (folder.id, folder.encrypted_key))
+            .collect();
         // Firestore no filtra por un campo ausente, así que la papelera se saca
         // acá. El tope va sobre lo que queda: aplicado a la consulta, 200 notas
         // recién tiradas esconderían a todas las demás.
@@ -249,7 +366,17 @@ impl Backend for FirestoreBackend {
                 &Query::new("notes")
                     .member_of(self.uid())
                     .order_by("updatedAt", "DESCENDING")
-                    .select(&["title", "updatedAt", "folderId", "version", "kind", "deletedAt"])
+                    .select(&[
+                        "title",
+                        "updatedAt",
+                        "folderId",
+                        "version",
+                        "kind",
+                        "deletedAt",
+                        "encryption",
+                        "encryptedKey",
+                        "encryptedMeta",
+                    ])
                     .limit(scan),
             )?;
             let exhausted = docs.len() < scan as usize;
@@ -257,7 +384,7 @@ impl Backend for FirestoreBackend {
                 .iter()
                 .filter(|doc| !in_trash(doc))
                 .take(NOTES_CAP)
-                .map(document_to_note)
+                .map(|doc| document_to_note(doc, &self.keys, &folder_keys))
                 .collect();
             if exhausted || live.len() == NOTES_CAP || scan >= MAX_NOTES_SCAN {
                 return Ok(live);
@@ -267,32 +394,52 @@ impl Backend for FirestoreBackend {
     }
 
     fn note(&self, id: &str) -> Result<Option<NoteMeta>> {
-        Ok(self
-            .store
-            .get("notes", id)?
-            .as_ref()
-            .filter(|doc| !in_trash(doc))
-            .map(document_to_note))
+        let Some(doc) = self.store.get("notes", id)? else {
+            return Ok(None);
+        };
+        if in_trash(&doc) {
+            return Ok(None);
+        }
+        let mut folder_keys = BTreeMap::new();
+        if is_encrypted_doc(&doc) {
+            if let Some(fid) = non_empty_field(&doc, "folderId") {
+                let ek = self
+                    .store
+                    .get("folders", &fid)?
+                    .and_then(|fdoc| non_empty_field(&fdoc, "encryptedKey"));
+                folder_keys.insert(fid, ek);
+            }
+        }
+        Ok(Some(document_to_note(&doc, &self.keys, &folder_keys)))
     }
 
     fn read_body(&self, note: &NoteMeta) -> Result<NoteBody> {
-        if let Some(body) = self.store.get(&format!("notes/{}/body", note.id), "main")? {
+        let raw = if let Some(body) = self.store.get(&format!("notes/{}/body", note.id), "main")? {
+            body.string("markdown")
+        } else {
+            // Notas viejas: el cuerpo todavía vive en el documento de la nota.
+            match self.store.get("notes", &note.id)? {
+                Some(doc) => doc.string("markdown"),
+                None => {
+                    return Err(AppError::NotFound(i18n::tf(
+                        "backend.noteNotFound",
+                        &[("id", &note.id)],
+                    )));
+                }
+            }
+        };
+        if note.encrypted {
+            let ck = self.note_key(note)?;
+            let markdown = grants::open_note_body(&ck, &note.id, &raw)?;
             return Ok(NoteBody {
-                markdown: body.string("markdown"),
+                markdown,
                 version: note.version,
             });
         }
-        // Notas viejas: el cuerpo todavía vive en el documento de la nota.
-        match self.store.get("notes", &note.id)? {
-            Some(doc) => Ok(NoteBody {
-                markdown: doc.string("markdown"),
-                version: note.version,
-            }),
-            None => Err(AppError::NotFound(i18n::tf(
-                "backend.noteNotFound",
-                &[("id", &note.id)],
-            ))),
-        }
+        Ok(NoteBody {
+            markdown: raw,
+            version: note.version,
+        })
     }
 
     fn replace_body(
@@ -302,6 +449,21 @@ impl Backend for FirestoreBackend {
         expected_etag: Option<&str>,
     ) -> Result<NoteWrite> {
         validate_body(note.kind, markdown)?;
+
+        if note.encrypted {
+            let ck = self.note_key(note)?;
+            let current = self.read_body(note)?;
+            let ciphertext = grants::seal_note_body(&ck, &note.id, markdown)?;
+            return proxy::push_encrypted_body(
+                self.writer.as_ref(),
+                note,
+                &current,
+                markdown,
+                &ciphertext,
+                None,
+                expected_etag,
+            );
+        }
 
         // La lectura sigue siendo directa: las lecturas nunca se cobran (D9) y
         // es la que da el etag con el que se detecta una edición remota.
@@ -325,7 +487,6 @@ impl Backend for FirestoreBackend {
         validate_body(kind, body)?;
 
         let id = self.store.new_id();
-        let bytes = body.chars().count() as i64;
         let mut fields: BTreeMap<String, Value> = BTreeMap::new();
         fields.insert("ownerId".into(), Value::Str(self.uid().to_string()));
         fields.insert("folderId".into(), Value::Str(folder.id.clone()));
@@ -336,22 +497,49 @@ impl Backend for FirestoreBackend {
                 fields.insert(key.to_string(), value.clone());
             }
         }
-        fields.insert(
-            "title".into(),
-            Value::Str(title.chars().take(300).collect::<String>()),
-        );
         if kind == NoteKind::Canvas {
             fields.insert("kind".into(), Value::Str("canvas".into()));
         }
-        fields.insert("markdownBytes".into(), Value::Int(bytes));
-        fields.insert(
-            "tags".into(),
-            Value::Array(match kind {
-                NoteKind::Canvas => Vec::new(),
-                NoteKind::Note => extract_tags(body).into_iter().map(Value::Str).collect(),
-            }),
-        );
         fields.insert("version".into(), Value::Int(1));
+
+        let tags = match kind {
+            NoteKind::Canvas => Vec::new(),
+            NoteKind::Note => extract_tags(body),
+        };
+        let stored_body = if folder.encrypted {
+            let fk = self
+                .keys
+                .folder_key(&folder.id, folder.encrypted_key.as_deref())
+                .ok_or_else(|| AppError::Locked(i18n::t("error.locked")))?;
+            let ck = fmd1::random_key().map_err(|e| AppError::Locked(e.to_string()))?;
+            let encrypted_key = grants::wrap_note_key(&fk, &folder.id, &id, &ck)?;
+            let meta = NoteMetaPayload {
+                title: title.chars().take(300).collect(),
+                tags,
+            };
+            let encrypted_meta = grants::seal_note_meta(&ck, &id, &meta)?;
+            let sealed_body = grants::seal_note_body(&ck, &id, body)?;
+            fields.insert("title".into(), Value::Str(String::new()));
+            fields.insert("tags".into(), Value::Array(Vec::new()));
+            fields.insert("encryption".into(), encryption_map());
+            fields.insert("encryptedKey".into(), Value::Str(encrypted_key));
+            fields.insert("encryptedMeta".into(), Value::Str(encrypted_meta));
+            fields.insert("markdownBytes".into(), Value::Int(sealed_body.len() as i64));
+            sealed_body
+        } else {
+            let bytes = body.chars().count() as i64;
+            fields.insert(
+                "title".into(),
+                Value::Str(title.chars().take(300).collect::<String>()),
+            );
+            fields.insert("markdownBytes".into(), Value::Int(bytes));
+            fields.insert(
+                "tags".into(),
+                Value::Array(tags.into_iter().map(Value::Str).collect()),
+            );
+            body.to_string()
+        };
+        let stored_bytes = stored_body.chars().count() as i64;
 
         let writes = vec![
             Write::new("notes", &id)
@@ -360,8 +548,8 @@ impl Backend for FirestoreBackend {
                 .transform("updatedAt", Transform::ServerTimestamp)
                 .create_only(),
             Write::new(format!("notes/{id}/body"), "main")
-                .set("markdown", Value::Str(body.to_string()))
-                .set("bytes", Value::Int(bytes))
+                .set("markdown", Value::Str(stored_body))
+                .set("bytes", Value::Int(stored_bytes))
                 .set("version", Value::Int(1))
                 .transform("updatedAt", Transform::ServerTimestamp)
                 .create_only(),
