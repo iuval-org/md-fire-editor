@@ -39,8 +39,9 @@ try {
       if (args.agent === true) {
         const creds = await login()
         process.stdout.write(
-          `ok uid ${creds.uid}\n${t('cli.login.codeLabel')} ${pairingCode(creds.uid)}\n\n` +
-            `${t('cli.login.agentPaired')}\n`
+          `ok uid ${creds.uid}\n${t('cli.login.codeLabel')} ${pairingCode(creds.uid)}\n` +
+            (creds.fingerprint ? `fingerprint ${creds.fingerprint}\n` : '') +
+            `\n${t('cli.login.agentPaired')}\n`
         )
         break
       }

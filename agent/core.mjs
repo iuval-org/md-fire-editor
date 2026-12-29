@@ -12,10 +12,123 @@
 
 import { createHash } from 'node:crypto'
 import { currentUid, idToken, readCredentials } from './auth.mjs'
+import { loadUnlockedFolderKey, loadUnlockedUmk } from './device-keys.mjs'
+import { fromB64, open as fmd1Open, randomKey, seal as fmd1Seal, toB64 } from './fmd1.mjs'
 import { RestStore } from './firestore-rest.mjs'
 import { ProxyClient, ProxyError, newOpId, resolveProxyUrl } from './proxy.mjs'
 
 import { t } from './i18n.mjs'
+
+const GZIP_THRESHOLD_BYTES = 1024
+const LOCKED_LABEL = '[encrypted]'
+const utf8Enc = new TextEncoder()
+const utf8Dec = new TextDecoder('utf-8', { fatal: true })
+
+export function isEncryptedDoc(doc) {
+  return doc?.data?.encryption?.v === 1
+}
+
+/** Stable opId derived from ciphertext bytes (never plaintext). */
+export function ciphertextOpId(noteId, version, ciphertextB64) {
+  return createHash('sha256')
+    .update(String(noteId))
+    .update('\0')
+    .update(String(version))
+    .update('\0')
+    .update(String(ciphertextB64))
+    .digest('hex')
+    .slice(0, 32)
+}
+
+async function folderKeyFor(db, folderId) {
+  if (!folderId) return null
+  if (!db._fkCache) db._fkCache = new Map()
+  if (db._fkCache.has(folderId)) return db._fkCache.get(folderId)
+
+  let fk = null
+  if (db.folderKeys instanceof Map && db.folderKeys.has(folderId)) {
+    fk = db.folderKeys.get(folderId)
+  } else {
+    fk = await loadUnlockedFolderKey(folderId).catch(() => null)
+  }
+
+  if (!fk) {
+    const umk = db.umk ?? (await loadUnlockedUmk().catch(() => null))
+    if (umk) {
+      const folder = await db.get('folders', folderId).catch(() => null)
+      if (folder?.data?.encryptedKey) {
+        try {
+          fk = fmd1Open(umk, fromB64(folder.data.encryptedKey), {
+            slot: `wrap/fk/${folderId}`,
+            noteVersion: 0,
+          }).plaintext
+        } catch {
+          fk = null
+        }
+      }
+    }
+  }
+
+  if (fk) db._fkCache.set(folderId, fk)
+  return fk
+}
+
+async function noteKeyFor(db, note) {
+  if (!isEncryptedDoc(note)) return null
+  if (!note.data?.encryptedKey) {
+    throw new AgentError('Encrypted note is missing its key envelope', 'E_LOCKED')
+  }
+  const fk = await folderKeyFor(db, note.data.folderId)
+  if (!fk) {
+    throw new AgentError('Encrypted note: no key granted for this folder', 'E_LOCKED')
+  }
+  try {
+    return fmd1Open(fk, fromB64(note.data.encryptedKey), {
+      slot: `wrap/ck/${note.id}`,
+      noteVersion: 0,
+    }).plaintext
+  } catch {
+    throw new AgentError('Encrypted note: failed to unwrap note key', 'E_LOCKED')
+  }
+}
+
+async function decryptNoteMetaDoc(db, note) {
+  if (!isEncryptedDoc(note) || !note.data?.encryptedMeta) {
+    return { title: String(note.data?.title ?? ''), tags: note.data?.tags ?? [], locked: false }
+  }
+  try {
+    const ck = await noteKeyFor(db, note)
+    const { plaintext } = fmd1Open(ck, fromB64(note.data.encryptedMeta), {
+      slot: `${note.id}/meta`,
+      noteVersion: 0,
+    })
+    const parsed = JSON.parse(utf8Dec.decode(plaintext))
+    return {
+      title: typeof parsed.title === 'string' ? parsed.title : '',
+      tags: Array.isArray(parsed.tags) ? parsed.tags.filter((x) => typeof x === 'string') : [],
+      locked: false,
+    }
+  } catch {
+    return { title: LOCKED_LABEL, tags: [], locked: true }
+  }
+}
+
+async function decryptFolderNameDoc(db, folderDoc) {
+  if (!isEncryptedDoc(folderDoc) || !folderDoc.data?.encryptedName) {
+    return String(folderDoc.data?.name || t('core.defaultFolderName'))
+  }
+  try {
+    const fk = await folderKeyFor(db, folderDoc.id)
+    if (!fk) return LOCKED_LABEL
+    const { plaintext } = fmd1Open(fk, fromB64(folderDoc.data.encryptedName), {
+      slot: `${folderDoc.id}/name`,
+      noteVersion: 0,
+    })
+    return utf8Dec.decode(plaintext) || t('core.defaultFolderName')
+  } catch {
+    return LOCKED_LABEL
+  }
+}
 
 export class AgentError extends Error {
   constructor(message, code, extra = {}) {
@@ -253,7 +366,7 @@ export async function listNotesPage(db, { folder, limit = 50 } = {}) {
   if (!db.uid) throw new AgentError(t('agents.noIdentity'), 'E_USAGE')
 
   const { docs, complete } = await queryNotes(db, {
-    fields: ['title', 'updatedAt', 'folderId', 'tags'],
+    fields: ['title', 'updatedAt', 'folderId', 'tags', 'encryption', 'encryptedMeta', 'encryptedKey'],
     orderBy: [{ field: { fieldPath: 'updatedAt' }, direction: 'DESCENDING' }],
     limit: 200,
   })
@@ -268,13 +381,15 @@ export async function listNotesPage(db, { folder, limit = 50 } = {}) {
   const whole = complete && limited.length === filtered.length
   if (limited.length === 0) return { listing: '', complete: whole }
   const folders = await folderNames(db)
-  const listing = limited
-    .map((doc) => {
-      const folderName = doc.data.folderId ? (folders.get(doc.data.folderId) ?? shortId(doc.data.folderId)) : '-'
-      return `${shortId(doc.id)}\t${String(doc.data.title || t('core.untitled')).replace(/\s+/g, ' ')}\t${stamp(doc.data.updatedAt)}\t${folderName}`
-    })
-    .join('\n')
-  return { listing, complete: whole }
+  const lines = []
+  for (const doc of limited) {
+    const meta = await decryptNoteMetaDoc(db, doc)
+    const folderName = doc.data.folderId ? (folders.get(doc.data.folderId) ?? shortId(doc.data.folderId)) : '-'
+    lines.push(
+      `${shortId(doc.id)}\t${String(meta.title || t('core.untitled')).replace(/\s+/g, ' ')}\t${stamp(doc.data.updatedAt)}\t${folderName}`
+    )
+  }
+  return { listing: lines.join('\n'), complete: whole }
 }
 
 function fieldFilter(fieldPath, op, value) {
@@ -290,21 +405,30 @@ export async function folderNames(db) {
         { fieldPath: 'name' },
         { fieldPath: 'parentId' },
         { fieldPath: 'memberIds' },
+        { fieldPath: 'encryption' },
+        { fieldPath: 'encryptedName' },
+        { fieldPath: 'encryptedKey' },
       ],
     },
     limit: 300,
   })
 
+  const decryptedNames = new Map()
+  for (const doc of docs) {
+    decryptedNames.set(doc.id, await decryptFolderNameDoc(db, doc))
+  }
   const byId = new Map(docs.map((doc) => [doc.id, doc.data]))
   const cache = new Map()
   const pathOf = (id) => {
     if (cache.has(id)) return cache.get(id)
     const chain = []
-    let cursor = byId.get(id)
+    let cursorId = id
     let guard = 0
-    while (cursor && guard++ < 32) {
-      chain.unshift(cursor.name || t('core.defaultFolderName'))
-      cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined
+    while (cursorId && guard++ < 32) {
+      const cursor = byId.get(cursorId)
+      if (!cursor) break
+      chain.unshift(decryptedNames.get(cursorId) || t('core.defaultFolderName'))
+      cursorId = cursor.parentId || null
     }
     const path = chain.join('/')
     cache.set(id, path)
@@ -319,12 +443,24 @@ export async function folderNames(db) {
 export async function listFolders(db) {
   const docs = await db.query('folders', {
     where: memberFilter(db),
-    orderBy: [{ field: { fieldPath: 'name' }, direction: 'ASCENDING' }],
-    select: { fields: [{ fieldPath: 'name' }, { fieldPath: 'memberIds' }] },
+    select: {
+      fields: [
+        { fieldPath: 'name' },
+        { fieldPath: 'memberIds' },
+        { fieldPath: 'encryption' },
+        { fieldPath: 'encryptedName' },
+        { fieldPath: 'encryptedKey' },
+      ],
+    },
     limit: 200,
   })
   if (docs.length === 0) return ''
-  return docs.map((doc) => `${shortId(doc.id)}\t${doc.data.name || t('core.defaultFolderName')}`).join('\n')
+  const rows = []
+  for (const doc of docs) {
+    rows.push({ id: doc.id, name: await decryptFolderNameDoc(db, doc) })
+  }
+  rows.sort((a, b) => a.name.localeCompare(b.name))
+  return rows.map((row) => `${shortId(row.id)}\t${row.name}`).join('\n')
 }
 
 /**
@@ -334,13 +470,20 @@ export async function listFolders(db) {
  */
 export async function readNoteBody(db, note) {
   const body = await db.get(`notes/${note.id}/body`, 'main').catch(() => null)
-  if (body) return String(body.data.markdown ?? '')
-  if (typeof note.data?.markdown === 'string') return note.data.markdown
-  // A field-masked listing (search) arrives without the body, and a note written
-  // before the body/document split keeps its text on the note document. Fetch it
-  // instead of reporting an empty body, which silently hides the note from search.
-  const full = await db.get('notes', note.id).catch(() => null)
-  return String(full?.data?.markdown ?? '')
+  const raw = body
+    ? String(body.data.markdown ?? '')
+    : typeof note.data?.markdown === 'string'
+      ? note.data.markdown
+      : String((await db.get('notes', note.id).catch(() => null))?.data?.markdown ?? '')
+
+  if (!isEncryptedDoc(note)) return raw
+  const ck = await noteKeyFor(db, note)
+  if (!raw) return ''
+  const { plaintext } = fmd1Open(ck, fromB64(raw), {
+    slot: `${note.id}/body`,
+    noteVersion: 0,
+  })
+  return utf8Dec.decode(plaintext)
 }
 
 function isCanvasDoc(doc) {
@@ -388,6 +531,71 @@ async function writeNoteBody(db, note, markdown, { opId } = {}) {
   const version = (note.data.version ?? 0) + 1
   const canvas = isCanvasDoc(note)
   const tags = canvas ? [] : extractTags(next)
+  const encrypted = isEncryptedDoc(note)
+
+  if (encrypted) {
+    const ck = await noteKeyFor(db, note)
+    const plainBytes = utf8Enc.encode(next)
+    const sealedBody = toB64(
+      fmd1Seal(ck, plainBytes, {
+        keyId: `${note.id}:1`,
+        slot: `${note.id}/body`,
+        noteVersion: 0,
+        gzip: plainBytes.byteLength > GZIP_THRESHOLD_BYTES,
+      })
+    )
+    const currentMeta = await decryptNoteMetaDoc(db, note)
+    const encryptedMeta = toB64(
+      fmd1Seal(ck, utf8Enc.encode(JSON.stringify({ title: currentMeta.title, tags })), {
+        keyId: `${note.id}:1`,
+        slot: `${note.id}/meta`,
+        noteVersion: 0,
+      })
+    )
+    const resolvedOpId = opId ?? ciphertextOpId(note.id, version, sealedBody)
+
+    if (db.proxy) {
+      try {
+        const receipt = await db.proxy.postBody(
+          note.id,
+          {
+            markdown: sealedBody,
+            encryptedMeta,
+            tags: [],
+            version,
+            maxChars: 600000,
+            expectedVersion: note.data.version ?? 0,
+            ...(note.updateTime ? { expectedUpdateTime: note.updateTime } : {}),
+          },
+          { opId: resolvedOpId }
+        )
+        if (db.metering && db.usage) {
+          db.usage.writes += 3
+          db.usage.bytesWritten += Buffer.byteLength(sealedBody, 'utf8')
+        }
+        return { markdown: next, version, receipt }
+      } catch (error) {
+        throw mapProxyError(error)
+      }
+    }
+
+    await db.patchMany([
+      {
+        collection: `notes/${note.id}/body`,
+        id: 'main',
+        fields: { markdown: sealedBody, bytes: sealedBody.length, version },
+        transforms: [{ fieldPath: 'updatedAt' }],
+      },
+      {
+        collection: 'notes',
+        id: note.id,
+        fields: { markdownBytes: sealedBody.length, tags: [], encryptedMeta },
+        transforms: [{ fieldPath: 'version', increment: 1 }, { fieldPath: 'updatedAt' }],
+        updateTime: note.updateTime,
+      },
+    ])
+    return { markdown: next, version }
+  }
 
   if (db.proxy) {
     try {
@@ -438,6 +646,7 @@ async function writeNoteBody(db, note, markdown, { opId } = {}) {
 export async function readNote(db, ref, { maxBytes = 0 } = {}) {
   const doc = await resolveNote(db, ref)
   const full = await readNoteBody(db, doc)
+  const meta = isEncryptedDoc(doc) ? await decryptNoteMetaDoc(db, doc) : { title: doc.data.title ?? '' }
   let body = full
   let truncated = false
   if (maxBytes && full.length > maxBytes) {
@@ -446,7 +655,7 @@ export async function readNote(db, ref, { maxBytes = 0 } = {}) {
   }
   return {
     id: doc.id,
-    title: doc.data.title ?? '',
+    title: meta.title,
     kind: isCanvasDoc(doc) ? 'canvas' : 'note',
     body,
     // The etag always covers the full body, which no longer lives on the note
@@ -611,6 +820,67 @@ export async function createNote(db, { title = t('core.untitled'), folder, body 
 
   const id = db.newId()
   const markdown = String(body)
+  const tags = kind === 'canvas' ? [] : extractTags(markdown)
+
+  if (isEncryptedDoc(target)) {
+    const fk = await folderKeyFor(db, target.id)
+    if (!fk) {
+      throw new AgentError('Encrypted folder: no key granted for this folder', 'E_LOCKED')
+    }
+    const ck = randomKey()
+    try {
+      const encryptedKey = toB64(
+        fmd1Seal(fk, ck, { keyId: `${target.id}:1`, slot: `wrap/ck/${id}`, noteVersion: 0 })
+      )
+      const encryptedMeta = toB64(
+        fmd1Seal(ck, utf8Enc.encode(JSON.stringify({ title: String(title).slice(0, MAX_TITLE), tags })), {
+          keyId: `${id}:1`,
+          slot: `${id}/meta`,
+          noteVersion: 0,
+        })
+      )
+      const plainBytes = utf8Enc.encode(markdown)
+      const sealedBody = toB64(
+        fmd1Seal(ck, plainBytes, {
+          keyId: `${id}:1`,
+          slot: `${id}/body`,
+          noteVersion: 0,
+          gzip: plainBytes.byteLength > GZIP_THRESHOLD_BYTES,
+        })
+      )
+      await db.createMany([
+        {
+          collection: 'notes',
+          id,
+          fields: {
+            ownerId: db.uid,
+            folderId: target.id,
+            aclSource: 'folder',
+            ...acl,
+            title: '',
+            ...(kind === 'canvas' ? { kind: 'canvas' } : {}),
+            encryption: { v: 1 },
+            encryptedKey,
+            encryptedMeta,
+            markdownBytes: sealedBody.length,
+            tags: [],
+            version: 1,
+          },
+          transforms: [{ fieldPath: 'createdAt' }, { fieldPath: 'updatedAt' }],
+        },
+        {
+          collection: `notes/${id}/body`,
+          id: 'main',
+          fields: { markdown: sealedBody, bytes: sealedBody.length, version: 1 },
+          transforms: [{ fieldPath: 'updatedAt' }],
+        },
+      ])
+    } finally {
+      ck.fill(0)
+    }
+    return { id, short: shortId(id) }
+  }
+
   await db.createMany([
     {
       collection: 'notes',
@@ -774,17 +1044,28 @@ export async function searchNotes(db, query, { limit = 20, context = 0, notes = 
   // Bodies are separate documents now: this pass is metadata-only and the text
   // is read for the candidates that survive the tag filter.
   const { docs } = await queryNotes(db, {
-    fields: ['title', 'tags'],
+    fields: ['title', 'tags', 'folderId', 'encryption', 'encryptedMeta', 'encryptedKey'],
     orderBy: [{ field: { fieldPath: 'updatedAt' }, direction: 'DESCENDING' }],
     limit: Math.min(Number(notes) || 200, 300),
   })
 
   const out = []
   for (const doc of docs) {
-    if (wantedTag && !(doc.data.tags ?? []).includes(wantedTag)) continue
-    const lines = (await readNoteBody(db, doc)).split('\n')
+    const meta = isEncryptedDoc(doc)
+      ? await decryptNoteMetaDoc(db, doc)
+      : { title: doc.data.title ?? '', tags: doc.data.tags ?? [], locked: false }
+    if (meta.locked) continue
+    if (wantedTag && !meta.tags.includes(wantedTag)) continue
+    let body
+    try {
+      body = await readNoteBody(db, doc)
+    } catch (error) {
+      if (error instanceof AgentError && error.code === 'E_LOCKED') continue
+      throw error
+    }
+    const lines = body.split('\n')
     if (!needle) {
-      out.push(`${shortId(doc.id)}: ${doc.data.title ?? ''}`)
+      out.push(`${shortId(doc.id)}: ${meta.title}`)
       if (out.length >= limit) return out.join('\n')
       continue
     }
