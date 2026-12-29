@@ -415,7 +415,7 @@ export const de: Messages = {
     folder: {
       newNote: 'Neue Notiz',
       newFolder: 'Neuer Ordner',
-      newEncryptedFolder: 'Neuer verschlüsselter Ordner',
+      newEncryptedFolder: 'Verschl. Ordner',
       rename: 'Umbenennen',
       tags: 'Tags',
       sort: 'Sortierung',

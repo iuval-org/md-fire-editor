@@ -410,7 +410,7 @@ export const pt: Messages = {
     folder: {
       newNote: 'Nova nota',
       newFolder: 'Nova pasta',
-      newEncryptedFolder: 'Nova pasta criptografada',
+      newEncryptedFolder: 'Pasta cifrada',
       rename: 'Renomear',
       tags: 'Etiquetas',
       sort: 'Ordem',
