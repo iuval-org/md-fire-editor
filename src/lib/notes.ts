@@ -120,6 +120,8 @@ export interface Folder extends Acl {
   encryptedName?: string
   /** Base64 fmd1 envelope holding the folder key wrapped by the UMK. */
   encryptedKey?: string
+  /** Timestamp when folder encryption finished (used to compute full-encryption date). */
+  encryptedAt?: Timestampish | null
   createdAt?: Timestampish | null
   updatedAt?: Timestampish | null
 }
@@ -215,6 +217,7 @@ export function toFolder(id: string, data: Record<string, unknown>): Folder {
     ...(encryption ? { encryption } : {}),
     ...(typeof data.encryptedName === 'string' ? { encryptedName: data.encryptedName } : {}),
     ...(typeof data.encryptedKey === 'string' ? { encryptedKey: data.encryptedKey } : {}),
+    ...(data.encryptedAt ? { encryptedAt: data.encryptedAt as Timestampish } : {}),
     ...aclFrom(data),
     createdAt: (data.createdAt as Timestampish) ?? null,
     updatedAt: (data.updatedAt as Timestampish) ?? null,
@@ -1054,6 +1057,7 @@ export async function createFolder(
     memberIds: [uid],
     roles: { [uid]: 'owner' },
     access: 'restricted',
+    encryptedAt: now,
     createdAt: now,
     updatedAt: now,
   })
@@ -1172,6 +1176,7 @@ export async function createEncryptedFolder(
     memberIds: [uid],
     roles: { [uid]: 'owner' },
     access: 'restricted',
+    encryptedAt: now,
     createdAt: now,
     updatedAt: now,
   })

@@ -175,7 +175,7 @@ service cloud.firestore {
     function validFolder(d, folderId) {
       return d.keys().hasOnly([
           'ownerId', 'name', 'parentId', 'sort', 'order', 'tags', 'memberIds', 'roles', 'access',
-          'encryption', 'encryptedName', 'encryptedKey', 'createdAt', 'updatedAt'
+          'encryption', 'encryptedName', 'encryptedKey', 'encryptedAt', 'createdAt', 'updatedAt'
         ])
         && isString(d.ownerId)
         && isString(d.name)
@@ -183,6 +183,7 @@ service cloud.firestore {
         && validEncryption(d)
         && validEncryptedName(d)
         && validEncryptedKey(d)
+        && (!d.keys().hasAny(['encryptedAt']) || d.encryptedAt == null || isTimestamp(d.encryptedAt))
         // Private encrypted folders keep the name and key sealed and disallow sharing.
         && (!isEncrypted(d) || (
           d.name == ''
@@ -223,8 +224,9 @@ service cloud.firestore {
 
       allow update: if resource != null
         && validFolder(request.resource.data, folderId)
-        && encryptionUnchanged(resource.data, request.resource.data)
+        && folderEncryptionUpdateAllowed(resource.data, request.resource.data)
         && (!isEncrypted(resource.data)
+          || !isEncrypted(request.resource.data)
           || request.resource.data.encryptedKey == resource.data.encryptedKey)
         && memberCapHolds(resource.data, request.resource.data)
         && (
@@ -290,6 +292,28 @@ service cloud.firestore {
     function encryptionUnchanged(current, next) {
       return !isEncrypted(current)
         || (isEncrypted(next) && next.encryption == current.encryption);
+    }
+
+    // Folder owners may convert a folder between plaintext and encrypted.
+    function folderEncryptionUpdateAllowed(current, next) {
+      return encryptionUnchanged(current, next)
+        || (isRoleOwner(current)
+          && (
+            (!isEncrypted(current) && isEncrypted(next))
+            || (isEncrypted(current)
+              && !next.keys().hasAny(['encryption', 'encryptedKey', 'encryptedName', 'encryptedAt']))
+          ));
+    }
+
+    // Note owners may convert a note between plaintext and encrypted.
+    function noteEncryptionUpdateAllowed(current, next) {
+      return encryptionUnchanged(current, next)
+        || (isAclOwner(current)
+          && (
+            (!isEncrypted(current) && isEncrypted(next))
+            || (isEncrypted(current)
+              && !next.keys().hasAny(['encryption', 'encryptedKey', 'encryptedMeta']))
+          ));
     }
 
     // ---------- notes ----------
@@ -410,7 +434,7 @@ service cloud.firestore {
       allow update: if resource != null
         && validNote(request.resource.data)
         && ownershipUnchanged(resource.data, request.resource.data)
-        && encryptionUnchanged(resource.data, request.resource.data)
+        && noteEncryptionUpdateAllowed(resource.data, request.resource.data)
         && contentUntouchedInTrash(resource.data, request.resource.data)
         // An inheriting note copies its folder's list, and the cap was already
         // applied there: a note may still move into a grandfathered folder.
@@ -557,7 +581,7 @@ service cloud.firestore {
         && request.resource.data.epoch == 1
         && isString(request.resource.data.snapshot)
         && request.resource.data.snapshot.size() <= 900000
-        && (!noteEncrypted(noteId) || isFmd1(request.resource.data.snapshot))
+        && (!noteEncryptedAfter(noteId) || isFmd1(request.resource.data.snapshot))
         && isString(request.resource.data.stateVector)
         && request.resource.data.stateVector.size() <= 4096
         && request.resource.data.jid is int
