@@ -722,6 +722,7 @@ export const pt: Messages = {
       countedOps: 'Operações contadas',
       ownEdits: 'Edições próprias',
       agentRuns: 'Execuções de agentes',
+      syncEvents: 'Eventos em tempo real',
     },
     tabs: {
       usage: 'Uso',
