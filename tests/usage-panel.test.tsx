@@ -122,6 +122,12 @@ describe('diálogo de uso', () => {
     expect(host.textContent).toContain('2026-11-22')
   })
 
+  it('muestra los eventos realtime SSE entregados en el día', () => {
+    const { host } = mount({ usage: { ...usage, syncEvents: 1234 } })
+    expect(host.textContent).toContain('Realtime events')
+    expect(host.textContent).toContain('1,234')
+  })
+
   it('separa la escritura humana de las operaciones de agente', () => {
     const { host } = mount()
     const meters = [...host.querySelectorAll<HTMLElement>('.quota-card')]

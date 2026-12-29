@@ -7,10 +7,16 @@
 
 use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::Arc;
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
+
+/// Si pasan más de 60 s sin un heartbeat (`: ping`) ni evento, el socket se
+/// considera muerto (half-open) y el motor cae a polling / reconecta.
+pub const DEFAULT_READ_WATCHDOG: Duration = Duration::from_secs(60);
 
 /// Payload de `event: note` emitido por `GET /v1/sync/events`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -104,13 +110,32 @@ pub fn stream_sync_events<F>(
     base_url: &str,
     token: &str,
     stop: &AtomicBool,
+    on_event: F,
+) -> StreamOutcome
+where
+    F: FnMut(SyncNoteEvent),
+{
+    stream_sync_events_with_watchdog(base_url, token, stop, DEFAULT_READ_WATCHDOG, on_event)
+}
+
+/// Igual que [`stream_sync_events`], pero con un watchdog configurable para
+/// detectar sockets half-open sin bloquear el cierre del motor.
+pub fn stream_sync_events_with_watchdog<F>(
+    base_url: &str,
+    token: &str,
+    stop: &AtomicBool,
+    read_watchdog: Duration,
     mut on_event: F,
 ) -> StreamOutcome
 where
     F: FnMut(SyncNoteEvent),
 {
+    // `reqwest::blocking::Client` aplica un timeout total de 30 s por defecto
+    // (cuerpo incluido), lo que cortaría un stream SSE sano aunque lleguen
+    // heartbeats. Lo desactivamos y usamos un watchdog por inactividad.
     let client = match reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(15))
+        .timeout(None)
         .build()
     {
         Ok(client) => client,
@@ -146,25 +171,63 @@ where
         };
     }
 
+    // Lector en un hilo separado: así `stop` y el watchdog nunca se quedan
+    // bloqueados en `read_line` cuando el socket está half-open.
+    let (line_tx, line_rx) = channel::<Result<Option<String>, String>>();
+    let _ = thread::Builder::new()
+        .name("firemd-sse-read".into())
+        .spawn(move || {
+            let mut reader = BufReader::new(response);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) => {
+                        let _ = line_tx.send(Ok(None));
+                        break;
+                    }
+                    Ok(_) => {
+                        if line_tx.send(Ok(Some(line))).is_err() {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        let _ = line_tx.send(Err(error.to_string()));
+                        break;
+                    }
+                }
+            }
+        });
+
     let mut parser = SseParser::default();
-    let mut reader = BufReader::new(response);
-    let mut line = String::new();
+    let mut last_activity = Instant::now();
+    let poll_step = Duration::from_millis(250);
 
     while !stop.load(Ordering::Relaxed) {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) => return StreamOutcome::Disconnected,
-            Ok(_) => {
+        let elapsed = last_activity.elapsed();
+        if elapsed >= read_watchdog {
+            return StreamOutcome::Fallback {
+                status: None,
+                reason: "read watchdog timeout".into(),
+            };
+        }
+        let wait = poll_step.min(read_watchdog.saturating_sub(elapsed));
+        match line_rx.recv_timeout(wait) {
+            Ok(Ok(Some(line))) => {
+                last_activity = Instant::now();
                 if let Some(event) = parser.push_line(&line) {
                     on_event(event);
                 }
             }
-            Err(error) => {
+            Ok(Ok(None)) | Err(RecvTimeoutError::Disconnected) => {
+                return StreamOutcome::Disconnected;
+            }
+            Ok(Err(reason)) => {
                 return StreamOutcome::Fallback {
                     status: None,
-                    reason: error.to_string(),
+                    reason,
                 };
             }
+            Err(RecvTimeoutError::Timeout) => {}
         }
     }
 
@@ -368,5 +431,89 @@ mod tests {
             vec![Duration::from_secs(2), Duration::from_secs(4)]
         );
         assert_eq!(*states.borrow(), vec![false, false, true, false]);
+    }
+
+    #[test]
+    fn watchdog_corta_stream_silencioso_sin_bloquear() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let done = Arc::new(AtomicBool::new(false));
+        let server_done = Arc::clone(&done);
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: keep-alive\r\n\r\n",
+            );
+            let _ = stream.flush();
+            while !server_done.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        });
+
+        let stop = AtomicBool::new(false);
+        let started = Instant::now();
+        let outcome = stream_sync_events_with_watchdog(
+            &format!("http://127.0.0.1:{port}"),
+            "token",
+            &stop,
+            Duration::from_millis(200),
+            |_| {},
+        );
+        done.store(true, Ordering::Relaxed);
+
+        assert_eq!(
+            outcome,
+            StreamOutcome::Fallback {
+                status: None,
+                reason: "read watchdog timeout".into(),
+            }
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn stream_no_corta_por_timeout_de_30s_con_heartbeats() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            );
+            let _ = stream.flush();
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(35) {
+                if stream.write_all(b": ping\n\n").is_err() || stream.flush().is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
+
+        let stop = AtomicBool::new(false);
+        let started = Instant::now();
+        let outcome = stream_sync_events(
+            &format!("http://127.0.0.1:{port}"),
+            "token",
+            &stop,
+            |_| {},
+        );
+
+        assert_eq!(outcome, StreamOutcome::Disconnected);
+        assert!(started.elapsed() >= Duration::from_secs(34));
     }
 }

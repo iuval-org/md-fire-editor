@@ -712,6 +712,7 @@ export const en = {
       countedOps: 'Counted operations',
       ownEdits: 'Own edits',
       agentRuns: 'Agent runs',
+      syncEvents: 'Realtime events',
     },
     tabs: {
       usage: 'Usage',

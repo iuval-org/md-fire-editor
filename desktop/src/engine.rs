@@ -15,7 +15,7 @@ use crate::backend::FirestoreBackend;
 use crate::error::{QuotaWall, Result};
 use crate::i18n;
 use crate::proxy;
-use crate::sse::{backoff_delay, stream_sync_events, StreamOutcome};
+use crate::sse::{run_sync_stream, stream_sync_events, StreamOutcome};
 use crate::sync::{cycle, pull_note, SyncReport};
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -154,35 +154,33 @@ fn spawn_sse_listener(tx: Sender<Command>, stop: Arc<AtomicBool>) -> Option<thre
     thread::Builder::new()
         .name("firemd-sse".into())
         .spawn(move || {
-            let mut attempt: u32 = 0;
-            while !stop.load(Ordering::Relaxed) {
-                let token = match auth::id_token(false) {
-                    Ok((token, _)) => token,
-                    Err(_) => {
-                        let _ = tx.send(Command::Realtime(false));
-                        attempt = attempt.saturating_add(1);
-                        sleep_until_stopped(&stop, backoff_delay(attempt));
-                        continue;
-                    }
-                };
-                let _ = tx.send(Command::Realtime(true));
-                let outcome = stream_sync_events(&proxy::base_url(), &token, &stop, |event| {
-                    let _ = tx.send(Command::NoteChanged(event.id));
-                });
-                match outcome {
-                    StreamOutcome::Disconnected => {
-                        attempt = 0;
-                    }
-                    StreamOutcome::Fallback { .. } => {
-                        let _ = tx.send(Command::Realtime(false));
-                        attempt = attempt.saturating_add(1);
-                    }
-                }
-                if !stop.load(Ordering::Relaxed) {
-                    sleep_until_stopped(&stop, backoff_delay(attempt));
-                }
-            }
-            let _ = tx.send(Command::Realtime(false));
+            let status_tx = tx.clone();
+            let event_tx = tx;
+            let sleep_stop = Arc::clone(&stop);
+            run_sync_stream(
+                stop,
+                |stop| {
+                    let token = match auth::id_token(false) {
+                        Ok((token, _)) => token,
+                        Err(error) => {
+                            return StreamOutcome::Fallback {
+                                status: None,
+                                reason: error.to_string(),
+                            };
+                        }
+                    };
+                    let _ = event_tx.send(Command::Realtime(true));
+                    stream_sync_events(&proxy::base_url(), &token, stop, |event| {
+                        let _ = event_tx.send(Command::NoteChanged(event.id));
+                    })
+                },
+                |active| {
+                    let _ = status_tx.send(Command::Realtime(active));
+                },
+                |duration| {
+                    sleep_until_stopped(&sleep_stop, duration);
+                },
+            );
         })
         .ok()
 }

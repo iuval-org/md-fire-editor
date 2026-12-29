@@ -1026,6 +1026,12 @@ describe('GET /v1/sync/events (SSE, #54 / D19)', () => {
     })
     const usage = await store.readDoc(`usage/owner/days/${DAY}`)
     expect(usage?.syncEvents).toBe(2)
+
+    const accountRes = await fetch(`${base}/v1/account`, {
+      headers: { Authorization: 'Bearer good' },
+    })
+    expect(accountRes.status).toBe(200)
+    expect(await accountRes.json()).toMatchObject({ syncEvents: 2 })
   })
 
   it('flushes in batches when syncFlushEvery is reached and closes when balance hits 0', async () => {
