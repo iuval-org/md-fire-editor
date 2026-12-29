@@ -1726,6 +1726,10 @@ function AppTree() {
       if (source.kind === 'note') {
         const note = notes.find((candidate) => candidate.id === source.id)
         if (!note || (note.folderId ?? null) === targetFolderId) return
+        if (isEncryptedNote(note)) {
+          setNotice(t('notice.moveEncrypted'))
+          return
+        }
         // Opening the landing folder is the point: otherwise the note vanishes
         // into a row that looks exactly as it did before the drop.
         if (targetFolderId) setExpanded((prev) => new Set(prev).add(targetFolderId))
@@ -2139,7 +2143,7 @@ function AppTree() {
           folderKeys[folderId] ??
           (await openFolderKey(encryptionKey, folderId, folder.encryptedKey))
         setFolderKeys((prev) => ({ ...prev, [folderId]: fk }))
-        await renameEncryptedFolder(folderId, name, fk)
+        await renameEncryptedFolder(folder, name, fk)
         setDecryptedFolderNames((prev) => ({ ...prev, [folderId]: name.trim() || t('app.folderName') }))
         return
       }
@@ -3472,7 +3476,13 @@ function AppTree() {
             name: `${'\u00a0\u00a0'.repeat(node.depth)}${node.folder.name}`,
           }))}
           currentFolderId={moveNote.folderId}
-          onMove={(folder) => void moveNoteTo(moveNote, folder)}
+          onMove={(folder) => {
+            if (isEncryptedNote(moveNote) && (folder?.id ?? null) !== moveNote.folderId) {
+              setNotice(t('notice.moveEncrypted'))
+              return
+            }
+            void moveNoteTo(moveNote, folder)
+          }}
           onClose={() => setDialog({ kind: 'none' })}
         />
       )}

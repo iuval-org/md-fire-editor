@@ -265,6 +265,7 @@ service cloud.firestore {
     function epochValid(current, next) {
       return epochOf(next) >= epochOf(current)
         && (!isEncrypted(current)
+          || !isEncrypted(next)
           || next.encryptedKey == current.encryptedKey
           || epochOf(next) > epochOf(current));
     }
@@ -325,15 +326,17 @@ service cloud.firestore {
         || (isEncrypted(next) && next.encryption == current.encryption);
     }
 
-    // Folder owners may convert a folder between plaintext and encrypted.
+    function isPrivate(folder) {
+      return folder.access == 'restricted' && folder.memberIds == [folder.ownerId];
+    }
+
+    // Folder owners may convert a folder between plaintext and encrypted. It is
+    // encrypted while private: members of a shared one would have no key grant.
     function folderEncryptionUpdateAllowed(current, next) {
-      return encryptionUnchanged(current, next)
-        || (isRoleOwner(current)
-          && (
-            (!isEncrypted(current) && isEncrypted(next))
-            || (isEncrypted(current)
-              && !next.keys().hasAny(['encryption', 'encryptedKey', 'encryptedName', 'encryptedAt']))
-          ));
+      return (isEncrypted(current) || !isEncrypted(next) || isPrivate(next))
+        && (encryptionUnchanged(current, next)
+          || (isRoleOwner(current)
+            && !next.keys().hasAny(['encryption', 'encryptedKey', 'encryptedName', 'encryptedAt'])));
     }
 
     // Note owners may convert a note between plaintext and encrypted.

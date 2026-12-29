@@ -124,6 +124,7 @@ export const fr: Messages = {
     noteRenameForbidden: 'Vous n’avez pas l’autorisation de renommer cette note.',
     noteRenameFailed: 'Impossible de renommer la note. Vérifiez la connexion.',
     moveFailed: 'Déplacement impossible. Vérifiez la connexion.',
+    moveEncrypted: 'Les notes chiffrées ne peuvent pas encore être déplacées vers un autre dossier.',
     moveInvalid:
       'Un dossier ne peut pas être déplacé dans lui-même ni dépasser {max} niveaux d’imbrication.',
     importProgress: 'Importation des notes : {done} sur {total}',

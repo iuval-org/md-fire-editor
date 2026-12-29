@@ -132,6 +132,7 @@ export const it: Messages = {
     noteRenameForbidden: 'Non hai il permesso di rinominare questa nota.',
     noteRenameFailed: 'Impossibile rinominare la nota. Controlla la connessione.',
     moveFailed: 'Spostamento non riuscito. Controlla la connessione.',
+    moveEncrypted: 'Le note cifrate non si possono ancora spostare in un’altra cartella.',
     moveInvalid:
       'Una cartella non può essere spostata dentro sé stessa né superare {max} livelli di profondità.',
     importProgress: 'Importazione delle note: {done} di {total}',

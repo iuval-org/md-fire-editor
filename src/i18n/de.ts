@@ -132,6 +132,7 @@ export const de: Messages = {
     noteRenameForbidden: 'Du hast keine Berechtigung, diese Notiz umzubenennen.',
     noteRenameFailed: 'Die Notiz konnte nicht umbenannt werden. Prüfe die Verbindung.',
     moveFailed: 'Das Verschieben hat nicht geklappt. Prüfe die Verbindung.',
+    moveEncrypted: 'Verschlüsselte Notizen lassen sich noch nicht in einen anderen Ordner verschieben.',
     moveInvalid:
       'Ein Ordner kann nicht in sich selbst verschoben und nicht tiefer als {max} Ebenen verschachtelt werden.',
     importProgress: 'Notizen werden importiert: {done} von {total}',

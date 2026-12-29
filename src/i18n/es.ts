@@ -106,6 +106,7 @@ export const es: Messages = {
     noteRenameForbidden: 'No tenés permiso para renombrar esta nota.',
     noteRenameFailed: 'No se pudo renombrar la nota. Revisá la conexión.',
     moveFailed: 'No se pudo mover. Revisá la conexión.',
+    moveEncrypted: 'Las notas cifradas todavía no se pueden mover a otra carpeta.',
     moveInvalid: 'Una carpeta no puede moverse dentro de sí misma ni anidar más de {max} niveles.',
     importProgress: 'Importando {done} de {total} notas',
     importDone: 'Se importaron {count} notas.',

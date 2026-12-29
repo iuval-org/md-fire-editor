@@ -104,6 +104,7 @@ export const en = {
     noteRenameForbidden: 'You do not have permission to rename this note.',
     noteRenameFailed: 'Could not rename the note. Check the connection.',
     moveFailed: 'Could not move it. Check the connection.',
+    moveEncrypted: 'Encrypted notes cannot be moved to another folder yet.',
     moveInvalid: 'A folder cannot move into itself, or nest deeper than {max} levels.',
     importProgress: 'Importing {done} of {total} notes',
     importDone: 'Imported {count} notes.',

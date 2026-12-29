@@ -25,6 +25,7 @@ import {
   createFolderKey,
   createNoteKey,
   openFolderKey,
+  openFolderName,
   openNoteBody,
   openNoteKey,
   sealFolderName,
@@ -38,14 +39,24 @@ import {
 } from '../src/lib/encryptedSharing'
 import { aesKey, randomKey, toB64, type P256KeyPair } from '../src/lib/fmd1'
 import {
+  createEncryptedNote as appCreateEncryptedNote,
   getFolder,
   grantEncryptedFolderMember,
+  importNotes,
   loadMyFolderKeyGrants,
+  moveNoteTo,
+  renameEncryptedFolder,
   rotateAndRemoveEncryptedFolderMember,
+  toNote,
 } from '../src/lib/notes'
 
 /** The app's own code, signed in as whoever `session` says, against the real rules. */
-const session = vi.hoisted(() => ({ db: null as unknown, uid: '' }))
+const session = vi.hoisted(() => ({
+  db: null as unknown,
+  uid: '',
+  /** Runs once, right after the rotation has listed the notes it will re-wrap. */
+  afterListing: null as null | (() => Promise<void>),
+}))
 vi.mock('../src/firebase', () => ({
   get db() {
     return session.db
@@ -54,6 +65,20 @@ vi.mock('../src/firebase', () => ({
     return { currentUser: { uid: session.uid } }
   },
 }))
+
+vi.mock('firebase/firestore', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('firebase/firestore')>()
+  return {
+    ...actual,
+    getDocsFromServer: async (...args: Parameters<typeof actual.getDocsFromServer>) => {
+      const snap = await actual.getDocsFromServer(...args)
+      const hook = session.afterListing
+      session.afterListing = null
+      await hook?.()
+      return snap
+    },
+  }
+})
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -331,6 +356,89 @@ describe('removing a member of an encrypted folder', () => {
     await assertSucceeds(updateDoc(doc(signIn(BEN), 'notes', 'corrupt'), { encryptedKey }))
     expect(await remove(BEN)()).toBe(2)
     expect(await readNote(ANA, 'by-ben', await ownerFolderKey())).toBe('written by ben')
+  })
+
+  async function memberKey(uid: string, epoch: number): Promise<CryptoKey> {
+    const grant = (await loadGrants(uid)).find((g) => g.epoch === epoch)!
+    return (await openFolderGrant(keys[uid], FOLDER, grant)).fk
+  }
+
+  it('refuses a note wrapped under a key the removed member still holds', async () => {
+    const oldKey = await memberKey(BEN, 1)
+    await remove(CAM)()
+
+    // Ben's client already has the new folder document but not the new key yet.
+    signIn(BEN)
+    await expect(appCreateEncryptedNote(BEN, await folder(), oldKey, 'late')).rejects.toThrow()
+    expect(await dump()).not.toContain('"late"')
+
+    const newKey = await memberKey(BEN, 2)
+    signIn(BEN)
+    await appCreateEncryptedNote(BEN, await folder(), newKey, 'fresh')
+    const db = signIn(BEN)
+    const { encryptedKey } = (await getDoc(doc(db, 'notes', 'fresh'))).data()!
+    await expect(openNoteKey(oldKey, 'fresh', encryptedKey)).rejects.toThrow()
+    await openNoteKey(newKey, 'fresh', encryptedKey)
+  })
+
+  it('refuses a stale folder and key even when the member list matches again', async () => {
+    const oldKey = await memberKey(BEN, 1)
+    const stale = await folder()
+    await remove(CAM)()
+    signIn(ANA)
+    await grantEncryptedFolderMember({
+      folder: await folder(),
+      umk,
+      memberId: CAM,
+      role: 'editor',
+      recipientPublicKey: toB64(keys[CAM].publicKey),
+      pinStore: createMemoryPinStore(),
+    })
+    signIn(BEN)
+    await expect(appCreateEncryptedNote(BEN, stale, oldKey, 'late')).rejects.toThrow()
+
+    signIn(ANA)
+    const input = { folder: stale, title: 'late', markdown: 'late', tags: [] }
+    expect(await importNotes(ANA, [input], { umk })).toEqual({ created: [], failed: 1 })
+    const current = { ...input, folder: await folder() }
+    const { created, failed } = await importNotes(ANA, [current, current], { umk })
+    expect([created.length, failed]).toEqual([2, 0])
+    expect(await readNote(ANA, created[1], await ownerFolderKey())).toBe('late')
+  })
+
+  it('refuses a folder name sealed with the old key', async () => {
+    const oldKey = await memberKey(BEN, 1)
+    await remove(CAM)()
+    signIn(BEN)
+    await expect(renameEncryptedFolder(await folder(), 'Renamed', oldKey)).rejects.toThrow()
+    const newKey = await memberKey(BEN, 2)
+    signIn(BEN)
+    await renameEncryptedFolder(await folder(), 'Renamed', newKey)
+    const { encryptedName } = await folder()
+    expect(await openFolderName(newKey, FOLDER, encryptedName!)).toBe('Renamed')
+  })
+
+  it('re-wraps a note created while the rotation was running', async () => {
+    const oldKey = await memberKey(BEN, 1)
+    session.afterListing = async () => {
+      signIn(BEN)
+      await appCreateEncryptedNote(BEN, await folder(), oldKey, 'during')
+      signIn(ANA)
+    }
+    expect(await remove(CAM)()).toBe(2)
+    expect(session.afterListing).toBeNull()
+    expect(await readNote(ANA, 'during', await ownerFolderKey())).toBe('')
+    expect(await readNote(BEN, 'during', await memberKey(BEN, 2))).toBe('')
+    const { encryptedKey } = (await getDoc(doc(signIn(ANA), 'notes', 'during'))).data()!
+    await expect(openNoteKey(oldKey, 'during', encryptedKey)).rejects.toThrow()
+  })
+
+  it('does not move an encrypted note away from the key that opens it', async () => {
+    const db = signIn(ANA)
+    const note = toNote('by-ana', (await getDoc(doc(db, 'notes', 'by-ana'))).data()!)
+    const before = await dump()
+    await expect(moveNoteTo(note, null)).rejects.toThrow('encrypted note')
+    expect(await dump()).toBe(before)
   })
 
   it('lets only the folder owner re-wrap, and only the key', async () => {
