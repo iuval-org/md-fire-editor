@@ -413,6 +413,9 @@ export const fr: Messages = {
       newNote: 'Nouvelle note',
       newFolder: 'Nouveau dossier',
       newEncryptedFolder: 'Nouveau dossier chiffré',
+      encrypt: 'Chiffrer le dossier…',
+      resumeEncrypt: 'Reprendre le chiffrement…',
+      decrypt: 'Déchiffrer le dossier…',
       rename: 'Renommer',
       tags: 'Étiquettes',
       sort: 'Tri',
@@ -1047,5 +1050,23 @@ export const fr: Messages = {
     emptyAction: 'Vider la corbeille',
     emptying: 'Vidage…',
     close: 'Fermer',
+  },
+  convertFolder: {
+    encryptTitle: 'Chiffrer « {name} »',
+    resumeTitle: 'Reprendre le chiffrement de « {name} »',
+    decryptTitle: 'Déchiffrer « {name} »',
+    encryptBody:
+      'Chiffre les notes une par une et supprime les anciens formats en clair. Vous pouvez arrêter et reprendre à tout moment. Avec {days} jours de PITR et sauvegardes, ce dossier sera entièrement chiffré à partir du {date}.',
+    decryptBody:
+      'Déchiffre les notes une par une et retire le chiffrement du dossier.',
+    encryptAction: 'Chiffrer le dossier',
+    resumeAction: 'Reprendre le chiffrement',
+    decryptAction: 'Déchiffrer le dossier',
+    stop: 'Arrêter',
+    done: 'Terminé',
+    progress: 'Conversion de la note {done} sur {total}…',
+    paused: 'En pause après {count} notes converties. Aucune donnée perdue.',
+    encryptDone: '{count} notes converties. Entièrement chiffré à partir du {date}.',
+    decryptDone: '{count} notes reconverties en clair.',
   },
 }

@@ -392,6 +392,9 @@ export const en = {
       newNote: 'New note',
       newFolder: 'New folder',
       newEncryptedFolder: 'New encrypted folder',
+      encrypt: 'Encrypt folder…',
+      resumeEncrypt: 'Resume encryption…',
+      decrypt: 'Decrypt folder…',
       rename: 'Rename',
       tags: 'Tags',
       sort: 'Order',
@@ -1023,5 +1026,23 @@ export const en = {
     emptyAction: 'Empty trash',
     emptying: 'Emptying…',
     close: 'Close',
+  },
+  convertFolder: {
+    encryptTitle: 'Encrypt “{name}”',
+    resumeTitle: 'Resume encrypting “{name}”',
+    decryptTitle: 'Decrypt “{name}”',
+    encryptBody:
+      'Encrypts notes one at a time and deletes older plaintext layouts (inline markdown, update logs, legacy state). You can stop and resume safely at any time. Because backups and PITR keep copies for {days} days, this folder will be fully encrypted from {date}.',
+    decryptBody:
+      'Decrypts notes back to plaintext one at a time and removes encryption metadata from the folder.',
+    encryptAction: 'Encrypt folder',
+    resumeAction: 'Resume encryption',
+    decryptAction: 'Decrypt folder',
+    stop: 'Stop',
+    done: 'Done',
+    progress: 'Converting note {done} of {total}…',
+    paused: 'Paused after converting {count} notes. No data was lost — resume anytime.',
+    encryptDone: 'Converted {count} notes. Fully encrypted from {date}.',
+    decryptDone: 'Converted {count} notes back to plaintext.',
   },
 } as const
