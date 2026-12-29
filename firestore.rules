@@ -175,11 +175,21 @@ service cloud.firestore {
     function validFolder(d, folderId) {
       return d.keys().hasOnly([
           'ownerId', 'name', 'parentId', 'sort', 'order', 'tags', 'memberIds', 'roles', 'access',
-          'createdAt', 'updatedAt'
+          'encryption', 'encryptedName', 'encryptedKey', 'createdAt', 'updatedAt'
         ])
         && isString(d.ownerId)
         && isString(d.name)
         && d.name.size() <= 120
+        && validEncryption(d)
+        && validEncryptedName(d)
+        && validEncryptedKey(d)
+        // Private encrypted folders keep the name and key sealed and disallow sharing.
+        && (!isEncrypted(d) || (
+          d.name == ''
+          && d.access == 'restricted'
+          && d.keys().hasAny(['encryptedKey'])
+          && d.keys().hasAny(['encryptedName'])
+        ))
         // Nested folders: a folder may sit inside another, never inside itself.
         // Cycles across several levels cannot be walked here, so the client
         // validates the chain (depth cap + no cycles) before writing.
@@ -209,6 +219,9 @@ service cloud.firestore {
 
       allow update: if resource != null
         && validFolder(request.resource.data, folderId)
+        && encryptionUnchanged(resource.data, request.resource.data)
+        && (!isEncrypted(resource.data)
+          || request.resource.data.encryptedKey == resource.data.encryptedKey)
         && memberCapHolds(resource.data, request.resource.data)
         && (
           (isRoleOwner(resource.data)
@@ -229,7 +242,7 @@ service cloud.firestore {
 
     function nameOnlyChange() {
       return request.resource.data.diff(resource.data).affectedKeys()
-        .hasOnly(['name', 'tags', 'sort', 'order', 'updatedAt']);
+        .hasOnly(['name', 'encryptedName', 'tags', 'sort', 'order', 'updatedAt']);
     }
 
     // ---------- encryption (fmd1) ----------
@@ -258,6 +271,16 @@ service cloud.firestore {
         || (isFmd1(d.encryptedMeta) && d.encryptedMeta.size() <= 8192);
     }
 
+    function validEncryptedName(d) {
+      return !d.keys().hasAny(['encryptedName'])
+        || (isFmd1(d.encryptedName) && d.encryptedName.size() <= 2048);
+    }
+
+    function validEncryptedKey(d) {
+      return !d.keys().hasAny(['encryptedKey'])
+        || (isFmd1(d.encryptedKey) && d.encryptedKey.size() <= 2048);
+    }
+
     // Once a note is marked encrypted, normal client updates cannot strip or
     // alter the mark (only the dedicated conversion flow may do so).
     function encryptionUnchanged(current, next) {
@@ -273,7 +296,7 @@ service cloud.firestore {
       return d.keys().hasOnly([
           'ownerId', 'folderId', 'aclSource', 'memberIds', 'roles', 'access',
           'title', 'markdown', 'markdownBytes', 'tags', 'order', 'version', 'kind',
-          'encryption', 'encryptedMeta', 'deletedAt', 'createdAt', 'updatedAt'
+          'encryption', 'encryptedMeta', 'encryptedKey', 'deletedAt', 'createdAt', 'updatedAt'
         ])
         // A canvas stores JSON Canvas in the same body field; the kind decides
         // how the client renders it. Absent on notes written before canvases.
@@ -286,6 +309,7 @@ service cloud.firestore {
         && validAcl(d)
         && validEncryption(d)
         && validEncryptedMeta(d)
+        && validEncryptedKey(d)
         && isString(d.title)
         && d.title.size() <= 300
         // Encrypted notes must carry no plaintext title, tags or inline markdown;
