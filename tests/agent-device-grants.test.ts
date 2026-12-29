@@ -325,6 +325,11 @@ describe('device P-256 keys and encrypted grants', () => {
 
     const read = await readNote(db, 'note-a111')
     expect(read.title).toBe('New Secret Title')
+
+    // Undecryptable metadata: refuse instead of resealing it with the tags lost.
+    await db.patch('notes', 'note-a111', { encryptedMeta: 'AQACcorrupt' })
+    await expect(renameNote(db, 'note-a111', 'Again')).rejects.toMatchObject({ code: 'E_LOCKED' })
+    expect((await db.get('notes', 'note-a111')).data.encryptedMeta).toBe('AQACcorrupt')
   })
 
   it('re-wraps encrypted note key when moving between granted encrypted folders and rejects unsafe moves', async () => {
@@ -356,6 +361,18 @@ describe('device P-256 keys and encrypted grants', () => {
     await expect(moveNote(db, 'note-a111', 'folder-plain')).rejects.toMatchObject({ code: 'E_USAGE' })
     // Ungranted encrypted destination is rejected with E_LOCKED.
     await expect(moveNote(db, 'note-a111', 'folder-c')).rejects.toMatchObject({ code: 'E_LOCKED' })
+
+    // A plaintext note cannot land in an encrypted folder.
+    await db.create('notes', 'note-p333', {
+      ownerId: 'agent-1',
+      title: 'Plain note',
+      folderId: 'folder-plain',
+      memberIds: ['agent-1'],
+      roles: { 'agent-1': 'owner' },
+      access: 'restricted',
+    })
+    await expect(moveNote(db, 'note-p333', 'folder-a')).rejects.toMatchObject({ code: 'E_USAGE' })
+    expect((await db.get('notes', 'note-p333')).data.folderId).toBe('folder-plain')
 
     const before = await db.get('notes', 'note-a111')
     await moveNote(db, 'note-a111', 'folder-b')

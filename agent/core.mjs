@@ -947,6 +947,10 @@ export async function renameNote(db, ref, title) {
   if (isEncryptedDoc(doc)) {
     const ck = await noteKeyFor(db, doc)
     const currentMeta = await decryptNoteMetaDoc(db, doc)
+    // Resealing over metadata we could not read would drop the note's tags.
+    if (currentMeta.locked) {
+      throw new AgentError('Encrypted note: failed to decrypt its metadata', 'E_LOCKED')
+    }
     const encryptedMeta = toB64(
       fmd1Seal(ck, utf8Enc.encode(JSON.stringify({ title: next, tags: currentMeta.tags })), {
         keyId: `${doc.id}:1`,
@@ -1010,6 +1014,8 @@ export async function moveNote(db, ref, folder) {
         noteVersion: 0,
       })
     )
+  } else if (target && isEncryptedDoc(target)) {
+    throw new AgentError('Cannot move an unencrypted note to an encrypted folder', 'E_USAGE')
   }
 
   await db.patch('notes', doc.id, patch, { transforms: [{ fieldPath: 'updatedAt' }] })
