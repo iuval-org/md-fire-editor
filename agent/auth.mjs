@@ -277,8 +277,14 @@ export async function loginWithBrowser({ site = siteUrl(), timeout = LOGIN_TIMEO
     refresh_token: handshake.refreshToken,
   })
 
+  let hasGrant = false
   if (isValidGrant(handshake.grant)) {
-    await saveUmkGrant(handshake.grant)
+    try {
+      await saveUmkGrant(handshake.grant)
+      hasGrant = true
+    } catch {
+      // Grant could not be opened on this device; keep the session without it.
+    }
   }
 
   const credentials = {
@@ -293,7 +299,7 @@ export async function loginWithBrowser({ site = siteUrl(), timeout = LOGIN_TIMEO
     agentName: null,
   }
   await writeCredentials(credentials)
-  return { ...credentials, hasGrant: isValidGrant(handshake.grant) }
+  return { ...credentials, hasGrant }
 }
 
 export async function readCredentials() {

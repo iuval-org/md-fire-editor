@@ -79,6 +79,7 @@ pub struct NoteMeta {
     pub kind: NoteKind,
     pub version: i64,
     pub update_time: Option<String>,
+    pub encrypted: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

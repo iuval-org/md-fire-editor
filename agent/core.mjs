@@ -944,6 +944,21 @@ export async function renameNote(db, ref, title) {
   }
 
   const doc = await resolveNote(db, ref)
+  if (isEncryptedDoc(doc)) {
+    const ck = await noteKeyFor(db, doc)
+    const currentMeta = await decryptNoteMetaDoc(db, doc)
+    const encryptedMeta = toB64(
+      fmd1Seal(ck, utf8Enc.encode(JSON.stringify({ title: next, tags: currentMeta.tags })), {
+        keyId: `${doc.id}:1`,
+        slot: `${doc.id}/meta`,
+        noteVersion: 0,
+      })
+    )
+    await db.patch('notes', doc.id, { title: '', encryptedMeta }, {
+      transforms: [{ fieldPath: 'updatedAt' }],
+    })
+    return { id: doc.id, title: next }
+  }
   await db.patch('notes', doc.id, { title: next }, {
     transforms: [{ fieldPath: 'updatedAt' }],
   })
@@ -971,12 +986,33 @@ export async function moveNote(db, ref, folder) {
         access: 'restricted',
       }
 
-  await db.patch(
-    'notes',
-    doc.id,
-    { folderId: target ? target.id : null, aclSource: target ? 'folder' : 'own', ...acl },
-    { transforms: [{ fieldPath: 'updatedAt' }] }
-  )
+  const patch = { folderId: target ? target.id : null, aclSource: target ? 'folder' : 'own', ...acl }
+
+  if (isEncryptedDoc(doc)) {
+    if (!target) {
+      throw new AgentError(
+        'Cannot move an encrypted note to root: no folder key to wrap its key',
+        'E_USAGE'
+      )
+    }
+    if (!isEncryptedDoc(target)) {
+      throw new AgentError('Cannot move an encrypted note to an unencrypted folder', 'E_USAGE')
+    }
+    const ck = await noteKeyFor(db, doc)
+    const targetFk = await folderKeyFor(db, target.id)
+    if (!targetFk) {
+      throw new AgentError('Encrypted note: no key granted for the target folder', 'E_LOCKED')
+    }
+    patch.encryptedKey = toB64(
+      fmd1Seal(targetFk, ck, {
+        keyId: `${target.id}:1`,
+        slot: `wrap/ck/${doc.id}`,
+        noteVersion: 0,
+      })
+    )
+  }
+
+  await db.patch('notes', doc.id, patch, { transforms: [{ fieldPath: 'updatedAt' }] })
 
   if (!target) return { id: doc.id, folder: '-' }
   const path = (await folderNames(db)).get(target.id) ?? shortId(target.id)

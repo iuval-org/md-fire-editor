@@ -197,6 +197,13 @@ fn document_to_folder(doc: &Document) -> Folder {
     }
 }
 
+fn is_encrypted_doc(doc: &Document) -> bool {
+    matches!(
+        doc.fields.get("encryption"),
+        Some(Value::Map(map)) if matches!(map.get("v"), Some(Value::Int(1)))
+    )
+}
+
 fn document_to_note(doc: &Document) -> NoteMeta {
     NoteMeta {
         id: doc.name.rsplit('/').next().unwrap_or_default().to_string(),
@@ -210,6 +217,7 @@ fn document_to_note(doc: &Document) -> NoteMeta {
         kind: NoteKind::from_stored(&doc.string("kind")),
         version: doc.int("version"),
         update_time: doc.update_time.clone(),
+        encrypted: is_encrypted_doc(doc),
     }
 }
 
@@ -249,7 +257,15 @@ impl Backend for FirestoreBackend {
                 &Query::new("notes")
                     .member_of(self.uid())
                     .order_by("updatedAt", "DESCENDING")
-                    .select(&["title", "updatedAt", "folderId", "version", "kind", "deletedAt"])
+                    .select(&[
+                        "title",
+                        "updatedAt",
+                        "folderId",
+                        "version",
+                        "kind",
+                        "deletedAt",
+                        "encryption",
+                    ])
                     .limit(scan),
             )?;
             let exhausted = docs.len() < scan as usize;
@@ -276,6 +292,11 @@ impl Backend for FirestoreBackend {
     }
 
     fn read_body(&self, note: &NoteMeta) -> Result<NoteBody> {
+        if note.encrypted {
+            return Err(AppError::Usage(
+                "Encrypted notes cannot be opened by desktop yet".into(),
+            ));
+        }
         if let Some(body) = self.store.get(&format!("notes/{}/body", note.id), "main")? {
             return Ok(NoteBody {
                 markdown: body.string("markdown"),
@@ -301,6 +322,11 @@ impl Backend for FirestoreBackend {
         markdown: &str,
         expected_etag: Option<&str>,
     ) -> Result<NoteWrite> {
+        if note.encrypted {
+            return Err(AppError::Usage(
+                "Encrypted notes cannot be overwritten with plaintext".into(),
+            ));
+        }
         validate_body(note.kind, markdown)?;
 
         // La lectura sigue siendo directa: las lecturas nunca se cobran (D9) y

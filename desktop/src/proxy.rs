@@ -227,6 +227,11 @@ impl ProxyClient {
 
 impl BodyWriter for ProxyClient {
     fn put_body(&self, note: &NoteMeta, markdown: &str, version: i64) -> Result<Receipt> {
+        if note.encrypted {
+            return Err(AppError::Usage(
+                "Refusing plaintext put_body for encrypted note".into(),
+            ));
+        }
         // Los tags denormalizados se recalculan al subir, igual que en el CLI y
         // que en el push directo de antes: la app web filtra por ese campo.
         let tags: Vec<String> = match note.kind {
@@ -261,6 +266,11 @@ pub fn push_body(
     markdown: &str,
     expected_etag: Option<&str>,
 ) -> Result<NoteWrite> {
+    if note.encrypted {
+        return Err(AppError::Usage(
+            "Refusing plaintext push_body for encrypted note".into(),
+        ));
+    }
     let actual = etag_of(&current.markdown, note.version);
     if let Some(expected) = expected_etag {
         if expected != actual {
@@ -348,6 +358,7 @@ mod tests {
             kind: NoteKind::Note,
             version: 4,
             update_time: None,
+            encrypted: false,
         }
     }
 
@@ -398,6 +409,19 @@ mod tests {
 
         assert!(error.is_etag(), "{error:?}");
         assert!(writer.calls.borrow().is_empty(), "no se gasta una operación");
+    }
+
+    #[test]
+    fn push_body_rechaza_nota_cifrada_sin_escribir() {
+        let writer = RecordingWriter::default();
+        let mut encrypted = note();
+        encrypted.encrypted = true;
+        let expected = etag_of("remoto\n", 4);
+        let error =
+            push_body(&writer, &encrypted, &body(), "plaintext\n", Some(&expected)).unwrap_err();
+
+        assert!(matches!(error, AppError::Usage(_)), "{error:?}");
+        assert!(writer.calls.borrow().is_empty());
     }
 
     #[test]

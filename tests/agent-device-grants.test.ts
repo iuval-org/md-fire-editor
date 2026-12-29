@@ -21,8 +21,10 @@ import {
   createNote,
   listFolders,
   listNotes,
+  moveNote,
   patchNote,
   readNote,
+  renameNote,
   searchNotes,
 } from '../agent/core.mjs'
 import { fromB64, open as fmd1Open, randomKey, seal as fmd1Seal, toB64 } from '../agent/fmd1.mjs'
@@ -302,5 +304,68 @@ describe('device P-256 keys and encrypted grants', () => {
     const fk = randomKey()
     const wrongGrant = await webGrantTo(pair.publicKey, fk, { keyId: 'folder-a:1', slot: 'grant/fk/other' })
     await expect(saveFolderGrant('folder-a', wrongGrant)).rejects.toThrow()
+  })
+
+  it('renames an encrypted note without writing plaintext title', async () => {
+    const pair = await getOrCreateDeviceKeyPair()
+    const umk = randomKey()
+    const db = makeMemoryDb('agent-1')
+
+    const fkA = seedEncryptedFolder(db, umk, 'folder-a', 'Private A', 'agent-1')
+    seedEncryptedNote(db, fkA, 'folder-a', 'note-a111', 'Old Title', 'secret body\n', 'agent-1', ['keep'])
+
+    const grantA = await webGrantTo(pair.publicKey, fkA, { keyId: 'folder-a:1', slot: 'grant/fk/folder-a' })
+    await saveFolderGrant('folder-a', grantA)
+
+    const result = await renameNote(db, 'note-a111', 'New Secret Title')
+    expect(result).toEqual({ id: 'note-a111', title: 'New Secret Title' })
+
+    const raw = await db.get('notes', 'note-a111')
+    expect(raw.data.title).toBe('')
+
+    const read = await readNote(db, 'note-a111')
+    expect(read.title).toBe('New Secret Title')
+  })
+
+  it('re-wraps encrypted note key when moving between granted encrypted folders and rejects unsafe moves', async () => {
+    const pair = await getOrCreateDeviceKeyPair()
+    const umk = randomKey()
+    const db = makeMemoryDb('agent-1')
+
+    const fkA = seedEncryptedFolder(db, umk, 'folder-a', 'Private A', 'agent-1')
+    const fkB = seedEncryptedFolder(db, umk, 'folder-b', 'Private B', 'agent-1')
+    seedEncryptedFolder(db, umk, 'folder-c', 'Locked C', 'agent-1')
+    await db.create('folders', 'folder-plain', {
+      ownerId: 'agent-1',
+      name: 'Plain',
+      parentId: null,
+      memberIds: ['agent-1'],
+      roles: { 'agent-1': 'owner' },
+      access: 'restricted',
+    })
+
+    seedEncryptedNote(db, fkA, 'folder-a', 'note-a111', 'Movable', 'payload\n', 'agent-1', ['t1'])
+
+    const grantA = await webGrantTo(pair.publicKey, fkA, { keyId: 'folder-a:1', slot: 'grant/fk/folder-a' })
+    const grantB = await webGrantTo(pair.publicKey, fkB, { keyId: 'folder-b:1', slot: 'grant/fk/folder-b' })
+    await saveFolderGrant('folder-a', grantA)
+    await saveFolderGrant('folder-b', grantB)
+
+    // Root and unencrypted destinations are rejected without mutating the note.
+    await expect(moveNote(db, 'note-a111', 'root')).rejects.toMatchObject({ code: 'E_USAGE' })
+    await expect(moveNote(db, 'note-a111', 'folder-plain')).rejects.toMatchObject({ code: 'E_USAGE' })
+    // Ungranted encrypted destination is rejected with E_LOCKED.
+    await expect(moveNote(db, 'note-a111', 'folder-c')).rejects.toMatchObject({ code: 'E_LOCKED' })
+
+    const before = await db.get('notes', 'note-a111')
+    await moveNote(db, 'note-a111', 'folder-b')
+    const after = await db.get('notes', 'note-a111')
+    expect(after.data.folderId).toBe('folder-b')
+    expect(after.data.encryptedKey).not.toBe(before.data.encryptedKey)
+
+    // Note remains readable after the move under folder-b's key.
+    const read = await readNote(db, 'note-a111')
+    expect(read.title).toBe('Movable')
+    expect(read.body).toBe('payload\n')
   })
 })
