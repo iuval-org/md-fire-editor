@@ -51,6 +51,8 @@ import {
   decryptNoteMeta,
   encryptedFoldersEnabled,
   isEncryptedFolder,
+  noteEpochFromEnvelope,
+  NoteKeyring,
   openFolderKey,
   openFolderName,
   openNoteBody,
@@ -194,6 +196,7 @@ import {
   isAclOwner,
   isEncryptedNote,
   optimisticFolder,
+  moveEncryptedNote,
   moveFolder,
   moveNoteTo,
   noteCanEdit,
@@ -376,13 +379,28 @@ function AppTree() {
   const [decryptedFolderNames, setDecryptedFolderNames] = useState<Record<string, string>>({})
   const [noteKeys, setNoteKeys] = useState<Record<string, CryptoKey>>({})
   const [noteCiphers, setNoteCiphers] = useState<Record<string, NoteCipher>>({})
+  const noteKeyringsRef = useRef<Map<string, NoteKeyring>>(new Map())
+  const lastEncryptedKeyRef = useRef<Map<string, string>>(new Map())
   const [decryptedNotesMeta, setDecryptedNotesMeta] = useState<
     Record<string, { title: string; tags: string[] }>
   >({})
   const [decryptedBodies, setDecryptedBodies] = useState<Record<string, string>>({})
   const [shareNoteKey, setShareNoteKey] = useState<Uint8Array | null>(null)
+  const registerNoteKey = useCallback((noteId: string, epoch: number, ck: CryptoKey, encryptedKey?: string) => {
+    let ring = noteKeyringsRef.current.get(noteId)
+    if (!ring) {
+      ring = new NoteKeyring()
+      noteKeyringsRef.current.set(noteId, ring)
+    }
+    ring.add(epoch, ck)
+    if (encryptedKey) lastEncryptedKeyRef.current.set(noteId, encryptedKey)
+    setNoteKeys((prev) => ({ ...prev, [noteId]: ck }))
+    setNoteCiphers((prev) => ({ ...prev, [noteId]: createNoteCipher(ring!, noteId) }))
+  }, [])
   useEffect(() => {
     if (!user?.uid) {
+      noteKeyringsRef.current.clear()
+      lastEncryptedKeyRef.current.clear()
       setEncryptionKey(null)
       setAccountKeyPair(null)
       setFolderKeys({})
@@ -995,25 +1013,34 @@ function AppTree() {
     void (async () => {
       for (const id of ids) {
         const meta = notesByIdFromList.get(id) ?? notesById[id]
-        if (!meta || !isEncryptedNote(meta) || !meta.encryptedKey || !meta.folderId) continue
+        if (!meta || !isEncryptedNote(meta) || !meta.encryptedKey) continue
         try {
-          let fk = folderKeys[meta.folderId]
-          if (!fk) {
-            const folder = rawFolders.find((f) => f.id === meta.folderId)
-            if (!folder?.encryptedKey) continue
-            fk = await openFolderKey(encryptionKey, folder.id, folder.encryptedKey)
-            if (active) setFolderKeys((prev) => ({ ...prev, [folder.id]: fk }))
+          let wrapperKey: CryptoKey
+          if (meta.folderId) {
+            let fk = folderKeys[meta.folderId]
+            if (!fk) {
+              const folder = rawFolders.find((f) => f.id === meta.folderId)
+              if (!folder?.encryptedKey) continue
+              fk = await openFolderKey(encryptionKey, folder.id, folder.encryptedKey)
+              if (active) setFolderKeys((prev) => ({ ...prev, [folder.id]: fk }))
+            }
+            wrapperKey = fk
+          } else {
+            // Encrypted notes moved to root (or detached on folder delete) are wrapped under UMK.
+            wrapperKey = encryptionKey
           }
-          const ck = noteKeys[id] ?? (await openNoteKey(fk, id, meta.encryptedKey))
+          const keyChanged = lastEncryptedKeyRef.current.get(id) !== meta.encryptedKey
+          const noteEpoch = meta.encryptedMeta ? noteEpochFromEnvelope(meta.encryptedMeta) : 1
+          const ck =
+            !keyChanged && noteKeys[id]
+              ? noteKeys[id]
+              : await openNoteKey(wrapperKey, id, meta.encryptedKey)
           const decrypted = await decryptNoteMeta(meta, ck)
           const rawBody = bodies[id]
           const plainBody = rawBody ? await openNoteBody(ck, id, rawBody) : ''
           if (!active) return
-          if (!noteKeys[id]) {
-            setNoteKeys((prev) => ({ ...prev, [id]: ck }))
-          }
-          if (!noteCiphers[id]) {
-            setNoteCiphers((prev) => ({ ...prev, [id]: createNoteCipher(ck, id) }))
+          if (keyChanged || !noteKeys[id] || !noteCiphers[id]) {
+            registerNoteKey(id, noteEpoch, ck, meta.encryptedKey)
           }
           setDecryptedNotesMeta((prev) => ({
             ...prev,
@@ -1041,6 +1068,7 @@ function AppTree() {
     notesByIdFromList,
     openIdsKey,
     rawFolders,
+    registerNoteKey,
   ])
 
   /**
@@ -1718,6 +1746,65 @@ function AppTree() {
    * re-parented, so the cycle and depth rules are checked here too — the row
    * refused the drag, but the tree can have changed under a long one.
    */
+  const handleMoveEncryptedNote = useCallback(
+    async (note: Note, target: Folder | null) => {
+      if (target && !isEncryptedFolder(target)) {
+        setNotice(t('notice.moveEncrypted'))
+        return false
+      }
+      if (!encryptionKey || !note.encryptedKey) {
+        setNotice(t('notice.moveEncrypted'))
+        return false
+      }
+      try {
+        let oldCk = noteKeys[note.id]
+        if (!oldCk) {
+          const sourceWrapper = note.folderId
+            ? (folderKeys[note.folderId] ??
+              (() => {
+                const sf = rawFolders.find((f) => f.id === note.folderId)
+                return sf?.encryptedKey ? openFolderKey(encryptionKey, sf.id, sf.encryptedKey) : null
+              })())
+            : encryptionKey
+          if (!sourceWrapper) {
+            setNotice(t('notice.moveEncrypted'))
+            return false
+          }
+          oldCk = await openNoteKey(await sourceWrapper, note.id, note.encryptedKey)
+        }
+        let targetWrapper: CryptoKey
+        if (target) {
+          let tfk = folderKeys[target.id]
+          if (!tfk) {
+            const rawTarget = rawFolders.find((f) => f.id === target.id)
+            if (!rawTarget?.encryptedKey) {
+              setNotice(t('notice.moveFailed'))
+              return false
+            }
+            tfk = await openFolderKey(encryptionKey, rawTarget.id, rawTarget.encryptedKey)
+            setFolderKeys((prev) => ({ ...prev, [rawTarget.id]: tfk }))
+          }
+          targetWrapper = tfk
+        } else {
+          targetWrapper = encryptionKey
+        }
+        const rawTargetFolder = target ? (rawFolders.find((f) => f.id === target.id) ?? target) : null
+        const result = await moveEncryptedNote({
+          note,
+          oldCk,
+          target: rawTargetFolder,
+          wrapperKey: targetWrapper,
+        })
+        registerNoteKey(note.id, result.noteEpoch, result.ck, result.encryptedKey)
+        return true
+      } catch {
+        setNotice(t('notice.moveFailed'))
+        return false
+      }
+    },
+    [encryptionKey, folderKeys, noteKeys, rawFolders, registerNoteKey, t]
+  )
+
   const handleDropItem = useCallback(
     async (source: TreeDragSource, targetFolderId: string | null) => {
       const target = targetFolderId ? (foldersById.get(targetFolderId) ?? null) : null
@@ -1727,7 +1814,11 @@ function AppTree() {
         const note = notes.find((candidate) => candidate.id === source.id)
         if (!note || (note.folderId ?? null) === targetFolderId) return
         if (isEncryptedNote(note)) {
-          setNotice(t('notice.moveEncrypted'))
+          const moved = await handleMoveEncryptedNote(note, target)
+          if (moved) {
+            if (targetFolderId) setExpanded((prev) => new Set(prev).add(targetFolderId))
+            setTargetFolderId(targetFolderId)
+          }
           return
         }
         // Opening the landing folder is the point: otherwise the note vanishes
@@ -1756,7 +1847,7 @@ function AppTree() {
         setNotice(t('notice.moveFailed'))
       }
     },
-    [folders, foldersById, notes, t]
+    [folders, foldersById, handleMoveEncryptedNote, notes, t]
   )
 
   const handleRenameTag = useCallback(
@@ -2269,7 +2360,7 @@ function AppTree() {
       // last): any of them can be refused, and a silent `await` used to leave the
       // row on screen with nothing but a console error to explain it.
       try {
-        await removeFolder(folder.id)
+        await removeFolder(folder.id, { umk: encryptionKey })
       } catch (error) {
         // A folder delete is a chain of writes (notes out, children up, the
         // document last): the dialog stays open on the first refusal and says
@@ -2281,7 +2372,7 @@ function AppTree() {
         )
       }
     },
-    [removeFolder, t]
+    [encryptionKey, removeFolder, t]
   )
 
   const handleSignOut = useCallback(async () => {
@@ -3333,6 +3424,17 @@ function AppTree() {
                 onStats={handleStats}
                 noteKey={noteId ? noteKeys[noteId] : undefined}
                 noteCipher={noteId ? noteCiphers[noteId] : undefined}
+                folderKey={
+                  noteId
+                    ? (() => {
+                        const fid = (notesByIdFromList.get(noteId) ?? notesById[noteId])?.folderId
+                        return fid ? folderKeys[fid] : undefined
+                      })()
+                    : undefined
+                }
+                onNoteRekeyed={(rekeyedId, result) => {
+                  registerNoteKey(rekeyedId, result.noteEpoch, result.ck)
+                }}
               />
             )
           }}
@@ -3479,7 +3581,7 @@ function AppTree() {
           currentFolderId={moveNote.folderId}
           onMove={(folder) => {
             if (isEncryptedNote(moveNote) && (folder?.id ?? null) !== moveNote.folderId) {
-              setNotice(t('notice.moveEncrypted'))
+              void handleMoveEncryptedNote(moveNote, folder)
               return
             }
             void moveNoteTo(moveNote, folder)

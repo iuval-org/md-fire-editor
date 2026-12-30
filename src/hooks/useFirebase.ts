@@ -330,8 +330,8 @@ export function useWorkspace(uid: string | undefined) {
     await deleteNote(noteId)
   }, [])
 
-  const removeFolder = useCallback(async (folderId: string) => {
-    await deleteFolder(folderId)
+  const removeFolder = useCallback(async (folderId: string, opts?: { umk?: CryptoKey | null }) => {
+    await deleteFolder(folderId, opts)
   }, [])
 
   /** Optimistic folders that the snapshot has not confirmed yet. */
