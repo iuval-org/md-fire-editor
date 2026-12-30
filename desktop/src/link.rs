@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, Result};
+use crate::fmd1::Grant;
 use crate::i18n;
 
 /// Dónde vive la app web. Se puede cambiar con `FIREMD_SITE`.
@@ -38,6 +39,11 @@ pub struct Handshake {
     pub uid: Option<String>,
     #[serde(default)]
     pub email: Option<String>,
+    /// Optional `fmd1` ECDH device grant envelope (`grant/umk` or `grant/fk/{id}`).
+    #[serde(default)]
+    pub grant: Option<Grant>,
+    #[serde(default)]
+    pub slot: Option<String>,
 }
 
 pub struct Listener {

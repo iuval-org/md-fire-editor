@@ -40,6 +40,18 @@ pub trait BodyWriter {
     /// Sube el cuerpo completo de una nota. `version` es la que tiene que quedar
     /// escrita; la precondición viaja en `note.version`.
     fn put_body(&self, note: &NoteMeta, markdown: &str, version: i64) -> Result<Receipt>;
+
+    /// Sube el cuerpo cifrado (`fmd1`) de una nota encriptada. `opId` se deriva
+    /// del ciphertext (nunca del plaintext) y `tags` va vacío.
+    fn put_encrypted_body(
+        &self,
+        _note: &NoteMeta,
+        _ciphertext: &str,
+        _version: i64,
+        _encrypted_meta: Option<&str>,
+    ) -> Result<Receipt> {
+        Err(AppError::Proxy(i18n::t("backend.encryptedUnsupported")))
+    }
 }
 
 /// Recibo de una operación del proxy (`docs/proxy.md` §2).
@@ -251,6 +263,57 @@ impl BodyWriter for ProxyClient {
         });
         self.request(&note.id, &payload)
     }
+
+    fn put_encrypted_body(
+        &self,
+        note: &NoteMeta,
+        ciphertext: &str,
+        version: i64,
+        encrypted_meta: Option<&str>,
+    ) -> Result<Receipt> {
+        let mut body = json!({
+            "markdown": ciphertext,
+            "version": version,
+            "expectedVersion": note.version,
+            "maxChars": 600_000,
+            "tags": [],
+        });
+        if let Some(meta) = encrypted_meta {
+            body["encryptedMeta"] = json!(meta);
+        }
+        let payload = json!({
+            "opId": op_id_for_ciphertext(&note.id, version, ciphertext),
+            "body": body,
+        });
+        self.request(&note.id, &payload)
+    }
+}
+
+/// Igual que `push_body`, pero para notas encriptadas: verifica `expected_etag`
+/// contra el plaintext actual, manda únicamente el envelope `fmd1` al proxy y
+/// devuelve el nuevo etag calculado sobre el plaintext recién escrito.
+pub fn push_encrypted_body(
+    writer: &dyn BodyWriter,
+    note: &NoteMeta,
+    current_plain: &NoteBody,
+    new_plain: &str,
+    ciphertext: &str,
+    encrypted_meta: Option<&str>,
+    expected_etag: Option<&str>,
+) -> Result<NoteWrite> {
+    let actual = etag_of(&current_plain.markdown, note.version);
+    if let Some(expected) = expected_etag {
+        if expected != actual {
+            return Err(AppError::Etag(actual));
+        }
+    }
+
+    let version = note.version + 1;
+    writer.put_encrypted_body(note, ciphertext, version, encrypted_meta)?;
+    Ok(NoteWrite {
+        id: note.id.clone(),
+        etag: etag_of(new_plain, version),
+    })
 }
 
 /// Deja el cuerpo escrito en la nube sin pisar una edición remota.
@@ -359,6 +422,9 @@ mod tests {
             version: 4,
             update_time: None,
             encrypted: false,
+            encrypted_key: None,
+            encrypted_meta: None,
+            locked: false,
         }
     }
 
