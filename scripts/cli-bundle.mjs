@@ -42,6 +42,7 @@ export const CLI_FILES = [
   'cli.mjs',
   'core.mjs',
   'device-grant.mjs',
+  'device-keys.mjs',
   'firestore-rest.mjs',
   'fmd1.mjs',
   'i18n.mjs',

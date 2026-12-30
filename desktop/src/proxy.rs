@@ -109,10 +109,24 @@ pub fn op_id(note_id: &str, version: i64, markdown: &str) -> String {
         .collect()
 }
 
-/// `opId` para notas encriptadas: siempre se deriva del ciphertext `fmd1`, nunca
-/// del texto plano.
+/// `opId` derived from ciphertext bytes for encrypted notes (§7.3 of
+/// `docs/encryption-plan.md`). Hashing plaintext would let the server confirm
+/// a content guess; callers keep the sealed payload so retries reuse this id.
 pub fn op_id_for_ciphertext(note_id: &str, version: i64, ciphertext: &str) -> String {
-    op_id(note_id, version, ciphertext)
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"fmd1-op\0");
+    hasher.update(note_id.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(version.to_string().as_bytes());
+    hasher.update(b"\0");
+    hasher.update(ciphertext.as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Techo del cuerpo que el cliente pide al proxy. El proxy lo recorta a 600.000
@@ -195,8 +209,41 @@ impl ProxyClient {
     }
 }
 
+impl ProxyClient {
+    /// Upload an already-sealed `fmd1` body envelope for an encrypted note.
+    /// The caller must retain `ciphertext` across retries so `opId` stays stable.
+    pub fn put_encrypted_body(
+        &self,
+        note: &NoteMeta,
+        ciphertext: &str,
+        version: i64,
+        encrypted_meta: Option<&str>,
+    ) -> Result<Receipt> {
+        let mut body = json!({
+            "markdown": ciphertext,
+            "version": version,
+            "expectedVersion": note.version,
+            "maxChars": 600_000,
+            "tags": [],
+        });
+        if let Some(meta) = encrypted_meta {
+            body["encryptedMeta"] = json!(meta);
+        }
+        let payload = json!({
+            "opId": op_id_for_ciphertext(&note.id, version, ciphertext),
+            "body": body,
+        });
+        self.request(&note.id, &payload)
+    }
+}
+
 impl BodyWriter for ProxyClient {
     fn put_body(&self, note: &NoteMeta, markdown: &str, version: i64) -> Result<Receipt> {
+        if note.encrypted {
+            return Err(AppError::Usage(
+                "Refusing plaintext put_body for encrypted note".into(),
+            ));
+        }
         // Los tags denormalizados se recalculan al subir, igual que en el CLI y
         // que en el push directo de antes: la app web filtra por ese campo.
         let tags: Vec<String> = match note.kind {
@@ -282,6 +329,11 @@ pub fn push_body(
     markdown: &str,
     expected_etag: Option<&str>,
 ) -> Result<NoteWrite> {
+    if note.encrypted {
+        return Err(AppError::Usage(
+            "Refusing plaintext push_body for encrypted note".into(),
+        ));
+    }
     let actual = etag_of(&current.markdown, note.version);
     if let Some(expected) = expected_etag {
         if expected != actual {
@@ -426,6 +478,19 @@ mod tests {
     }
 
     #[test]
+    fn push_body_rechaza_nota_cifrada_sin_escribir() {
+        let writer = RecordingWriter::default();
+        let mut encrypted = note();
+        encrypted.encrypted = true;
+        let expected = etag_of("remoto\n", 4);
+        let error =
+            push_body(&writer, &encrypted, &body(), "plaintext\n", Some(&expected)).unwrap_err();
+
+        assert!(matches!(error, AppError::Usage(_)), "{error:?}");
+        assert!(writer.calls.borrow().is_empty());
+    }
+
+    #[test]
     fn push_body_propaga_el_muro_de_cuota() {
         let writer = RecordingWriter::default();
         *writer.result.borrow_mut() = Some(QuotaWall {
@@ -537,22 +602,29 @@ mod tests {
     }
 
     #[test]
-    fn put_encrypted_body_manda_ciphertext_y_tags_vacios() {
-        let server = OneShot::start(200, r#"{"ok":true,"id":"enc1","state":"free"}"#);
+    fn encrypted_op_id_derives_from_ciphertext_and_is_stable_for_retries() {
+        let ct1 = "AQABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let ct2 = "AQABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+        let id1 = op_id_for_ciphertext("n1", 5, ct1);
+        let id1_retry = op_id_for_ciphertext("n1", 5, ct1);
+        let id2 = op_id_for_ciphertext("n1", 5, ct2);
+        let plain_id = op_id("n1", 5, ct1);
+
+        assert_eq!(id1, id1_retry);
+        assert_ne!(id1, id2);
+        assert_ne!(id1, plain_id);
+
+        let server = OneShot::start(200, r#"{"id":"ok","idempotent":false}"#);
         let client = ProxyClient::new(&server.base, "token").unwrap();
-        let ciphertext = "AQAAAAEAAABkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODkw";
-        let meta = "AQAAAAEAAABtZXRhZGF0YWNpcGhlcnRleHQwMTIzNDU2Nzg5MDEyMzQ=";
-        let mut encrypted = note();
-        encrypted.encrypted = true;
         client
-            .put_encrypted_body(&encrypted, ciphertext, 5, Some(meta))
+            .put_encrypted_body(&note(), ct1, 5, Some("AQACCCCC"))
             .unwrap();
-        let request = server.request();
-        assert!(request.contains(&format!(r#""markdown":"{ciphertext}""#)), "{request}");
-        assert!(request.contains(&format!(r#""encryptedMeta":"{meta}""#)), "{request}");
-        assert!(request.contains(r#""tags":[]"#), "{request}");
-        assert!(request.contains(&format!(r#""opId":"{}""#, op_id_for_ciphertext("n1", 5, ciphertext))), "{request}");
-        assert!(request.contains(r#""maxChars":600000"#), "{request}");
-        assert!(request.contains(r#""expectedVersion":4"#), "{request}");
+        let req = server.request();
+        let body: Json = serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(body["opId"], json!(id1));
+        assert_eq!(body["body"]["markdown"], json!(ct1));
+        assert_eq!(body["body"]["encryptedMeta"], json!("AQACCCCC"));
+        assert_eq!(body["body"]["tags"], json!([]));
+        assert_eq!(body["body"]["maxChars"], json!(600_000));
     }
 }

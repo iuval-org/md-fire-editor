@@ -39,6 +39,7 @@
   "commands.browserWaitFailed": "could not wait for browser: {error}",
   "commands.openFolderFailed": "could not open folder: {error}",
   "sync.duplicateTitle": "{path}: another note has the same name; this one was skipped",
+  "sync.encryptedSkipped": "encrypted note {id}: desktop cannot open it yet; skipped",
   "sync.rootCreateBlocked": "{path}: create the note from the app (agents cannot create root notes)",
   "sync.folderNotFound": "{path}: folder not found: \"{folder}\"",
   "sync.noteDeleted": "{path}: the note no longer exists in the cloud",

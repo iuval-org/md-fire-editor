@@ -448,6 +448,11 @@ impl Backend for FirestoreBackend {
         markdown: &str,
         expected_etag: Option<&str>,
     ) -> Result<NoteWrite> {
+        if note.encrypted {
+            return Err(AppError::Usage(
+                "Encrypted notes cannot be overwritten with plaintext".into(),
+            ));
+        }
         validate_body(note.kind, markdown)?;
 
         if note.encrypted {
