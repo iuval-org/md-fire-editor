@@ -4,6 +4,9 @@ import {
   createFolderKey,
   createNoteCipher,
   createNoteKey,
+  needsNoteRekey,
+  noteEpochFromEnvelope,
+  NoteKeyring,
   openFolderKey,
   openFolderName,
   openNoteBody,
@@ -184,5 +187,56 @@ describe('encryptedNotes helpers', () => {
     expect(files[0].name).toBe('Journal/Monday.md')
     expect(files[0].content).toContain('# Monday')
     expect(files[0].content).toContain('Quiet morning.')
+  })
+
+  it('NoteKeyring opens envelopes from old and new epochs and seals with the latest', async () => {
+    const ck1 = await aesKey(randomKey())
+    const ck2 = await aesKey(randomKey())
+    const c1 = createNoteCipher(ck1, 'n-ring', 1)
+
+    const doc = new Y.Doc()
+    doc.getText('body').insert(0, 'from epoch 1')
+    const update1 = await c1.sealUpdate(Y.encodeStateAsUpdate(doc))
+
+    const ring = new NoteKeyring({ epoch: 1, key: ck1 })
+    ring.add(2, ck2)
+    const cipher = createNoteCipher(ring, 'n-ring')
+
+    // New writes are sealed with epoch 2
+    const snap2 = await cipher.sealSnapshot(Y.encodeStateAsUpdate(doc))
+    expect(peekKeyId(snap2)).toBe('n-ring:2')
+
+    // Old epoch 1 update still opens via the keyring
+    const opened1 = await cipher.openUpdate(update1)
+    const docCheck = new Y.Doc()
+    Y.applyUpdate(docCheck, opened1)
+    expect(docCheck.getText('body').toString()).toBe('from epoch 1')
+
+    // Old key alone cannot open epoch 2 snapshot
+    await expect(c1.openSnapshot(snap2)).rejects.toThrow()
+
+    // New snapshot opens via keyring
+    const opened2 = await cipher.openSnapshot(snap2)
+    const docCheck2 = new Y.Doc()
+    Y.applyUpdate(docCheck2, opened2)
+    expect(docCheck2.getText('body').toString()).toBe('from epoch 1')
+
+    // noteEpochFromEnvelope parses epoch headers
+    const meta2 = await sealNoteMeta(ck2, 'n-ring', { title: 't', tags: [] }, 2)
+    expect(noteEpochFromEnvelope(meta2)).toBe(2)
+  })
+
+  it('needsNoteRekey triggers only when folder epoch advances past note keyEpoch', () => {
+    const folder1 = { encryption: { v: 1 as const }, epoch: 1 }
+    const folder2 = { encryption: { v: 1 as const }, epoch: 2 }
+    const note1 = { encryption: { v: 1 as const }, aclSource: 'folder' as const, keyEpoch: 1 }
+    const note2 = { encryption: { v: 1 as const }, aclSource: 'folder' as const, keyEpoch: 2 }
+    const rootNote = { encryption: { v: 1 as const }, aclSource: 'own' as const, keyEpoch: 1 }
+
+    expect(needsNoteRekey(note1, folder1)).toBe(false)
+    expect(needsNoteRekey(note1, folder2)).toBe(true)
+    expect(needsNoteRekey(note2, folder2)).toBe(false)
+    expect(needsNoteRekey(rootNote, folder2)).toBe(false)
+    expect(needsNoteRekey({ aclSource: 'folder' as const }, folder2)).toBe(false)
   })
 })
