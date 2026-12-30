@@ -157,10 +157,15 @@ pub async fn login_account(app: AppHandle) -> Result<LoginInfo> {
         auth::DEFAULT_PROJECT,
         auth::DEFAULT_REFERER,
     )?;
-    if let (Some(slot), Some(grant)) = (handshake.slot.as_deref(), handshake.grant.as_ref()) {
-        let _ = KeyStore::accept_and_save_grant(&grants::secrets_path(), slot, grant);
-    }
+    let granted = match (handshake.slot.as_deref(), handshake.grant.as_ref()) {
+        (Some(slot), Some(grant)) => {
+            KeyStore::accept_and_save_grant(&grants::secrets_path(), slot, grant).map(|_| ())
+        }
+        _ => Ok(()),
+    };
+    // La sesión ya quedó guardada: se refleja en el estado aunque falle el grant.
     app.state::<AppState>().engine().refresh_identity();
+    granted?;
 
     Ok(LoginInfo {
         uid: credentials.uid.clone(),

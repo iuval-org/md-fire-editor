@@ -448,11 +448,6 @@ impl Backend for FirestoreBackend {
         markdown: &str,
         expected_etag: Option<&str>,
     ) -> Result<NoteWrite> {
-        if note.encrypted {
-            return Err(AppError::Usage(
-                "Encrypted notes cannot be overwritten with plaintext".into(),
-            ));
-        }
         validate_body(note.kind, markdown)?;
 
         if note.encrypted {
@@ -715,6 +710,156 @@ impl Backend for FirestoreBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proxy::Receipt;
+    use std::io::{BufRead, BufReader, Write as _};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    /// Firestore local: responde cada GET con el documento cuya ruta coincide.
+    fn serve_docs(docs: Vec<(&'static str, serde_json::Value)>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                    line.clear();
+                }
+                let path = first.split_whitespace().nth(1).unwrap_or_default();
+                let found = docs
+                    .iter()
+                    .find(|(name, _)| path.ends_with(&format!("/documents/{name}")));
+                let (status, body) = match found {
+                    Some((name, fields)) => (
+                        200,
+                        serde_json::json!({ "name": name, "fields": fields }).to_string(),
+                    ),
+                    None => (404, "{}".to_string()),
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        base
+    }
+
+    /// `(cuerpo, versión, encryptedMeta)` de cada escritura cifrada.
+    type EncryptedCalls = Arc<Mutex<Vec<(String, i64, Option<String>)>>>;
+
+    struct EncryptedOnlyWriter(EncryptedCalls);
+
+    impl BodyWriter for EncryptedOnlyWriter {
+        fn put_body(&self, _: &NoteMeta, _: &str, _: i64) -> Result<Receipt> {
+            panic!("an encrypted note must never reach the plaintext writer");
+        }
+
+        fn put_encrypted_body(
+            &self,
+            _note: &NoteMeta,
+            ciphertext: &str,
+            version: i64,
+            encrypted_meta: Option<&str>,
+        ) -> Result<Receipt> {
+            self.0.lock().unwrap().push((
+                ciphertext.to_string(),
+                version,
+                encrypted_meta.map(str::to_string),
+            ));
+            Ok(Receipt::default())
+        }
+    }
+
+    /// Backend real con una nota cifrada (`n1`, versión 4, cuerpo "remote\n").
+    fn encrypted_backend(granted: bool) -> (FirestoreBackend, EncryptedCalls, [u8; 32]) {
+        let fk = fmd1::random_key().unwrap();
+        let ck = fmd1::random_key().unwrap();
+        let meta = NoteMetaPayload {
+            title: "Secret".into(),
+            tags: Vec::new(),
+        };
+        let encryption = serde_json::json!({"mapValue":{"fields":{"v":{"integerValue":"1"}}}});
+        let base = serve_docs(vec![
+            ("folders/f1", serde_json::json!({ "encryption": encryption })),
+            (
+                "notes/n1",
+                serde_json::json!({
+                    "folderId": {"stringValue": "f1"},
+                    "version": {"integerValue": "4"},
+                    "encryption": encryption,
+                    "encryptedKey": {"stringValue": grants::wrap_note_key(&fk, "f1", "n1", &ck).unwrap()},
+                    "encryptedMeta": {"stringValue": grants::seal_note_meta(&ck, "n1", &meta).unwrap()},
+                }),
+            ),
+            (
+                "notes/n1/body/main",
+                serde_json::json!({
+                    "markdown": {"stringValue": grants::seal_note_body(&ck, "n1", "remote\n").unwrap()},
+                }),
+            ),
+        ]);
+        let calls = EncryptedCalls::default();
+        let keys = if granted {
+            KeyStore::default().with_grant(grants::folder_grant_slot("f1"), fk)
+        } else {
+            KeyStore::default()
+        };
+        let store = RestStore::new("p", "token", "u1").unwrap().with_base(&base);
+        let mut backend = FirestoreBackend::from_store(store).unwrap().with_keys(keys);
+        backend.writer = Box::new(EncryptedOnlyWriter(calls.clone()));
+        (backend, calls, ck)
+    }
+
+    #[test]
+    fn replace_body_seals_encrypted_note_and_pushes_ciphertext() {
+        let (backend, calls, ck) = encrypted_backend(true);
+        let note = backend.note("n1").unwrap().unwrap();
+        assert!(note.encrypted && !note.locked);
+
+        let expected = etag_of("remote\n", 4);
+        let written = backend
+            .replace_body(&note, "edited secret\n", Some(&expected))
+            .unwrap();
+
+        assert_eq!(written.etag, etag_of("edited secret\n", 5));
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        let (ciphertext, version, encrypted_meta) = &calls[0];
+        assert!(grants::is_fmd1_string(ciphertext));
+        assert_eq!(
+            grants::open_note_body(&ck, "n1", ciphertext).unwrap(),
+            "edited secret\n"
+        );
+        assert_eq!(*version, 5);
+        assert_eq!(*encrypted_meta, None);
+    }
+
+    #[test]
+    fn replace_body_on_encrypted_note_with_stale_etag_writes_nothing() {
+        let (backend, calls, _) = encrypted_backend(true);
+        let note = backend.note("n1").unwrap().unwrap();
+        let error = backend
+            .replace_body(&note, "edited\n", Some("3-stale"))
+            .unwrap_err();
+        assert!(error.is_etag(), "{error:?}");
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn replace_body_on_encrypted_note_without_grant_writes_nothing() {
+        let (backend, calls, _) = encrypted_backend(false);
+        let note = backend.note("n1").unwrap().unwrap();
+        assert!(note.locked);
+        let error = backend.replace_body(&note, "edited\n", None).unwrap_err();
+        assert!(matches!(error, AppError::Locked(_)), "{error:?}");
+        assert!(calls.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn el_titulo_sale_del_primer_encabezado() {

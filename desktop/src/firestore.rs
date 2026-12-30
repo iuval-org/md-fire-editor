@@ -380,6 +380,13 @@ impl RestStore {
         })
     }
 
+    /// Apunta el store a un servidor local sin tocar variables de entorno.
+    #[cfg(test)]
+    pub(crate) fn with_base(mut self, base: &str) -> Self {
+        self.base = base.to_string();
+        self
+    }
+
     fn request(
         &self,
         method: reqwest::Method,
