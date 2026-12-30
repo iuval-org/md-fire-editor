@@ -9,6 +9,7 @@ import {
   mergeDeferred,
   noteCanEdit,
   noteStamp,
+  rekeyEncryptedNote,
   saveEncryptedNoteContent,
   saveNoteContent,
   MAX_MARKDOWN_BYTES,
@@ -28,7 +29,12 @@ import { extractTags, type TagNode } from '../lib/tags'
 import { parseProperties, setProperty } from '../lib/properties'
 import type { AwarenessUser } from '../lib/collab/awareness'
 import type { ProviderStatus, SyncStats } from '../lib/collab/provider'
-import { encryptedFoldersEnabled, type NoteCipher } from '../lib/encryptedNotes'
+import {
+  encryptedFoldersEnabled,
+  folderKeyId,
+  needsNoteRekey,
+  type NoteCipher,
+} from '../lib/encryptedNotes'
 import type { PaneLeaf } from '../lib/panes'
 
 /**
@@ -69,6 +75,10 @@ interface NoteDocumentProps {
   noteKey?: CryptoKey
   /** Note cipher passed to the collaborative editor for encrypted notes. */
   noteCipher?: NoteCipher
+  /** Folder key for the note's folder (used to re-key the note on first save after rotation). */
+  folderKey?: CryptoKey
+  /** Called after an encrypted note is re-keyed so parent updates keyrings/ciphers. */
+  onNoteRekeyed?: (noteId: string, result: { ck: CryptoKey; noteEpoch: number; keyEpoch: number }) => void
   /**
    * Bumped when the title is asked for from outside the pane (Space on the
    * tree row). A counter, not a boolean, so asking twice works twice.
@@ -100,6 +110,8 @@ function NoteDocument({
   onStats,
   noteKey,
   noteCipher,
+  folderKey,
+  onNoteRekeyed,
   focusTitle = 0,
 }: NoteDocumentProps) {
   const t = useT()
@@ -204,6 +216,23 @@ function NoteDocument({
   const savePatch = useCallback(
     (patch: { title?: string; markdown?: string; tags?: string[] }, maxChars = MAX_MARKDOWN_BYTES) => {
       if (isEncryptedNote(note) && noteKey) {
+        const folder = note.folderId ? folders.find((f) => f.id === note.folderId) : null
+        if (needsNoteRekey(note, folder) && folder && folderKey) {
+          return rekeyEncryptedNote({
+            note,
+            oldCk: noteKey,
+            wrapperKey: folderKey,
+            wrapperKeyId: folderKeyId(folder.id, folder.epoch ?? 1),
+            keyEpoch: folder.epoch ?? 1,
+            patch: {
+              ...patch,
+              version: note.version + 1,
+              currentMeta: { title: title.trim(), tags: note.tags },
+            },
+          }).then((result) => {
+            onNoteRekeyed?.(note.id, result)
+          })
+        }
         return saveEncryptedNoteContent(note.id, noteKey, {
           ...patch,
           version: note.version + 1,
@@ -216,7 +245,7 @@ function NoteDocument({
         maxChars,
       })
     },
-    [note, noteKey, title]
+    [folderKey, folders, note, noteKey, onNoteRekeyed, title]
   )
 
   const persist = useCallback(
@@ -483,6 +512,10 @@ interface NotePaneProps {
   noteKey?: CryptoKey
   /** Note cipher for encrypted collaborative editing when unlocked. */
   noteCipher?: NoteCipher
+  /** Folder key for the note's folder (used to re-key after rotation). */
+  folderKey?: CryptoKey
+  /** Called after an encrypted note is re-keyed so parent updates keyrings/ciphers. */
+  onNoteRekeyed?: (noteId: string, result: { ck: CryptoKey; noteEpoch: number; keyEpoch: number }) => void
 }
 
 /**
@@ -537,6 +570,8 @@ export function NotePane({
   onStats,
   noteKey,
   noteCipher,
+  folderKey,
+  onNoteRekeyed,
 }: NotePaneProps) {
   const t = useT()
   const activeTabId = pane.activeTabId
@@ -648,6 +683,8 @@ export function NotePane({
             onStats={focused ? onStats : ignoreStats}
             noteKey={noteKey}
             noteCipher={noteCipher}
+            folderKey={folderKey}
+            onNoteRekeyed={onNoteRekeyed}
             focusTitle={focused ? titleFocus : 0}
           />
         )}
