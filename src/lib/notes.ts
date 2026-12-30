@@ -1,10 +1,18 @@
+import * as Y from 'yjs'
 import { t } from '../i18n/index.ts'
+import { aesKey, fromB64, open, randomKey, seal, toB64 } from './fmd1'
 import {
   createFolderKey,
   createNoteKey,
+  folderKeyId,
   isEncryptedFolder,
+  noteEpochFromEnvelope,
+  noteKeyId,
   openFolderKey,
   openFolderName,
+  openNoteBody,
+  openNoteKey,
+  openNoteMeta,
   openRawFolderKey,
   rewrapNoteKey,
   sealFolderName,
@@ -112,8 +120,10 @@ export interface Note extends Acl {
   encryption?: { v: 1 }
   /** Base64 fmd1 envelope holding the encrypted title and tags. */
   encryptedMeta?: string
-  /** Base64 fmd1 envelope holding the note key wrapped by its folder key. */
+  /** Base64 fmd1 envelope holding the note key wrapped by its folder key (or UMK at root). */
   encryptedKey?: string
+  /** Folder key epoch active when the note's CK was last freshly minted (defaults to 1). */
+  keyEpoch?: number
   /** When set, the note is in Trash and scheduled for permanent purge after 30 days. */
   deletedAt?: Timestampish | null
   createdAt?: Timestampish | null
@@ -211,6 +221,7 @@ export function toNote(id: string, data: Record<string, unknown>): Note {
     ...(encryption ? { encryption } : {}),
     ...(typeof data.encryptedMeta === 'string' ? { encryptedMeta: data.encryptedMeta } : {}),
     ...(typeof data.encryptedKey === 'string' ? { encryptedKey: data.encryptedKey } : {}),
+    ...(typeof data.keyEpoch === 'number' && data.keyEpoch >= 1 ? { keyEpoch: data.keyEpoch } : {}),
     deletedAt: (data.deletedAt as Timestampish | null) ?? null,
     createdAt: (data.createdAt as Timestampish) ?? null,
     updatedAt: (data.updatedAt as Timestampish) ?? null,
@@ -608,6 +619,7 @@ export async function createEncryptedNote(
       encryption: { v: 1 },
       encryptedKey,
       encryptedMeta,
+      keyEpoch: folder.epoch ?? 1,
       createdAt: now,
       updatedAt: now,
     })
@@ -623,6 +635,7 @@ export async function createEncryptedNote(
     encryption: { v: 1 },
     encryptedKey,
     encryptedMeta,
+    keyEpoch: folder.epoch ?? 1,
   }
   return { note, ck }
 }
@@ -829,6 +842,7 @@ export async function importNotes(
           encryption: { v: 1 },
           encryptedKey,
           encryptedMeta,
+          keyEpoch: input.folder.epoch ?? 1,
           createdAt: now,
           updatedAt: now,
         },
@@ -950,6 +964,250 @@ export async function saveNoteContent(
   }
   batch.update(doc(database, 'notes', noteId), metadata)
   await batch.commit()
+}
+
+export interface RekeyEncryptedNoteParams {
+  note: Note
+  /** Current note key used to decrypt existing metadata, body, manifest snapshot, and updates. */
+  oldCk: CryptoKey
+  /** Target wrapper key: destination folder's FK, or owner's UMK when at root. */
+  wrapperKey: CryptoKey
+  /** `folderKeyId(targetFolderId, targetEpoch)` or `'umk'`. */
+  wrapperKeyId: string
+  /** Folder key epoch active for the new CK (defaults to target folder's epoch or 1). */
+  keyEpoch?: number
+  /** Pass `null` to move to root, a `Folder` to move into it, or omit to stay in place. */
+  target?: Folder | null
+  /** Optional content overrides when re-keying during a save. */
+  patch?: {
+    title?: string
+    markdown?: string
+    tags?: string[]
+    version?: number
+    currentMeta?: { title: string; tags: string[] }
+  }
+}
+
+export interface RekeyEncryptedNoteResult {
+  ck: CryptoKey
+  noteEpoch: number
+  keyEpoch: number
+  encryptedKey: string
+  encryptedMeta: string
+}
+
+/**
+ * Replace an encrypted note's CK with a fresh key and re-encrypt all of its
+ * ciphertext together: metadata, body, Yjs manifest snapshot, and any folded
+ * Yjs update blocks.
+ *
+ * Only the exact update docs read and merged into the new snapshot are deleted,
+ * so edits written concurrently by another open client under the old CK survive
+ * in `updates/` and remain readable to any client holding a `NoteKeyring`.
+ */
+export async function rekeyEncryptedNote(
+  params: RekeyEncryptedNoteParams
+): Promise<RekeyEncryptedNoteResult> {
+  if (!db) throw new Error(t('error.firebaseNotConfigured'))
+  const database = db
+  const { note, oldCk, wrapperKey, wrapperKeyId, target, patch } = params
+  if (target !== undefined && target !== null && !isEncryptedFolder(target)) {
+    throw new Error('an encrypted note cannot be moved into an unencrypted folder')
+  }
+
+  const currentNoteEpoch = note.encryptedMeta ? noteEpochFromEnvelope(note.encryptedMeta) : 1
+  const nextNoteEpoch = currentNoteEpoch + 1
+  const nextKeyEpoch =
+    params.keyEpoch ?? (target !== undefined ? (target ? (target.epoch ?? 1) : 1) : 1)
+
+  const ckRaw = randomKey()
+  let ck: CryptoKey
+  let encryptedKey: string
+  try {
+    ck = await aesKey(ckRaw)
+    const wrapped = await seal(wrapperKey, ckRaw, {
+      keyId: wrapperKeyId,
+      slot: `wrap/ck/${note.id}`,
+      noteVersion: 0,
+    })
+    encryptedKey = toB64(wrapped)
+  } finally {
+    ckRaw.fill(0)
+  }
+
+  // Decrypt current meta unless fully supplied.
+  let baseMeta = patch?.currentMeta ?? { title: '', tags: [] as string[] }
+  if (!patch?.currentMeta && note.encryptedMeta) {
+    baseMeta = await openNoteMeta(oldCk, note.id, note.encryptedMeta)
+  }
+  const meta = {
+    title: patch?.title ?? baseMeta.title,
+    tags: patch?.tags ?? baseMeta.tags,
+  }
+  const encryptedMeta = await sealNoteMeta(ck, note.id, meta, nextNoteEpoch)
+
+  // Decrypt current body unless replaced by patch.
+  let bodyMarkdown = patch?.markdown
+  if (bodyMarkdown === undefined) {
+    const bodySnap = await getDoc(doc(database, 'notes', note.id, 'body', 'main'))
+    const raw = bodySnap.data()?.markdown
+    bodyMarkdown = typeof raw === 'string' && raw.length > 0 ? await openNoteBody(oldCk, note.id, raw) : ''
+  }
+  const sealedBody = await sealNoteBody(ck, note.id, bodyMarkdown, nextNoteEpoch)
+
+  // Merge and re-encrypt Yjs collaboration state (manifest snapshot + updates).
+  const manifestRef = doc(database, 'notes', note.id, 'collab', 'manifest')
+  const updatesCol = collection(database, 'notes', note.id, 'updates')
+  const [manifestSnap, updatesSnap] = await Promise.all([
+    getDoc(manifestRef),
+    getDocs(updatesCol),
+  ])
+
+  const hasManifest = manifestSnap.exists()
+  const updateDocs = [...updatesSnap.docs].sort((a, b) => {
+    const ja = typeof a.data().jid === 'number' ? a.data().jid : 0
+    const jb = typeof b.data().jid === 'number' ? b.data().jid : 0
+    return ja - jb
+  })
+
+  let manifestPayload: Record<string, unknown> | null = null
+  const foldedUpdateRefs: DocumentReference[] = []
+
+  if (hasManifest || updateDocs.length > 0) {
+    const ydoc = new Y.Doc()
+    let maxJid = 0
+
+    if (hasManifest) {
+      const data = manifestSnap.data()
+      if (typeof data.jid === 'number' && data.jid > maxJid) maxJid = data.jid
+      if (typeof data.snapshot === 'string' && data.snapshot.length > 0) {
+        const { plaintext } = await open(oldCk, fromB64(data.snapshot), {
+          slot: `${note.id}/snapshot`,
+          noteVersion: 0,
+        })
+        Y.applyUpdate(ydoc, plaintext)
+      }
+    }
+
+    for (const uDoc of updateDocs) {
+      const data = uDoc.data()
+      if (typeof data.data !== 'string' || data.data.length === 0) continue
+      try {
+        const { plaintext } = await open(oldCk, fromB64(data.data), {
+          slot: `${note.id}/update`,
+          noteVersion: 0,
+        })
+        Y.applyUpdate(ydoc, plaintext)
+        if (typeof data.jid === 'number' && data.jid > maxJid) maxJid = data.jid
+        foldedUpdateRefs.push(uDoc.ref)
+      } catch {
+        // Leave unreadable/concurrently re-keyed update docs untouched so nothing is lost.
+      }
+    }
+
+    const rawSnapshot = Y.encodeStateAsUpdate(ydoc)
+    const sealedSnapshot = await seal(ck, rawSnapshot, {
+      keyId: noteKeyId(note.id, nextNoteEpoch),
+      slot: `${note.id}/snapshot`,
+      noteVersion: 0,
+      gzip: rawSnapshot.byteLength > 1024,
+    })
+    manifestPayload = {
+      epoch: 1,
+      snapshot: toB64(sealedSnapshot),
+      stateVector: '',
+      jid: maxJid,
+      bytes: sealedSnapshot.byteLength,
+      clientId: ydoc.clientID,
+      updatedAt: serverTimestamp(),
+    }
+    ydoc.destroy()
+  }
+
+  const nextVersion = patch?.version ?? (note.version ?? 0) + 1
+  const notePatch: Record<string, unknown> = {
+    encryptedKey,
+    encryptedMeta,
+    keyEpoch: nextKeyEpoch,
+    markdownBytes: sealedBody.length,
+    version: nextVersion,
+    updatedAt: serverTimestamp(),
+  }
+  if (target !== undefined) {
+    const acl: Acl = target
+      ? { memberIds: target.memberIds, roles: target.roles, access: target.access }
+      : { memberIds: [note.ownerId], roles: { [note.ownerId]: 'owner' }, access: 'restricted' }
+    notePatch.folderId = target ? target.id : null
+    notePatch.aclSource = target ? 'folder' : 'own'
+    notePatch.memberIds = acl.memberIds
+    notePatch.roles = acl.roles
+    notePatch.access = acl.access
+  }
+
+  // Commit note, body, manifest, and the first chunk of folded update deletes atomically.
+  const firstDeleteLimit = 400 - (manifestPayload ? 3 : 2)
+  const firstDeletes = foldedUpdateRefs.slice(0, firstDeleteLimit)
+  const remainingDeletes = foldedUpdateRefs.slice(firstDeleteLimit)
+
+  const batch = writeBatch(database)
+  batch.update(doc(database, 'notes', note.id), notePatch)
+  batch.set(
+    doc(database, 'notes', note.id, 'body', 'main'),
+    {
+      markdown: sealedBody,
+      bytes: sealedBody.length,
+      version: nextVersion,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  )
+  if (manifestPayload) {
+    batch.set(manifestRef, manifestPayload)
+  }
+  for (const ref of firstDeletes) {
+    batch.delete(ref)
+  }
+  await batch.commit()
+
+  // Delete any overflow folded update docs in chunks.
+  for (let i = 0; i < remainingDeletes.length; i += 400) {
+    const extra = writeBatch(database)
+    remainingDeletes.slice(i, i + 400).forEach((ref) => extra.delete(ref))
+    await extra.commit()
+  }
+
+  return {
+    ck,
+    noteEpoch: nextNoteEpoch,
+    keyEpoch: nextKeyEpoch,
+    encryptedKey,
+    encryptedMeta,
+  }
+}
+
+/**
+ * Convenience wrapper for moving an encrypted note to another encrypted folder
+ * or to the root, minting a fresh CK and re-encrypting all content and collab data.
+ */
+export async function moveEncryptedNote(params: {
+  note: Note
+  oldCk: CryptoKey
+  target: Folder | null
+  wrapperKey: CryptoKey
+}): Promise<RekeyEncryptedNoteResult> {
+  const { note, oldCk, target, wrapperKey } = params
+  if (target && !isEncryptedFolder(target)) {
+    throw new Error('an encrypted note cannot be moved into an unencrypted folder')
+  }
+  const wrapperKeyId = target ? folderKeyId(target.id, target.epoch ?? 1) : 'umk'
+  return rekeyEncryptedNote({
+    note,
+    oldCk,
+    wrapperKey,
+    wrapperKeyId,
+    keyEpoch: target ? (target.epoch ?? 1) : 1,
+    target,
+  })
 }
 
 /**
@@ -1386,7 +1644,10 @@ function myDocs(database: Firestore, kind: 'notes' | 'folders', uid: string) {
 }
 
 /** Remove the folder, moving its notes back to the root first. */
-export async function deleteFolder(folderId: string): Promise<void> {
+export async function deleteFolder(
+  folderId: string,
+  opts?: { umk?: CryptoKey | null }
+): Promise<void> {
   if (isLocalMode()) return deleteLocalFolder(folderId)
   if (!db) return
   const database = db
@@ -1400,23 +1661,76 @@ export async function deleteFolder(folderId: string): Promise<void> {
   }
   const one = ({ ref, patch }: Write) => updateDoc(ref, patch)
 
+  const folderSnap = await getDoc(doc(database, 'folders', folderId))
+  const folderData = folderSnap.data()
+  const isEncrypted =
+    folderData?.encryption &&
+    typeof folderData.encryption === 'object' &&
+    (folderData.encryption as { v?: unknown }).v === 1
+
   const notesSnap = await getDocs(myDocs(database, 'notes', uid))
-  const stranded = await settleWrites(
-    notesSnap.docs
-      .filter((docSnap) => docSnap.data().folderId === folderId)
-      .map(
+  const folderNoteDocs = notesSnap.docs.filter((docSnap) => docSnap.data().folderId === folderId)
+
+  if (isEncrypted) {
+    const umk = opts?.umk
+    if (!umk || typeof folderData?.encryptedKey !== 'string') {
+      throw new Error('encryption key is required to delete an encrypted folder')
+    }
+    const encryptedNotes = folderNoteDocs.filter((d) => {
+      const enc = d.data().encryption
+      return enc && typeof enc === 'object' && (enc as { v?: unknown }).v === 1
+    })
+    // Encrypted notes authored by someone else cannot be re-wrapped under their
+    // UMK (we do not hold it). Detaching them would destroy their only key path,
+    // so refuse to delete the folder and keep every note readable.
+    if (encryptedNotes.some((d) => d.data().ownerId !== uid)) {
+      throw new Error(t('error.folderNotEmpty'))
+    }
+    const fk = await openFolderKey(umk, folderId, folderData.encryptedKey)
+    for (const docSnap of encryptedNotes) {
+      const note = toNote(docSnap.id, docSnap.data())
+      if (!note.encryptedKey) continue
+      const oldCk = await openNoteKey(fk, note.id, note.encryptedKey)
+      await rekeyEncryptedNote({
+        note,
+        oldCk,
+        wrapperKey: umk,
+        wrapperKeyId: 'umk',
+        keyEpoch: 1,
+        target: null,
+      })
+    }
+    const plainNotes = folderNoteDocs.filter((d) => {
+      const enc = d.data().encryption
+      return !(enc && typeof enc === 'object' && (enc as { v?: unknown }).v === 1)
+    })
+    const strandedPlain = await settleWrites(
+      plainNotes.map(
         (docSnap): Write => ({
           ref: docSnap.ref,
           patch: { ...rootPatch(docSnap.data()), updatedAt: serverTimestamp() },
         })
       ),
-    commit,
-    one
-  )
-  // A note left behind would point at a folder that no longer exists, and the
-  // rules fail closed on exactly that: nobody, not even its author, could read it
-  // again. Better to keep the folder and say so.
-  if (stranded.length > 0) throw new Error(t('error.folderNotEmpty'))
+      commit,
+      one
+    )
+    if (strandedPlain.length > 0) throw new Error(t('error.folderNotEmpty'))
+  } else {
+    const stranded = await settleWrites(
+      folderNoteDocs.map(
+        (docSnap): Write => ({
+          ref: docSnap.ref,
+          patch: { ...rootPatch(docSnap.data()), updatedAt: serverTimestamp() },
+        })
+      ),
+      commit,
+      one
+    )
+    // A note left behind would point at a folder that no longer exists, and the
+    // rules fail closed on exactly that: nobody, not even its author, could read it
+    // again. Better to keep the folder and say so.
+    if (stranded.length > 0) throw new Error(t('error.folderNotEmpty'))
+  }
 
   // Nested folders are re-attached to the deleted folder's parent. One we may
   // not touch keeps pointing at the deleted folder instead, and the tree already
@@ -1425,8 +1739,7 @@ export async function deleteFolder(folderId: string): Promise<void> {
   const childSnap = await getDocs(myDocs(database, 'folders', uid))
   const children = childSnap.docs.filter((child) => child.data().parentId === folderId)
   if (children.length > 0) {
-    const parentId =
-      (await getDoc(doc(database, 'folders', folderId))).data()?.parentId ?? null
+    const parentId = folderData?.parentId ?? null
     await settleWrites(
       children.map(
         (child): Write => ({

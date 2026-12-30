@@ -15,7 +15,7 @@
  * All envelopes use `fmd1` (`src/lib/fmd1.ts`). Plaintext never leaves the client.
  */
 
-import { aesKey, fromB64, open, randomKey, seal, toB64 } from './fmd1'
+import { aesKey, fromB64, open, peekKeyId, randomKey, seal, toB64 } from './fmd1'
 import type { Folder, Note } from './notes'
 
 const utf8 = new TextEncoder()
@@ -83,6 +83,82 @@ export function folderKeyId(folderId: string, epoch = 1): string {
 
 export function noteKeyId(noteId: string, epoch = 1): string {
   return `${noteId}:${epoch}`
+}
+
+/** Parse the numeric epoch from a `noteId:epoch` keyId string, or `null` if malformed. */
+export function parseNoteEpochFromKeyId(keyId: string): number | null {
+  const idx = keyId.lastIndexOf(':')
+  if (idx === -1) return null
+  const num = Number(keyId.slice(idx + 1))
+  return Number.isInteger(num) && num >= 1 ? num : null
+}
+
+/** Read the note key epoch encoded in a base64 fmd1 envelope header (defaults to 1). */
+export function noteEpochFromEnvelope(envelopeB64: string): number {
+  try {
+    return parseNoteEpochFromKeyId(peekKeyId(fromB64(envelopeB64))) ?? 1
+  } catch {
+    return 1
+  }
+}
+
+/**
+ * True when an encrypted note living inside an encrypted folder still uses a CK
+ * minted before the folder's latest key rotation and should be re-keyed on save.
+ */
+export function needsNoteRekey(
+  note: Pick<Note, 'encryption' | 'keyEpoch' | 'aclSource'>,
+  folder: Pick<Folder, 'encryption' | 'epoch'> | null | undefined
+): boolean {
+  if (note.encryption?.v !== 1 || note.aclSource !== 'folder') return false
+  if (!folder || folder.encryption?.v !== 1) return false
+  return (note.keyEpoch ?? 1) < (folder.epoch ?? 1)
+}
+
+/**
+ * In-memory ring of note keys (CK) across epochs so concurrent edits written
+ * with a previous CK remain readable during and after a re-key.
+ */
+export class NoteKeyring {
+  private readonly keys = new Map<number, CryptoKey>()
+  private latestEpoch = 0
+
+  constructor(initial?: { epoch: number; key: CryptoKey }) {
+    if (initial) this.add(initial.epoch, initial.key)
+  }
+
+  add(epoch: number, ck: CryptoKey): void {
+    this.keys.set(epoch, ck)
+    if (epoch > this.latestEpoch) this.latestEpoch = epoch
+  }
+
+  get(epoch: number): CryptoKey | null {
+    return this.keys.get(epoch) ?? null
+  }
+
+  current(): { epoch: number; key: CryptoKey } | null {
+    const key = this.keys.get(this.latestEpoch)
+    return key ? { epoch: this.latestEpoch, key } : null
+  }
+
+  has(epoch: number): boolean {
+    return this.keys.has(epoch)
+  }
+
+  /** Open an fmd1 envelope by selecting the key matching its header `keyId`. */
+  async openEnvelope(
+    bytes: Uint8Array,
+    slot: string,
+    noteVersion = 0
+  ): Promise<{ keyId: string; plaintext: Uint8Array }> {
+    const keyId = peekKeyId(bytes)
+    const epoch = parseNoteEpochFromKeyId(keyId)
+    const key = epoch !== null ? this.keys.get(epoch) : this.keys.get(this.latestEpoch)
+    if (!key) {
+      throw new Error(`missing note key for epoch ${epoch ?? 'unknown'} (${keyId})`)
+    }
+    return open(key, bytes, { slot, noteVersion })
+  }
 }
 
 export async function createFolderKey(
@@ -299,35 +375,55 @@ export interface NoteCipher {
   openPendingQueue(sealed: Uint8Array): Promise<Uint8Array>
 }
 
-export function createNoteCipher(ck: CryptoKey, noteId: string, epoch = 1): NoteCipher {
-  const keyId = noteKeyId(noteId, epoch)
+export function createNoteCipher(
+  ckOrRing: CryptoKey | NoteKeyring,
+  noteId: string,
+  epoch = 1
+): NoteCipher {
+  const isRing = ckOrRing instanceof NoteKeyring
+  const sealingKey = () => {
+    if (isRing) {
+      const cur = ckOrRing.current()
+      if (!cur) throw new Error(`note keyring for ${noteId} is empty`)
+      return { ck: cur.key, keyId: noteKeyId(noteId, cur.epoch) }
+    }
+    return { ck: ckOrRing, keyId: noteKeyId(noteId, epoch) }
+  }
+  const openSlot = async (sealed: Uint8Array, slot: string) => {
+    if (isRing) return (await ckOrRing.openEnvelope(sealed, slot, 0)).plaintext
+    return (await open(ckOrRing, sealed, { slot, noteVersion: 0 })).plaintext
+  }
   return {
-    sealUpdate: (plain) =>
-      seal(ck, plain, {
+    sealUpdate: (plain) => {
+      const { ck, keyId } = sealingKey()
+      return seal(ck, plain, {
         keyId,
         slot: `${noteId}/update`,
         noteVersion: 0,
         gzip: plain.byteLength > GZIP_THRESHOLD_BYTES,
-      }),
-    openUpdate: async (sealed) =>
-      (await open(ck, sealed, { slot: `${noteId}/update`, noteVersion: 0 })).plaintext,
-    sealSnapshot: (plain) =>
-      seal(ck, plain, {
+      })
+    },
+    openUpdate: (sealed) => openSlot(sealed, `${noteId}/update`),
+    sealSnapshot: (plain) => {
+      const { ck, keyId } = sealingKey()
+      return seal(ck, plain, {
         keyId,
         slot: `${noteId}/snapshot`,
         noteVersion: 0,
         gzip: plain.byteLength > GZIP_THRESHOLD_BYTES,
-      }),
-    openSnapshot: async (sealed) =>
-      (await open(ck, sealed, { slot: `${noteId}/snapshot`, noteVersion: 0 })).plaintext,
-    sealPendingState: (plain) =>
-      seal(ck, plain, { keyId, slot: `${noteId}/pending-state`, noteVersion: 0 }),
-    openPendingState: async (sealed) =>
-      (await open(ck, sealed, { slot: `${noteId}/pending-state`, noteVersion: 0 })).plaintext,
-    sealPendingQueue: (plain) =>
-      seal(ck, plain, { keyId, slot: `${noteId}/pending-queue`, noteVersion: 0 }),
-    openPendingQueue: async (sealed) =>
-      (await open(ck, sealed, { slot: `${noteId}/pending-queue`, noteVersion: 0 })).plaintext,
+      })
+    },
+    openSnapshot: (sealed) => openSlot(sealed, `${noteId}/snapshot`),
+    sealPendingState: (plain) => {
+      const { ck, keyId } = sealingKey()
+      return seal(ck, plain, { keyId, slot: `${noteId}/pending-state`, noteVersion: 0 })
+    },
+    openPendingState: (sealed) => openSlot(sealed, `${noteId}/pending-state`),
+    sealPendingQueue: (plain) => {
+      const { ck, keyId } = sealingKey()
+      return seal(ck, plain, { keyId, slot: `${noteId}/pending-queue`, noteVersion: 0 })
+    },
+    openPendingQueue: (sealed) => openSlot(sealed, `${noteId}/pending-queue`),
   }
 }
 

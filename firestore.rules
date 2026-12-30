@@ -361,7 +361,7 @@ service cloud.firestore {
       return d.keys().hasOnly([
           'ownerId', 'folderId', 'aclSource', 'memberIds', 'roles', 'access',
           'title', 'markdown', 'markdownBytes', 'tags', 'order', 'version', 'kind',
-          'encryption', 'encryptedMeta', 'encryptedKey', 'deletedAt', 'createdAt', 'updatedAt'
+          'encryption', 'encryptedMeta', 'encryptedKey', 'keyEpoch', 'deletedAt', 'createdAt', 'updatedAt'
         ])
         // A canvas stores JSON Canvas in the same body field; the kind decides
         // how the client renders it. Absent on notes written before canvases.
@@ -375,6 +375,7 @@ service cloud.firestore {
         && validEncryption(d)
         && validEncryptedMeta(d)
         && validEncryptedKey(d)
+        && (!d.keys().hasAny(['keyEpoch']) || (d.keyEpoch is int && d.keyEpoch >= 1))
         && isString(d.title)
         && d.title.size() <= 300
         // Encrypted notes must carry no plaintext title, tags or inline markdown;
@@ -410,6 +411,23 @@ service cloud.firestore {
     function contentOnlyChange() {
       return request.resource.data.diff(resource.data).affectedKeys()
         .hasOnly(['title', 'markdown', 'markdownBytes', 'tags', 'encryptedMeta', 'order', 'updatedAt', 'version']);
+    }
+
+    function keyEpochOf(note) {
+      return note.keys().hasAny(['keyEpoch']) ? note.keyEpoch : 1;
+    }
+
+    // Re-keying an encrypted note after a folder rotation replaces its CK and
+    // re-seals its metadata together, advancing keyEpoch up to the folder's epoch.
+    // A bare encryptedKey-only update stays folder-owner-only via `noteKeyRewrap`.
+    function encryptedContentRekey(current, next) {
+      return isEncrypted(current)
+        && current.aclSource == 'folder'
+        && next.diff(current).affectedKeys()
+          .hasOnly(['encryptedKey', 'encryptedMeta', 'keyEpoch', 'markdownBytes', 'order', 'updatedAt', 'version'])
+        && next.diff(current).affectedKeys().hasAll(['encryptedKey', 'encryptedMeta', 'keyEpoch'])
+        && next.keyEpoch > keyEpochOf(current)
+        && next.keyEpoch <= epochOf(folderDoc(current.folderId));
     }
 
     // Rotating a folder key re-wraps the key of every note in it, whoever wrote
@@ -505,8 +523,10 @@ service cloud.firestore {
           // of the free tier; the paid part is usage, not access.
           (isAclOwner(resource.data)
             && ownerUpdateValid(request.resource.data))
-          // Editor / link-editor: content only.
-          || (canWrite(aclOf(resource.data)) && contentOnlyChange())
+          // Editor / link-editor: content only (or CK re-key on encrypted notes after rotation).
+          || (canWrite(aclOf(resource.data))
+            && (contentOnlyChange()
+              || encryptedContentRekey(resource.data, request.resource.data)))
           // Any writer of the folder may resync an inheriting note's ACL copy
           // (only for display/listing; authority always comes from the folder).
           || (resource.data.keys().hasAny(['aclSource'])
