@@ -199,7 +199,20 @@ async function callTool(db, name, a) {
   }
 }
 
-const db = await openStore({ source: 'mcp' })
+// The store opens on the first tool call, not at startup: `initialize` and
+// `tools/list` then answer without credentials (MCP directories and clients
+// probe a server before the user signs in), and a session-less user gets a text
+// error inside the tool instead of a stack that kills the process.
+let dbPromise = null
+function getStore() {
+  if (!dbPromise) {
+    dbPromise = openStore({ source: 'mcp' }).catch((error) => {
+      dbPromise = null
+      throw error
+    })
+  }
+  return dbPromise
+}
 // Una tool call es una operación: el límite por minuto frena un agente en bucle
 // antes de que llegue a Firestore. El presupuesto de requests se mide por call.
 const limiter = createRateLimiter({ limit: envLimit('FIREMD_AGENT_RATE_LIMIT', 60) })
@@ -208,13 +221,14 @@ const rl = createInterface({ input: process.stdin })
 // El MCP es un proceso largo: vuelca el medidor cada 30 s y al cerrarse. Si el
 // proceso muere sin señal, se pierde la última ventana (best-effort).
 const flushTimer = setInterval(() => {
-  db.flushUsage().catch(() => {})
+  if (!dbPromise) return
+  dbPromise.then((db) => db.flushUsage()).catch(() => {})
 }, 30_000)
 flushTimer.unref()
 
 async function shutdown() {
   clearInterval(flushTimer)
-  await db.flushUsage().catch(() => {})
+  if (dbPromise) await dbPromise.then((db) => db.flushUsage()).catch(() => {})
   process.exit(0)
 }
 process.on('SIGINT', shutdown)
@@ -258,6 +272,7 @@ rl.on('line', async (line) => {
     if (method === 'tools/call') {
       try {
         limiter.charge()
+        const db = await getStore()
         db.resetBudget()
         if (!db.proxy && !(await db.isAdmin())) {
           const used = await db.agentOpsUsed()
